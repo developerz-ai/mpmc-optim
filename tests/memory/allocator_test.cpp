@@ -19,7 +19,6 @@ using namespace mpmc::memory;
 namespace vm = mpmc::detail::vm;
 
 constexpr std::size_t mib = std::size_t{1} << 20;
-constexpr std::size_t gib = std::size_t{1} << 30;
 
 std::uintptr_t address(const void* p) {
   return reinterpret_cast<std::uintptr_t>(p);  // the address as a number
@@ -146,6 +145,7 @@ TEST("allocator: every option gives back the address space it took") {
 }
 
 TEST("allocator: a 1 GiB block is built without committing a page, then commits what is used") {
+  constexpr std::size_t gib = std::size_t{1} << 30;
   const auto start = std::chrono::steady_clock::now();
   block<mapped_allocator<std::byte>> b(gib / 16);
   const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - start;
