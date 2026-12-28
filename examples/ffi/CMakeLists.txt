@@ -31,8 +31,14 @@ ffi_example(python "${MPMC_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/jobs.py"
             $<TARGET_FILE:mpmc_c_shared>)
 
 set(rust_program "${CMAKE_CURRENT_BINARY_DIR}/jobs_rs")
+# The two command lines of jobs.rs.
+if(APPLE)
+  set(rust_link -C "link-arg=$<TARGET_FILE:mpmc_c>")
+else()
+  set(rust_link -L "$<TARGET_FILE_DIR:mpmc_c>" -l static=mpmc)
+endif()
 ffi_example(rust_build "${MPMC_RUSTC}" --edition 2021 -D warnings
-            "${CMAKE_CURRENT_SOURCE_DIR}/jobs.rs" -C "link-arg=$<TARGET_FILE:mpmc_c>"
+            "${CMAKE_CURRENT_SOURCE_DIR}/jobs.rs" ${rust_link}
             -o "${rust_program}")
 ffi_example(rust "${rust_program}")
 set_tests_properties(example_ffi_rust_build PROPERTIES FIXTURES_SETUP example_ffi_rust)

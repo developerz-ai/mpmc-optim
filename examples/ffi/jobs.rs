@@ -1,6 +1,7 @@
 //! Jobs from one thread, worked off by two others.
+//!   rustc --edition 2021 jobs.rs -L <prefix>/lib -l static=mpmc
+//! macOS, whose linker takes the shared library beside the archive when asked by name:
 //!   rustc --edition 2021 jobs.rs -C link-arg=<prefix>/lib/libmpmc.a
-//! By path: with `-l static=mpmc`, macOS takes the shared library beside it.
 
 use std::ffi::c_void;
 use std::mem::{size_of, MaybeUninit};
