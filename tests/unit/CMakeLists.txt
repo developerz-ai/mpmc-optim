@@ -12,14 +12,18 @@ mpmc_add_test(mpmc_unit_model SOURCES model_test.cpp LABELS unit)
 mpmc_add_test(mpmc_unit_wait SOURCES wait_test.cpp deadline_test.cpp LABELS unit stress PROCESSORS 2)
 # Its own executable: it replaces the global operator new.
 mpmc_add_test(mpmc_unit_allocator SOURCES allocator_test.cpp LABELS unit)
-mpmc_add_test(mpmc_unit_handle SOURCES handle_test.cpp LABELS unit)
-mpmc_add_test(mpmc_unit_conversion SOURCES conversion_test.cpp LABELS unit)
-# Proves something only under the rtsan preset.
-mpmc_add_test(mpmc_unit_nonblocking SOURCES nonblocking_test.cpp LABELS unit stress PROCESSORS 2)
-foreach(test IN ITEMS mpmc_unit mpmc_unit_model mpmc_unit_wait mpmc_unit_allocator
-                      mpmc_unit_nonblocking)
+foreach(test IN ITEMS mpmc_unit mpmc_unit_model mpmc_unit_wait mpmc_unit_allocator)
   target_link_libraries(${test} PRIVATE mpmc_unit_matrix)
 endforeach()
 
+if(NOT WIN32) # death.hpp forks
+  mpmc_add_test(mpmc_unit_handle SOURCES handle_test.cpp LABELS unit)
+  mpmc_add_test(mpmc_unit_conversion SOURCES conversion_test.cpp LABELS unit)
+  # Proves something only under the rtsan preset.
+  mpmc_add_test(mpmc_unit_nonblocking SOURCES nonblocking_test.cpp LABELS unit stress PROCESSORS 2)
+  target_link_libraries(mpmc_unit_nonblocking PRIVATE mpmc_unit_matrix)
+endif()
+
 mpmc_add_test(mpmc_unit_no_exceptions SOURCES no_exceptions_test.cpp LABELS unit)
-target_compile_options(mpmc_unit_no_exceptions PRIVATE -fno-exceptions -fno-rtti)
+target_compile_options(mpmc_unit_no_exceptions PRIVATE
+  "$<IF:$<BOOL:${MSVC}>,/EHs-c-;/GR-,-fno-exceptions;-fno-rtti>")

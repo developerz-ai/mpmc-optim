@@ -17,7 +17,6 @@ namespace vm = mpmc::detail::vm;
 
 constexpr std::size_t kib = 1024;
 constexpr std::size_t mib = 1024 * kib;
-constexpr std::size_t gib = 1024 * mib;
 
 std::uintptr_t address(const std::byte* p) {
   return reinterpret_cast<std::uintptr_t>(p);  // the address as a number
@@ -97,6 +96,7 @@ TEST("mapping: move transfers the range and leaves the source empty") {
 using namespace memory_test;
 
 TEST("mapping: a lazy 1 GiB range commits only the pages that are written") {
+  constexpr std::size_t gib = 1024 * mib;
   const long faults_before = minor_faults();
   mapping m(gib);
   MPMC_CHECK_EQ(resident_pages(m.data(), m.size()), 0U);

@@ -19,7 +19,7 @@ TEST("the corpus replays without a difference") {
     const auto before = mpmc_test::failures.load(std::memory_order_relaxed);
     mpmc_test::fuzz_input(bytes);
     if (mpmc_test::failures.load(std::memory_order_relaxed) != before) {
-      std::fprintf(stderr, "input: %s\n", entry.path().c_str());
+      std::fprintf(stderr, "input: %s\n", entry.path().string().c_str());
     }
     ++files;
   }

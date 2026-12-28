@@ -2,7 +2,6 @@
 // and takes what the sleeper was woken for, or a third sleeper. Stages: queue_programs.hpp.
 #pragma once
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -12,9 +11,6 @@
 #include "model/ring_programs.hpp"
 
 namespace mc_test {
-
-// Shorter than one tick of the checker's clock: any pause may outlast it.
-inline constexpr std::chrono::milliseconds brief{1};
 
 // --- Timeouts. One thread waits without a limit and sleeps first; the timed one must not cost it a
 // wake --------------------------------------------------------------------------------------------
@@ -27,7 +23,7 @@ auto push_timeout_races_pop() {
     p.thread([&] { mc::require(blocking_push(q) == status::ok, "push"); });
     p.thread(
         [&] {
-          const status s = blocking_push(q, brief);
+          const status s = blocking_push(q, brief<Cfg>);
           if (s == status::ok) mc::require(try_pop(q) == status::ok, "give the room back");
           mc::require(s == status::ok || s == status::full, "timed push");
         },
@@ -43,7 +39,7 @@ auto push_timeout_races_close() {
     p.thread([&] { mc::require(blocking_push(q) == status::closed, "push into a full ring"); });
     p.thread(
         [&] {
-          const status s = blocking_push(q, brief);
+          const status s = blocking_push(q, brief<Cfg>);
           mc::require(s == status::full || s == status::closed, "timed push into a full ring");
         },
         1);
@@ -64,7 +60,7 @@ auto pop_timeout_races_close(bool sleeper, bool pushes) {
     }
     p.thread(
         [&, pushes] {
-          const status s = blocking_pop(q, brief);
+          const status s = blocking_pop(q, brief<Cfg>);
           mc::require(s != status::ok || pushes, "timed pop of nothing");
         },
         then);
@@ -193,10 +189,10 @@ struct cargo {
 enum class rival : std::uint8_t { pops_or_pushes, closes };
 
 // The queue is full. Whatever the timed push reports, its element is in the queue or still in `v`.
-template <class Queue>
+template <class Cfg>
 auto queue_push_timeout(rival other) {
   return [other](mc::program& p) {
-    auto& q = p.make<Queue>(std::size_t{1});
+    auto& q = p.make<mpmc::basic_queue<cargo, Cfg>>(std::size_t{1});
     auto& result = p.make<status>();
     auto& popped = p.make<int>();
     static_cast<void>(q.try_push(cargo(1)));
@@ -208,7 +204,7 @@ auto queue_push_timeout(rival other) {
     });
     p.thread([&] {
       cargo v(2);
-      result = q.try_push_for(std::move(v), brief);
+      result = q.try_push_for(std::move(v), brief<Cfg>);
       // That a refused push leaves its argument alone is the contract under test.
       // NOLINTNEXTLINE(bugprone-use-after-move)
       mc::require(v.value == (result == status::ok ? 0 : 2), "a refused push took its argument");
@@ -219,10 +215,10 @@ auto queue_push_timeout(rival other) {
     });
   };
 }
-template <class Queue>
+template <class Cfg>
 auto queue_pop_timeout(rival other) {
   return [other](mc::program& p) {
-    auto& q = p.make<Queue>(std::size_t{1});
+    auto& q = p.make<mpmc::basic_queue<cargo, Cfg>>(std::size_t{1});
     auto& popped = p.make<int>();
     p.finally([&, other] {
       int left = 0;
@@ -230,7 +226,7 @@ auto queue_pop_timeout(rival other) {
       mc::require(popped + left == (other == rival::closes ? 0 : 1), "lost or doubled");
     });
     p.thread([&, other] {
-      const auto r = q.try_pop_for(brief);
+      const auto r = q.try_pop_for(brief<Cfg>);
       if (r) popped = r->value;
       mc::require(r || r.error() == status::empty || other == rival::closes, "result");
     });

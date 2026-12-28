@@ -9,6 +9,7 @@
 #include <span>
 
 #include "matrix.hpp"
+#include "support/aligned_heap.hpp"
 
 namespace {
 
@@ -26,7 +27,7 @@ std::size_t heap_allocations = 0;  // these tests run on one thread
 [[gnu::noinline]] void* operator new(std::size_t n, std::align_val_t a) {
   ++heap_allocations;
   const auto align = static_cast<std::size_t>(a);
-  if (void* p = std::aligned_alloc(align, (n + align - 1) & ~(align - 1))) return p;
+  if (void* p = mpmc_test::aligned_heap_alloc(align, n)) return p;
   throw std::bad_alloc();
 }
 // The other nothrow and array forms end in one of these three.
@@ -34,13 +35,15 @@ std::size_t heap_allocations = 0;  // these tests run on one thread
                                      const std::nothrow_t&) noexcept {
   ++heap_allocations;
   const auto align = static_cast<std::size_t>(a);
-  return std::aligned_alloc(align, (n + align - 1) & ~(align - 1));
+  return mpmc_test::aligned_heap_alloc(align, n);
 }
 [[gnu::noinline]] void operator delete(void* p) noexcept { std::free(p); }
 [[gnu::noinline]] void operator delete(void* p, std::size_t) noexcept { std::free(p); }
-[[gnu::noinline]] void operator delete(void* p, std::align_val_t) noexcept { std::free(p); }
+[[gnu::noinline]] void operator delete(void* p, std::align_val_t) noexcept {
+  mpmc_test::aligned_heap_free(p);
+}
 [[gnu::noinline]] void operator delete(void* p, std::size_t, std::align_val_t) noexcept {
-  std::free(p);
+  mpmc_test::aligned_heap_free(p);
 }
 
 using mpmc::status;

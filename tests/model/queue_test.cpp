@@ -91,6 +91,8 @@ TEST("three sleepers: one publish makes three elements ready, and the chain reac
 
 TEST("a timeout next to a sleeper: racing a pop, a push or the close") {
   prove("timed push, pop", push_timeout_races_pop<parking>(), with_queue_names(1));
+  prove("timed push, pop, spin_then_park", push_timeout_races_pop<by_default>(),
+        with_queue_names(1));
   prove("timed push, close", push_timeout_races_close<parking>(), with_queue_names(1));
   prove("timed pop, close", pop_timeout_races_close<parking>(true, false), with_queue_names(1));
   prove("timed pop, close, push, no sleeper", pop_timeout_races_close<parking>(false, true),
@@ -176,11 +178,11 @@ TEST("queue: push, close and pop until closed, by default and with each wait pol
 }
 template <class Wait>
 void prove_queue_timeouts(const std::string& name, const mc::options& opts) {
-  using queue = mpmc::basic_queue<cargo, model_config<Wait>>;
-  prove(name + ", push, pop", queue_push_timeout<queue>(rival::pops_or_pushes), opts);
-  prove(name + ", push, close", queue_push_timeout<queue>(rival::closes), opts);
-  prove(name + ", pop, push", queue_pop_timeout<queue>(rival::pops_or_pushes), opts);
-  prove(name + ", pop, close", queue_pop_timeout<queue>(rival::closes), opts);
+  using config = model_config<Wait>;
+  prove(name + ", push, pop", queue_push_timeout<config>(rival::pops_or_pushes), opts);
+  prove(name + ", push, close", queue_push_timeout<config>(rival::closes), opts);
+  prove(name + ", pop, push", queue_pop_timeout<config>(rival::pops_or_pushes), opts);
+  prove(name + ", pop, close", queue_pop_timeout<config>(rival::closes), opts);
 }
 TEST("queue: a timed call races its counterpart or the close, and a refused element is kept") {
   mc::options opts = with_queue_names(1);

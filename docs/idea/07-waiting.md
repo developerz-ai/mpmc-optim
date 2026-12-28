@@ -105,11 +105,11 @@ Needed for correctness, not speed. Slots publish out of order:
 2. The woken consumer finds ticket `t` unpublished and sleeps again. That wake is spent.
 3. `t` publishes and notifies **one** consumer, but now two elements are poppable.
 
-Rule: a thread that slept in this call and returns anything but a timeout calls `notify(1)` on its own side again if the ring is still actionable (`pop_actionable` / `push_actionable`). Closed-and-drained counts as actionable, so `closed` reaches every sleeper even when `close()` raced a push in flight and the sleepers it woke saw only `empty`. A bulk operation sends one `notify(n)`; chaining covers a shortfall. A waiter whose deadline passed rechecks before it reports a timeout.
+Rule: a thread that slept in this call and returns anything but a timeout calls `notify(1)` on its own side again if the ring is still actionable (`pop_actionable` / `push_actionable`). A waiter whose sleep timed out calls `notify(1)` whatever its recheck returned: `park()` may report a timeout and still have consumed a wake meant for another sleeper, and nothing orders the recheck after that wake (found by the model checker; not reachable with Linux futex semantics). Closed-and-drained counts as actionable, so `closed` reaches every sleeper even when `close()` raced a push in flight and the sleepers it woke saw only `empty`. A bulk operation sends one `notify(n)`; chaining covers a shortfall. A waiter whose deadline passed rechecks before it reports a timeout.
 
 ### Which clock
 
-Linux: a library `park_clock` that calls `clock_gettime(CLOCK_MONOTONIC)`, the clock `FUTEX_WAIT_BITSET` measures absolute timeouts on, so a retry after `EINTR` reuses the deadline unchanged. Not `steady_clock::now()`: it is a function of the C++ runtime library, which the C library ([27-c-abi.md](27-c-abi.md)) links without. Elsewhere `park_clock` is `steady_clock`. A `steady_clock` deadline converts exactly; any other clock is converted once, on entry, to the time left.
+Linux and Apple: a library `park_clock` that reads the system clock behind `steady_clock` (`CLOCK_MONOTONIC`; `CLOCK_MONOTONIC_RAW` on Apple). Not `steady_clock::now()`: it is a function of the C++ runtime library, which the C library ([27-c-abi.md](27-c-abi.md)) links without. On Linux it is also the clock `FUTEX_WAIT_BITSET` measures absolute timeouts on, so a retry after `EINTR` reuses the deadline unchanged. Elsewhere `park_clock` is `steady_clock`. A test pins that both clocks agree. A `steady_clock` deadline converts exactly; any other clock is converted once, on entry, to the time left.
 
 | Bug | Cause | Check |
 |---|---|---|

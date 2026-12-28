@@ -139,7 +139,7 @@ struct backend {
   using cell = mc::cell<T>;
 
   static void relax() noexcept { engine::active().relax(); }
-  // Timeouts under test must be shorter than a tick (engine::ticks).
+  // Timeouts under test must end within the tick in which the caller falls asleep (engine::ticks).
   static constexpr std::chrono::seconds tick{1};
   static mpmc::detail::park_deadline now() noexcept {
     return mpmc::detail::park_deadline{} + engine::active().ticks() * tick;

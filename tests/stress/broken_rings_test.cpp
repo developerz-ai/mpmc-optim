@@ -74,7 +74,7 @@ int until_the_checker_objects(std::string_view name) {
 constexpr stress::patience patience_for(flaw f) {
   stress::patience limit;
   if (f == flaw::no_recheck || f == flaw::no_wake_chain) limit.all_asleep = 1s;
-  if (f == flaw::claim_without_rmw) limit.no_element = 1s;
+  if (f == flaw::claim_without_rmw || f == flaw::no_recheck) limit.no_element = 1s;
   return limit;
 }
 
@@ -168,6 +168,7 @@ enum class caught_by : std::uint8_t {
   oracle,
   checker,
   all_asleep,      // by the watchdog: nobody left to wake anybody
+  asleep_or_hang,  // the same, but a timed caller on the other side may retry for ever
   oracle_or_hang,  // damages the ring too: it may wedge before a bad element comes out
   tsan,
   model_checker_only,
@@ -186,7 +187,7 @@ constexpr std::array specimens{
     specimen{"closed_beside_tail", caught_by::oracle, race_with_close},
     specimen{"destructor_forgets", caught_by::oracle, leave_elements<flaw::destructor_forgets>},
     specimen{"two_lanes", caught_by::checker, order_across_producers},
-    specimen{"no_recheck", caught_by::all_asleep, sleep_without_looking},
+    specimen{"no_recheck", caught_by::asleep_or_hang, sleep_without_looking},
     specimen{"no_wake_chain", caught_by::all_asleep, strand_a_sleeper<flaw::no_wake_chain>},
     specimen{"push_publish relaxed", caught_by::tsan, race<edge::push_publish>},
     specimen{"pop_observe relaxed", caught_by::tsan, race<edge::pop_observe>},
@@ -223,8 +224,9 @@ std::string describe_exit(int state) {
 }
 
 std::string_view to_string(caught_by c) {
-  constexpr std::array<std::string_view, 7> names{
-      "nothing", "oracle", "checker", "all asleep", "oracle or hang", "tsan", "model checker only"};
+  constexpr std::array<std::string_view, 8> names{
+      "nothing",        "oracle", "checker",           "all asleep", "all asleep or hang",
+      "oracle or hang", "tsan",   "model checker only"};
   return names[static_cast<std::size_t>(c)];
 }
 

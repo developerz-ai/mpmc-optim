@@ -182,6 +182,12 @@ auto close_wakes_two_consumers() {
   };
 }
 
+// A timeout that any delay may outlast. After a spin the clock has moved by the tick that ended the
+// spin: a shorter timeout would be over, and the caller would never sleep.
+template <class Cfg>
+inline constexpr std::chrono::milliseconds brief{
+    std::is_same_v<typename Cfg::wait, policy::spin_then_park> ? 1500 : 1};
+
 // Two pushes that may publish out of order: every wake must end at an element.
 // Stages: both consumers sleep, then the pushes race. Of the two pushing threads the first claims
 // the first slot: the executions left out are the kept ones with the two names exchanged.
@@ -273,7 +279,7 @@ auto timeout_races_push() {
     p.thread([&] { mc::require(blocking_pop(q) == status::ok, "pop"); });
     p.thread(
         [&] {
-          const status s = blocking_pop(q, std::chrono::milliseconds(1));
+          const status s = blocking_pop(q, brief<Cfg>);
           if (s == status::ok) mc::require(try_push(q) == status::ok, "put it back");
           mc::require(s == status::ok || s == status::empty, "timed pop");
         },

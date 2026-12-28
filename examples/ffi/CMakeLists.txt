@@ -3,15 +3,15 @@
 enable_language(C)
 find_package(Threads REQUIRED)
 
-add_executable(example_ffi_c jobs.c)
-target_link_libraries(example_ffi_c PRIVATE mpmc::c Threads::Threads)
-set_target_properties(example_ffi_c PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON
-                                               C_EXTENSIONS OFF)
-if(NOT MSVC)
+if(CMAKE_USE_PTHREADS_INIT) # jobs.c starts its threads with pthread_create
+  add_executable(example_ffi_c jobs.c)
+  target_link_libraries(example_ffi_c PRIVATE mpmc::c Threads::Threads)
   target_compile_options(example_ffi_c PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+  set_target_properties(example_ffi_c PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON
+                                                 C_EXTENSIONS OFF)
+  add_test(NAME example_ffi_c COMMAND ${MPMC_TEST_LAUNCHER} $<TARGET_FILE:example_ffi_c>)
+  set_tests_properties(example_ffi_c PROPERTIES LABELS example TIMEOUT 60)
 endif()
-add_test(NAME example_ffi_c COMMAND ${MPMC_TEST_LAUNCHER} $<TARGET_FILE:example_ffi_c>)
-set_tests_properties(example_ffi_c PROPERTIES LABELS example TIMEOUT 60)
 
 # The consumer label: needs the libraries built, and not for the sanitizer presets, whose libraries
 # load only into instrumented programs.
@@ -32,7 +32,7 @@ ffi_example(python "${MPMC_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/jobs.py"
 
 set(rust_program "${CMAKE_CURRENT_BINARY_DIR}/jobs_rs")
 ffi_example(rust_build "${MPMC_RUSTC}" --edition 2021 -D warnings
-            "${CMAKE_CURRENT_SOURCE_DIR}/jobs.rs" -L "$<TARGET_FILE_DIR:mpmc_c>" -l static=mpmc
+            "${CMAKE_CURRENT_SOURCE_DIR}/jobs.rs" -C "link-arg=$<TARGET_FILE:mpmc_c>"
             -o "${rust_program}")
 ffi_example(rust "${rust_program}")
 set_tests_properties(example_ffi_rust_build PROPERTIES FIXTURES_SETUP example_ffi_rust)

@@ -16,10 +16,17 @@ namespace mpmc::inline v1::detail {
 
 // T alone on whole destructive-size blocks: nothing written by another thread shares a line, or an
 // adjacent-line pair, with it. A T aligned beyond a block keeps its own alignment.
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324)  // "padded due to alignment specifier": the padding is the point
+#endif
 template <class T>
 struct alignas(std::max(destructive_size, alignof(T))) block_of {
   T value;
 };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 static_assert(sizeof(block_of<char>) == destructive_size);
 static_assert(alignof(block_of<char>) == destructive_size);
 static_assert(sizeof(block_of<char[destructive_size + 1]>) == 2 * destructive_size);
