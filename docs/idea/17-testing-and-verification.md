@@ -261,6 +261,7 @@ Shipped: [`tests/stress/linearize.hpp`](../../tests/stress/linearize.hpp), Wing-
 - General checking is exponential in the worst case. Keep histories short (under about 20 operations per thread, hypothesis) and many.
 - Cheap queue-specific checks cover most bugs: the stress oracle above, plus "a pop that returned empty must overlap no interval in which the queue was provably non-empty" from logged invoke/response timestamps.
 - Pitfall: timestamps taken with a shared atomic counter add synchronisation that hides the bug. Use per-thread `rdtsc`-style clocks and treat near-ties as concurrent.
+- Pitfall: a call that has returned is not yet visible. C++ gives no bound for a store to reach another core, and a paused core keeps the ones in its buffer. Measured 2026-12-28 on GitHub-hosted runners (virtual, 4 CPUs, unpinned, no queue in the program, 5 minutes each, `g++-15 -O3`): old values still loaded up to 14 us after the store on x86-64 (Xeon 6975P-C, EPYC 9V74) and 3 us on Neoverse N2, and in all 6,210 cases over 2 us the storing thread stood still meanwhile. A second run had 3,018 such cases and 2 exceptions, both on one Xeon: in the one whose record was kept, two cores' clocks disagreed by 9 us. So [`rounds.hpp`](../../tests/stress/rounds.hpp) takes a call as over once its own thread's clock shows that it ran on.
 
 ## Ordering mutation
 
