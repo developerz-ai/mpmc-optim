@@ -20,7 +20,8 @@
 //                 one slot this push needs is claimed and not yet released
 //
 // "In flight": its own point has passed, its response has not, and another thread called it (a thread
-// always sees its own finished operations). Everything else stays illegal: a refusal while nothing is
+// always sees its own finished operations). The response counts from the moment the call's stores had
+// left its core: C++ says that a store becomes visible, not when. Everything else stays illegal: a refusal while nothing is
 // in flight, one excused by some other operation, any reordering, loss or duplication, `closed` while
 // an accepted element is inside, a push accepted after a close returned.
 #pragma once
@@ -53,13 +54,19 @@ struct operation {
   std::array<std::uint32_t, max_elements> elements{};
   std::uint64_t invoked = 0;
   std::uint64_t returned = 0;
+  // By when the stores of the call had left its core, if later than `returned`. A core can stop for
+  // microseconds with a store still in its buffer: a virtual machine is paused, a clock changes.
+  std::uint64_t settled = 0;
+
+  // The end of the call as other threads can tell.
+  [[nodiscard]] std::uint64_t over() const noexcept { return std::max(returned, settled); }
 };
 
 struct history {
   std::size_t capacity = 1;
   contract promise = contract::not_ready;
   // Clocks of two threads are compared only beyond this distance; closer is concurrent. Covers clock
-  // skew and a release store that is still in the store buffer when its call has returned.
+  // skew and the time a store takes to leave a core that runs.
   std::uint64_t slack = 0;
   std::vector<std::vector<operation>> threads;  // each in program order
 };
@@ -171,7 +178,7 @@ class linearizer {
   [[nodiscard]] bool in_flight(std::size_t thread, std::size_t op, std::size_t viewer,
                                std::uint64_t now) const noexcept {
     return h_.promise == contract::not_ready && thread != viewer &&
-           h_.threads[thread][op].returned + h_.slack >= now;
+           h_.threads[thread][op].over() + h_.slack >= now;
   }
 
   [[nodiscard]] std::size_t size() const noexcept { return order_.size() - head_; }
@@ -239,7 +246,7 @@ class linearizer {
     }
     std::uint64_t first_return = std::numeric_limits<std::uint64_t>::max();
     for (std::size_t t = 0; t < h_.threads.size(); ++t) {
-      if (const operation* op = next_of(t)) first_return = std::min(first_return, op->returned);
+      if (const operation* op = next_of(t)) first_return = std::min(first_return, op->over());
     }
     if (first_return == std::numeric_limits<std::uint64_t>::max()) return true;
     if (visited_.size() >= state_limit_ || !visited_.insert(key()).second) return false;
@@ -289,11 +296,13 @@ class linearizer {
     std::string out;
     for (const row& r : rows) {
       const operation& op = h_.threads[r.thread][r.index];
-      char line[160];
-      std::snprintf(line, sizeof line, "  %c T%zu [%9llu %9llu] %s\n",
+      const std::uint64_t late = op.over() - op.returned;
+      char line[200];
+      std::snprintf(line, sizeof line, "  %c T%zu [%9llu %9llu +%5llu] %s\n",
                     r.index < deepest_done_[r.thread] ? '*' : ' ', r.thread,
                     static_cast<unsigned long long>(op.invoked - start),
-                    static_cast<unsigned long long>(op.returned - start), describe(op).c_str());
+                    static_cast<unsigned long long>(op.returned - start),
+                    static_cast<unsigned long long>(late), describe(op).c_str());
       out += line;
     }
     return out;

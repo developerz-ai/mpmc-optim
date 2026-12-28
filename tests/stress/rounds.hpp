@@ -54,9 +54,15 @@ struct rounds_result {
   std::size_t most_states = 0;
 };
 
-// Longer than any store waits in a store buffer and than the skew between two cores' clocks, short
-// against the think time between two calls.
+// Longer than a store takes to leave a core that runs and than the skew between two cores' clocks,
+// short against the think time between two calls.
 inline constexpr std::uint64_t clock_slack = 2'000;
+
+// A core that stops takes the stores in its buffer with it, for as long as it stops: seen on x86-64
+// and Arm runners, up to 14 us, with no queue involved. The clock tells: a thread that reads it this
+// long after a call has been running since, or has just stopped and resumed. Either way its stores
+// are out within the slack.
+inline constexpr std::uint64_t drain_time = 500;
 
 [[nodiscard]] inline std::uint64_t ticks() noexcept {
   return static_cast<std::uint64_t>(
@@ -71,6 +77,7 @@ class recorder {
   std::vector<operation>& log_;
   std::uint32_t thread_;
   std::uint64_t pushed_ = 0;
+  std::size_t settled_ = 0;  // calls in the log that have their `settled`
 
   // Small enough for the checker's 32-bit element: 8 bits of thread, 24 of sequence.
   [[nodiscard]] static std::uint32_t name(const T& v) noexcept {
@@ -95,15 +102,27 @@ class recorder {
   template <class Call>
   void record(action act, Call&& call) {
     operation op{act, outcome::ok};
-    op.invoked = ticks();
+    op.invoked = now();
     call(op);
-    op.returned = ticks();
+    op.returned = now();
     log_.push_back(op);
   }
 
  public:
   recorder(Q& q, std::vector<operation>& log, std::uint32_t thread)
       : q_{q}, log_{log}, thread_{thread} {}
+
+  // This thread's clock. Every reading settles the calls it is late enough for.
+  std::uint64_t now() {
+    const std::uint64_t t = ticks();
+    for (; settled_ < log_.size() && log_[settled_].returned + drain_time <= t; ++settled_) {
+      log_[settled_].settled = t;
+    }
+    return t;
+  }
+  void settle() {
+    while (settled_ < log_.size()) static_cast<void>(now());
+  }
 
   void push(call how) {
     T v = T::make({thread_, pushed_});
@@ -151,8 +170,8 @@ void play(Q& q, const rounds_plan& p, std::uint32_t me, rng& random, std::vector
   for (std::uint32_t i = 0; i < p.operations; ++i) {
     // Think time, longer than the slack: only then does the order of calls bind the checker.
     if (random.one_in(2)) {
-      const std::uint64_t until = ticks() + random.below(3 * clock_slack);
-      while (ticks() < until) mpmc::detail::cpu_relax();
+      const std::uint64_t until = r.now() + random.below(3 * clock_slack);
+      while (r.now() < until) mpmc::detail::cpu_relax();
     }
     call how = choose(calls::all, random);
     if (me == 0 && how == call::block) how = call::attempt;
@@ -183,6 +202,7 @@ void play(Q& q, const rounds_plan& p, std::uint32_t me, rng& random, std::vector
     seen.progress();
   }
   if (me == 0) r.close();
+  r.settle();
 }
 
 template <class Q>

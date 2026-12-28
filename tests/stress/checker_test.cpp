@@ -123,6 +123,18 @@ TEST("not ready: which pop excuses a full depends on the order of two overlappin
                          {pop(6, 20, {slow})}}));
   }
 }
+TEST("not ready: a call lasts until its stores have left a core that stopped") {
+  // Both elements are popped by 5. The core of that consumer then stands still until 20, with the
+  // release of the slot still inside.
+  const auto refused_at = [](std::uint64_t from, std::uint64_t settled) {
+    operation last = pop(4, 5, {1, 2});
+    last.settled = settled;
+    return legal(2, {{push(0, 3, {1, 2}), push_says(outcome::full, from, from + 1)}, {last}});
+  };
+  MPMC_CHECK(refused_at(18, 20));
+  MPMC_CHECK(!refused_at(21, 20));
+  MPMC_CHECK(!refused_at(18, 0));
+}
 TEST("illegal: full with free room and nothing in flight") {
   MPMC_CHECK(!legal(2, {{push(0, 1, {1}), push_says(outcome::full, 2, 3)}, {pop(4, 5, {1})}}));
 }
