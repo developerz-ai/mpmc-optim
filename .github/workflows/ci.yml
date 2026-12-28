@@ -134,6 +134,7 @@ jobs:
             os: macos-26
             stages: dev,release,rehearsal
             compiler: clang++
+            stress: '0.25' # its short sleeps are long: what is new here is the parking, not the ring
           - name: libc++
             os: ubuntu-26.04
             stages: libcxx
@@ -142,6 +143,7 @@ jobs:
     timeout-minutes: 20
     env:
       MPMC_CXX: ${{ matrix.compiler || 'clang++-22 g++-15' }}
+      MPMC_STRESS_SCALE: ${{ matrix.stress || '1' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -24,6 +24,8 @@ export type TestReport = {
   readonly failed: readonly string[];
   /** Selected, but disabled or skipped: they need something this machine lacks. */
   readonly notRun: readonly string[];
+  /** The tests that took longest, with their seconds. Empty unless the tests ran. */
+  readonly slowest: readonly string[];
   /** What went wrong. Empty on success. */
   readonly output: string;
 };
@@ -126,6 +128,19 @@ export function testErrors(output: string): string {
     .trim();
 }
 
+const SLOW_SECONDS = 10;
+const SLOW_SHOWN = 3;
+
+/** Names a stage's time: `ring_stress 42 s`, longest first. Quick tests are not worth a word. */
+export function slowestTests(output: string): string[] {
+  return [...output.matchAll(/^\s*\d+\/\d+ Test +#\d+: (\S+) \.*.*? (\d+\.\d+) sec/gm)]
+    .map(([, name = '', seconds]) => ({ name, seconds: Number(seconds) }))
+    .filter(({ seconds }) => seconds >= SLOW_SECONDS)
+    .sort((a, b) => b.seconds - a.seconds)
+    .slice(0, SLOW_SHOWN)
+    .map(({ name, seconds }) => `${name} ${Math.round(seconds)} s`);
+}
+
 /** The lists ctest prints last: `12 - name (Failed)`, or `(Disabled)` for a test it left out. */
 export function namedTests(output: string): { failed: string[]; notRun: string[] } {
   const listed = [...output.matchAll(/^\s*\d+ - (.+) \(([^()]+)\)/gm)];
@@ -164,13 +179,15 @@ export async function runTests(
       ran: 0,
       failed: [],
       notRun: [],
+      slowest: [],
       output: configured.output.trim(),
     };
   }
   const registered = await listTests(tree);
   requireLabels(registered);
   const tests = select(registered, settings, selection);
-  if (!tests.length) return { ok: false, step: 'test', ran: 0, failed: [], notRun: [], output: '' };
+  if (!tests.length)
+    return { ok: false, step: 'test', ran: 0, failed: [], notRun: [], slowest: [], output: '' };
 
   const known = await targetsOf(tree);
   const targets = [...targetsFor(tests, known), ...requireTargets(selection.also ?? [], known)];
@@ -182,6 +199,7 @@ export async function runTests(
       ran: 0,
       failed: [],
       notRun: [],
+      slowest: [],
       output: buildErrors(built.output),
     };
   }
@@ -200,6 +218,7 @@ export async function runTests(
     ran: tests.length - notRun.length,
     failed,
     notRun,
+    slowest: slowestTests(run.output),
     output: run.ok ? '' : testErrors(run.output),
   };
 }

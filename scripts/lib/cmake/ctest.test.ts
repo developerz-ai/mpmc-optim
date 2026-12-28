@@ -6,6 +6,7 @@ import {
   requireLabels,
   requireTargets,
   select,
+  slowestTests,
   targetsFor,
   testErrors,
 } from './ctest';
@@ -92,6 +93,18 @@ test('a failed run keeps the failure and drops the noise', () => {
   expect(testErrors(output)).toContain('***Timeout');
   expect(testErrors(output)).not.toContain('Passed');
   expect(testErrors(output)).not.toContain('Start 2');
+});
+
+test('the slowest tests are named, longest first, and quick ones are not', () => {
+  const output = [
+    '1/6 Test #1: ring_test ................   Passed    0.01 sec',
+    '2/6 Test #2: ring_stress ..............   Passed   12.40 sec',
+    '3/6 Test #3: queue_stress .............***Timeout 901.02 sec',
+    '4/6 Test #4: a_very_long_name_leaves_ctest_one_dot .   Passed   10.00 sec',
+    '5/6 Test #5: oracle ...................   Passed   60.60 sec',
+    'Total Test time (real) = 985.03 sec',
+  ].join('\n');
+  expect(slowestTests(output)).toEqual(['queue_stress 901 s', 'oracle 61 s', 'ring_stress 12 s']);
 });
 
 test('a failed build keeps the diagnostics, not the command lines', () => {

@@ -3,5 +3,5 @@
 
 #include <type_traits>
 
-using wait = std::conditional_t<MPMC_CONTROL, mpmc::policy::spin, mpmc::policy::no_wait>;
-mpmc::status give(mpmc::queue<int, wait>& q) { return q.push(1); }
+using chosen = std::conditional_t<MPMC_CONTROL, mpmc::policy::spin, mpmc::policy::no_wait>;
+mpmc::status give(mpmc::queue<int, chosen>& q) { return q.push(1); }

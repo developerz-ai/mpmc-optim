@@ -94,7 +94,8 @@ export const testStage = ({ preset, select, tools = [], env, ...stage }: TestSta
       });
       const left = report.notRun.length ? `, NOT RUN: ${report.notRun.join(', ')}` : '';
       if (report.ok && left && context.strict) return failed(`tests${left}`, '');
-      if (report.ok) return passed(`${report.ran} tests, ${tree(context).compiler}${left}`);
+      const slow = report.slowest.length ? `, slowest: ${report.slowest.join(', ')}` : '';
+      if (report.ok) return passed(`${report.ran} tests, ${tree(context).compiler}${left}${slow}`);
       if (report.step !== 'test') return failed(`${report.step} failed`, report.output);
       // A gate that finds no tests has not checked anything.
       if (!report.ran)
