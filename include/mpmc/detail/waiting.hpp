@@ -61,8 +61,8 @@ std::optional<park_deadline> deadline_of(std::chrono::duration<Rep, Period> time
   return wait >= park_deadline::max() - now ? park_deadline::max() : now + wait;
 }
 // The park clock and steady_clock map exactly, with no clock read: park_clock either is
-// steady_clock or, on Linux, reads CLOCK_MONOTONIC, which is the clock and the epoch of
-// steady_clock in libstdc++ and libc++. Any other clock: the time left on it, counted from now.
+// steady_clock or reads the system clock that libstdc++ and libc++ build steady_clock on, with the
+// same epoch. Any other clock: the time left on it, counted from now.
 template <class Backend, class Clock, class Duration>
 std::optional<park_deadline> deadline_of(std::chrono::time_point<Clock, Duration> at) noexcept {
   if constexpr (std::same_as<Clock, park_clock> || std::same_as<Clock, std::chrono::steady_clock>) {

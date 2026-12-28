@@ -76,3 +76,11 @@ TEST("a wait whose deadline has passed is not counted as a park") {
   MPMC_CHECK_EQ(consumer.try_pop_for(50ms), std::unexpected(status::empty));
   MPMC_CHECK_EQ(consumer.stats().parks, 1);
 }
+
+// A steady_clock deadline reaches the park clock without a conversion.
+TEST("the park clock is steady_clock's clock, with its epoch") {
+  const auto before = std::chrono::steady_clock::now().time_since_epoch();
+  const auto park = mpmc::detail::park_clock::now().time_since_epoch();
+  const auto after = std::chrono::steady_clock::now().time_since_epoch();
+  MPMC_CHECK(before <= park && park <= after);
+}

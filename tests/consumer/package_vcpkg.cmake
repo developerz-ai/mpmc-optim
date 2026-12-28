@@ -11,6 +11,7 @@ unpack(vcpkg)
 set(downloaded "${root}/downloads/mpmc-${VERSION}.tar.gz")
 if(EXISTS "${SOURCE}")
   # Not published yet: vcpkg takes a file it already has. It still checks the hash.
+  file(MAKE_DIRECTORY "${root}/downloads") # a fresh vcpkg has none
   file(COPY_FILE "${SOURCE}" "${downloaded}")
 endif()
 

@@ -25,7 +25,7 @@ install(FILES "${PROJECT_BINARY_DIR}/mpmcConfigVersion.cmake" DESTINATION "${con
 
 # mpmc.pc describes the headers only, so it is architecture-independent either way.
 set(pkgconfig_dir "${CMAKE_INSTALL_DATADIR}/pkgconfig")
-file(RELATIVE_PATH pc_prefix "/${pkgconfig_dir}" "/")
+file(RELATIVE_PATH pc_prefix "${PROJECT_BINARY_DIR}/${pkgconfig_dir}" "${PROJECT_BINARY_DIR}")
 string(REGEX REPLACE "/$" "" pc_prefix "${pc_prefix}")
 if(IS_ABSOLUTE "${CMAKE_INSTALL_INCLUDEDIR}")
   set(pc_includedir "${CMAKE_INSTALL_INCLUDEDIR}")

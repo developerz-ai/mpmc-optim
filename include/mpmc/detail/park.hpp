@@ -26,6 +26,7 @@
     (defined(__IPHONE_OS_VERSION_MIN_REQUIRED) && __IPHONE_OS_VERSION_MIN_REQUIRED >= 170400)
 #define MPMC_PARK_IMPL 3
 #include <os/os_sync_wait_on_address.h>
+#include <time.h>
 #include <cerrno>
 #else
 #define MPMC_PARK_IMPL 0
@@ -62,9 +63,9 @@ __declspec(dllimport) void __stdcall WakeByAddressAll(void* address);
 
 namespace mpmc::inline v1::detail {
 
-#if MPMC_PARK_IMPL == 1
-// CLOCK_MONOTONIC by name: the futex deadline below is on that clock. Not steady_clock, whose now()
-// is a function of the C++ runtime library, which the C library (src/) links without.
+#if MPMC_PARK_IMPL == 1 || MPMC_PARK_IMPL == 3
+// The clock behind steady_clock, read directly: steady_clock::now() is a function of the C++ runtime
+// library, which the C library (src/) links without. On Linux it is also the futex deadline's clock.
 struct park_clock {
   using duration = std::chrono::nanoseconds;
   using rep = duration::rep;
@@ -72,9 +73,15 @@ struct park_clock {
   using time_point = std::chrono::time_point<park_clock>;
   static constexpr bool is_steady = true;
 
+#if defined(__APPLE__)
+  static constexpr auto id = CLOCK_MONOTONIC_RAW;
+#else
+  static constexpr auto id = CLOCK_MONOTONIC;
+#endif
+
   static time_point now() noexcept {
     ::timespec t{};
-    ::clock_gettime(CLOCK_MONOTONIC, &t);  // cannot fail: a valid clock and a valid pointer
+    ::clock_gettime(id, &t);  // cannot fail: a valid clock and a valid pointer
     return time_point(std::chrono::seconds(t.tv_sec) + std::chrono::nanoseconds(t.tv_nsec));
   }
 };
@@ -162,7 +169,7 @@ inline bool park_on(std::uint32_t* word, std::uint32_t expected,
   if (deadline == nullptr) {
     ::os_sync_wait_on_address(word, expected, sizeof expected, OS_SYNC_WAIT_ON_ADDRESS_NONE);
   } else {
-    // Its deadline form counts Mach ticks, which steady_clock does not. A relative timeout is
+    // Its deadline form counts Mach ticks, which park_clock does not. A relative timeout is
     // recomputed on every call instead.
     const auto left = std::chrono::ceil<std::chrono::nanoseconds>(*deadline - park_clock::now());
     timed_out = left.count() <= 0 ||

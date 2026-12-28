@@ -47,7 +47,7 @@ child_result run_in_child(F body) {
 // True if `body` aborts after printing one line that contains `message`.
 template <class F>
 bool aborts_with(std::string_view message, F body) {
-  const child_result r = run_in_child(body);
+  child_result r = run_in_child(body);  // not const: macOS's W* macros cast that away
   const bool aborted = WIFSIGNALED(r.wait_status) && WTERMSIG(r.wait_status) == SIGABRT;
   const bool explained = r.stderr_text.contains(message);
   if (!aborted || !explained) {
@@ -58,7 +58,7 @@ bool aborts_with(std::string_view message, F body) {
 
 template <class F>
 bool exits_cleanly(F body) {
-  const child_result r = run_in_child(body);
+  child_result r = run_in_child(body);
   return WIFEXITED(r.wait_status) && WEXITSTATUS(r.wait_status) == 0 && r.stderr_text.empty();
 }
 

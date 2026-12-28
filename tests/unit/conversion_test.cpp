@@ -23,6 +23,7 @@ struct base {
 };
 struct derived : base {};
 using base_queue = mpmc::queue<std::shared_ptr<base>>;
+using derived_job = std::shared_ptr<derived>;
 
 struct point {
   int x;
@@ -99,17 +100,19 @@ void keeps_the_argument(status why, Push push) {
 
 TEST("a refused push leaves an argument of a convertible type untouched") {
   for (const status why : {status::full, status::closed}) {
-    keeps_the_argument(why, [](base_queue& q, auto&& job) { return q.try_push(std::move(job)); });
+    keeps_the_argument(why,
+                       [](base_queue& q, derived_job&& job) { return q.try_push(std::move(job)); });
     keeps_the_argument(
-        why, [](base_queue& q, auto&& job) { return q.try_push_for(std::move(job), 1ms); });
-    keeps_the_argument(why, [](base_queue& q, auto&& job) {
+        why, [](base_queue& q, derived_job&& job) { return q.try_push_for(std::move(job), 1ms); });
+    keeps_the_argument(why, [](base_queue& q, derived_job&& job) {
       return q.try_push_until(std::move(job), std::chrono::steady_clock::now() + 1ms);
     });
-    keeps_the_argument(
-        why, [](base_queue& q, auto&& job) { return q.producer().try_push(std::move(job)); });
+    keeps_the_argument(why, [](base_queue& q, derived_job&& job) {
+      return q.producer().try_push(std::move(job));
+    });
   }
   keeps_the_argument(status::closed,
-                     [](base_queue& q, auto&& job) { return q.push(std::move(job)); });
+                     [](base_queue& q, derived_job&& job) { return q.push(std::move(job)); });
 }
 
 TEST("a retried push of a convertible type delivers the object") {
@@ -182,7 +185,7 @@ struct pushing_output {
   checked_queue* q;
   pushing_output& operator*() noexcept { return *this; }
   pushing_output& operator=(int v) noexcept {
-    static_cast<void>(q->try_push(std::move(v)));
+    static_cast<void>(q->try_push(int{v}));
     return *this;
   }
   pushing_output& operator++() noexcept { return *this; }
@@ -212,6 +215,6 @@ TEST("checked: destructors and iterators inside a slot window must not re-enter 
     static mail_queue mail(4);
     static_cast<void>(
         mail.try_emplace([]() noexcept { static_cast<void>(mail.try_emplace(nullptr)); }));
-    static_cast<void>(mail.try_pop());  // moved out first: it dies after the pop has returned
+    MPMC_CHECK(mail.try_pop().has_value());  // moved out first: it dies after the pop has returned
   }));
 }
