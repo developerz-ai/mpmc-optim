@@ -2,7 +2,7 @@ version: 2
 # Monthly and grouped: pre-release repo, a PR per patch release is noise.
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    directories: [/, /.github/actions/check] # "/" finds the workflows, not local actions
     schedule:
       interval: monthly
     cooldown:

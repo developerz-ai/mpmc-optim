@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { ScriptError } from './script-error';
-import { latestTag, nextTag, parseBump } from './version';
+import { latestTag, nextTag, parseBump, previousTag } from './version';
 
 test('latest is numeric, not alphabetical, and ignores other tags', () => {
   expect(latestTag(['v0.9.0', 'v0.10.0', 'nightly', 'v1.0.0-rc.1'])).toBe('v0.10.0');
@@ -20,4 +20,11 @@ test('the first release is v0.1.0', () => {
 test('an unknown bump is a coded error', () => {
   expect(() => parseBump('huge')).toThrow(ScriptError);
   expect(() => parseBump(undefined)).toThrow(ScriptError);
+});
+
+test('the previous release is the highest one below, whatever came after', () => {
+  const tags = ['v0.9.0', 'v0.10.0', 'v0.10.1', 'v1.0.0', 'nightly'];
+  expect(previousTag(tags, 'v0.10.1')).toBe('v0.10.0');
+  expect(previousTag(tags, 'v0.9.0')).toBeNull();
+  expect(() => previousTag(tags, 'nightly')).toThrow(ScriptError);
 });

@@ -21,11 +21,30 @@ export function parseBump(value: string | undefined): Bump {
   );
 }
 
+const compare = (a: Version, b: Version) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+
 /** The highest release among the tags. Tags that are not vX.Y.Z are ignored. */
 export function latestTag(tags: readonly string[]): string | null {
-  const versions = tags.map(parseTag).filter((version) => version !== null);
-  versions.sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2]);
-  return versions[0] ? `v${versions[0].join('.')}` : null;
+  const latest = tags
+    .map(parseTag)
+    .filter((version) => version !== null)
+    .sort(compare)
+    .at(-1);
+  return latest ? `v${latest.join('.')}` : null;
+}
+
+/** The highest release below `tag`, or null when `tag` is the first. */
+export function previousTag(tags: readonly string[], tag: string): string | null {
+  const current = parseTag(tag);
+  if (!current) {
+    throw new ScriptError('MPMC_BAD_TAG', `${tag} is not vX.Y.Z`, 'pass a release tag');
+  }
+  return latestTag(
+    tags.filter((other) => {
+      const version = parseTag(other);
+      return version !== null && compare(version, current) < 0;
+    }),
+  );
 }
 
 /** The next tag. With no release yet, every bump starts at v0.1.0. */

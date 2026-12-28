@@ -2,7 +2,7 @@
 
 **A number counts only with its machine, pinning, compiler, flags, payload, capacity, occupancy and spread, and only if the difference it claims is larger than run-to-run noise.** Everything else is a hypothesis ([01-vision.md](01-vision.md)).
 
-Nothing in this file was measured. Commands that only read system state were checked on Linux 7.0, AMD Zen 3. Do not run benchmarks on a shared box.
+Run it with `bun scripts/bench.ts --quick` (`--selftest` first). The harness is [`bench/`](../../bench): one process per repetition, variants interleaved, and it refuses a busy machine. This file holds the method, never a result. Do not run benchmarks on a shared box.
 
 ## Rules
 
@@ -298,7 +298,7 @@ command:     <the one command that reruns this>
 | [nanobench](https://nanobench.ankerl.com/) | Single header, single-thread, reports instructions and branch misses via `perf_event` on Linux | No threads |
 | Custom harness | Open loop, roles, pinning, start barrier, HdrHistogram, machine capture | We own its bugs. Test it: a queue with an injected 1 ms stall MUST show up in p99.99 |
 
-Decision: custom harness for the matrix; nanobench or google/benchmark for single-thread path costs and the instruction gate. Either is acceptable; which one is an open question of taste, settled by whichever needs fewer workarounds for the gate.
+Decision: a custom harness for the whole matrix, path costs included ([`bench/driver/`](../../bench/driver)). It needs threads, open-loop latency and one process per repetition, and no library here offers all three.
 
 ## Energy
 

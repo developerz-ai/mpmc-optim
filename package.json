@@ -4,12 +4,13 @@
   "type": "module",
   "scripts": {
     "check": "bin/check",
-    "check:docs": "bun scripts/check-docs.ts",
-    "check:snippets": "bun scripts/check-snippets.ts",
+    "check:files": "bin/check --files",
+    "test": "bun scripts/test.ts",
+    "test:scripts": "bun test ./scripts",
+    "doctor": "bun scripts/doctor.ts",
     "help": "bun scripts/help.ts",
     "fmt": "biome check --write scripts",
-    "lint": "biome check scripts",
-    "test": "bun test scripts",
+    "lint": "biome check --error-on-warnings scripts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

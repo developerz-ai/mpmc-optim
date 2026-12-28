@@ -3,15 +3,17 @@ import { projectFiles } from '../git';
 import { proseLines } from '../markdown';
 import type { Finding } from '../report';
 import { readUtf8 } from '../text';
+import { checkDz } from './dz';
 import { checkIndexes, checkLinks, checkSecrets, checkTables } from './rules';
 
 const INDEXED_FOLDERS = ['docs/idea'];
 
-/** Runs every docs rule over the project and returns all findings. */
-export function checkDocs(rootPath: string): Finding[] {
+/** Runs every docs rule over the project, or over `only` these files, and returns all findings. */
+export function checkDocs(rootPath: string, only?: readonly string[]): Finding[] {
   const root = resolve(rootPath);
-  const findings = checkIndexes(root, INDEXED_FOLDERS);
-  for (const path of projectFiles(root)) {
+  const findings = [...checkIndexes(root, INDEXED_FOLDERS), ...checkDz(root)];
+  const paths = only ? only.map((file) => resolve(root, file)) : projectFiles(root);
+  for (const path of paths) {
     const text = readUtf8(path);
     if (text === null) continue;
     const file = relative(root, path);

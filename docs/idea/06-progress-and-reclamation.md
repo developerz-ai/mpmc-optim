@@ -22,7 +22,6 @@ Candidates from [03-algorithms.md](03-algorithms.md). Sources in [02-prior-art.m
 | Candidate | Guarantee | Why |
 |---|---|---|
 | A, sequence ring with CAS | blocking, mutex-free | Producer stopped between claim and publish: consumers can never pass its ticket. Vyukov says the same of the original |
-| A-strict | blocking | Additionally spins while an operation is in flight |
 | B, FAA tickets | blocking | A ticket is an obligation; waiting loops are unbounded |
 | C, SCQ | lock-free (author's proof, sequential consistency assumed) | A stalled thread's entry is skipped by cycle bump |
 | wCQ | wait-free (authors' proof) | SCQ plus fast-path/slow-path helping; needs double-width CAS |

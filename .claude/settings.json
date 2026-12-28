@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(bin/check *)",
+      "Bash(bin/setup *)",
+      "Bash(bun scripts/test.ts *)",
+      "Bash(bun scripts/check.ts *)",
+      "Bash(bun scripts/check-docs.ts *)",
+      "Bash(bun scripts/check-snippets.ts *)",
+      "Bash(bun scripts/bench.ts *)",
+      "Bash(bun scripts/amalgamate.ts *)",
+      "Bash(bun scripts/doctor.ts *)",
+      "Bash(bun scripts/help.ts *)",
+      "Bash(bun scripts/changes.ts *)",
+      "Bash(bun test scripts*)",
+      "Bash(bunx biome *)",
+      "Bash(bunx tsc *)",
+      "Bash(clang-format *)",
+      "Bash(cmake *)",
+      "Bash(ctest *)",
+      "Bash(ninja *)",
+      "Bash(git status *)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git show *)",
+      "Bash(git blame *)",
+      "Bash(git ls-files *)",
+      "Bash(git merge-base *)",
+      "Bash(git rev-parse *)",
+      "Bash(git branch --show-current)",
+      "Bash(git tag --list *)",
+      "Bash(gh pr view *)",
+      "Bash(gh pr list *)",
+      "Bash(gh pr diff *)",
+      "Bash(gh pr checks *)",
+      "Bash(gh run view *)",
+      "Bash(gh run list *)",
+      "Bash(gh run watch *)",
+      "Bash(gh issue view *)",
+      "Bash(gh issue list *)",
+      "Bash(gh release view *)",
+      "Bash(gh release list *)",
+      "mcp__ulsp__explore",
+      "mcp__ulsp__search",
+      "mcp__ulsp__symbol",
+      "mcp__ulsp__relations",
+      "mcp__ulsp__impact",
+      "mcp__ulsp__path",
+      "mcp__ulsp__map",
+      "mcp__ulsp__status",
+      "mcp__ulsp__settle"
+    ],
+    "ask": ["Bash(bun scripts/release.ts *)"],
+    "deny": [
+      "Read(.env)",
+      "Read(.env.*)",
+      "Read(*.pem)",
+      "Read(*.key)",
+      "Read(.secrets)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.netrc)",
+      "Read(~/.config/gh/hosts.yml)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/format-edited.sh",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

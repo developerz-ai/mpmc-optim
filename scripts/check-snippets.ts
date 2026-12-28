@@ -3,7 +3,8 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
-import { checkSnippets, requireCompilers } from './lib/compile';
+import { checkSnippets } from './lib/compile';
+import { requireCompilers } from './lib/compilers';
 import { projectFiles } from './lib/git';
 import { REPO_ROOT } from './lib/paths';
 import { type Finding, report, runScript } from './lib/report';

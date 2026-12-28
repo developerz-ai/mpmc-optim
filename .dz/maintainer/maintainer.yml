@@ -1,0 +1,83 @@
+# yaml-language-server: $schema=https://developerz.ai/schemas/maintainer.v1.json
+# developerz.ai maintainer policy: developerz-ai/mpmc-optim
+#
+# The bot triages, answers, reviews, and merges its own and the dependency bots' pull requests on
+# green. It never releases: a release is a tag the owner asks for (CLAUDE.md, .github/workflows/release.yml).
+version: 1
+
+tone:
+  voice: friendly
+  language: en
+
+triage:
+  ask_for_repro: true
+  # `environment` = CPU architecture, compiler and version, flags, policies in the queue type.
+  # Without them an ordering bug cannot be told from a build problem.
+  required_fields: [steps, expected, actual, version, environment]
+  qualify_into: [bug, feature, dupe, question, docs]
+  close_unanswered_repro_after_days: 21
+  # The only out-of-scope answers, in the words the bot quotes. Source: docs/idea/01-vision.md, 04-api.md.
+  non_goals:
+    - "front(), peek(), empty(), full() or size(): stale on return, so they invite check-then-act races"
+    - "Elements that can throw on move or destroy: a claimed ticket cannot be handed back"
+    - "Priority, delay, persistence or networking"
+    - "A task scheduler or thread pool: this is a building block for one"
+    - "Inter-process queues in the first release"
+    - "A runtime dependency. The C++ library stays header-only, and the C ABI only wraps it"
+    - "Code copied from a GPL or unlicensed project: cite the idea and reimplement it"
+    - "Outside contributors' changes to CI or release automation (.github/, bin/, scripts/release.ts): members maintain that pipeline"
+
+handoff:
+  mode: fleet
+  ask_reporter_first: false
+
+pr:
+  wait_for_other_bots: [coderabbit]
+  # The aggregate job of .github/workflows/ci.yml: red when any leg is red. Raw check-run name.
+  required_checks: ["ci-ok"]
+  auto_merge: true
+  auto_merge_scope: own_and_dependency_bots
+  admin_merge: "off" # never past a red or missing check
+  human_merge:
+    # What publishes binaries under this repo's name. No pull request runs the release jobs, so a bad
+    # bump of their actions would first run with write permissions.
+    paths: [".github/**", "bin/**", "scripts/release.ts", "scripts/release/**", "scripts/lib/release/**"]
+  require_review: true
+  close_awaiting_author_after_days: 30
+
+review:
+  force: true # without this the review defers to CodeRabbit where CodeRabbit is active
+  mandatory_passes: [correctness, tests, api_contract, performance]
+  risk_paths:
+    - "include/mpmc/**"
+    - "tests/model/**"
+
+release:
+  # No manager and no channels: the tag workflow is the one publish path.
+  manager: none
+  channels: []
+
+escalate:
+  # Empty: nothing beyond the platform's own asks (security, licence, CLA).
+  ask_before_acting: []
+
+schedules:
+  - name: health
+    days: [mon]
+    weeks_of_month: [1] # the first Monday of the month. The cadence lives here, not in the brief
+    hours_utc: [8]
+    brief_file: .dz/schedules/health.md
+
+# Dependabot covers the two ecosystems this repo has. Nothing it depends on ships to a user.
+devops:
+  watch: "off"
+
+scout:
+  survey: broken_only
+
+# The gate checks links, anchors, snippets and the docs index on every pull request.
+care:
+  docs_drift: "off"
+
+branches:
+  close_inactive_after_days: 60

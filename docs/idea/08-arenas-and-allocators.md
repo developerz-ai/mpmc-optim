@@ -9,7 +9,7 @@ As of 2026-11. Linux x86-64 first; other platforms are noted where they differ.
 | Memory | Size known | Allocated | Freed | Allocator |
 |---|---|---|---|---|
 | Ring (slots + sequences) | Construction | Constructor | Destructor | One aligned block or one mapping |
-| Segment (unbounded variant) | Construction | Lazily, on first producer overflow | When drained, after reclamation ([06](06-progress-and-reclamation.md)) | Segment pool, then upstream |
+| Segment (unbounded variant, not built) | Construction | Lazily, on first producer overflow | When drained, after reclamation ([06](06-progress-and-reclamation.md)) | Segment pool, then upstream |
 | Handle state | Construction | Handle constructor | Handle destructor | Inline in the handle, or caller's allocator |
 | User payload behind a pointer | User | Producer thread | **Consumer thread** | User's choice. This is the hard case. |
 
@@ -53,9 +53,9 @@ As of 2026-11: mimalloc v3 is the recommended line (latest release v3.7.1). jema
 |---|---|
 | Queue internals | Never free to the general allocator on the hot path. Segments recycle through the queue's own pool |
 | Payloads | Prefer moving values through the slot, not pointers. No allocation, no remote free |
-| Pointer payloads | Give the user a pool whose `deallocate` is a remote-free push, drained by the producer. Sketch below |
+| Pointer payloads | [`memory::pool<T>`](#the-payload-pool). The remote-free list below is the unshipped alternative |
 
-No allocator benchmark is cited on purpose: results swing with workload. Never publish a pointer-payload number without naming the allocator ([19](19-benchmarking.md)); which one to recommend is open ([23](23-open-questions.md)).
+No allocator benchmark is cited on purpose: results swing with workload. Never publish a pointer-payload number without naming the allocator ([19](19-benchmarking.md)); none is recommended.
 
 ### Remote-free list
 
@@ -132,14 +132,31 @@ Use `std::pmr` at the **cold boundary** (construction, segment growth). Never on
 
 ## Allocator-aware API
 
-Public surface is owned by [04-api.md](04-api.md). Constraints from this doc:
+The contract (rebind, one allocation, raw pointers, alignment check) is in [04-api.md](04-api.md#memory). Shipped: [`memory.hpp`](../../include/mpmc/memory.hpp), [`detail/vm.hpp`](../../include/mpmc/detail/vm.hpp), [`pool.hpp`](../../include/mpmc/pool.hpp). A default queue maps its slots from 1 MiB on; huge pages, prefault and NUMA placement are opt-in, and nothing is ever pinned.
 
-| Rule | Why |
+| Piece | What it does |
 |---|---|
-| Queue takes `Allocator = std::allocator<std::byte>` as the last template parameter, plus a pmr alias | Costs nothing by default (`[[no_unique_address]]`, see [11](11-cpp23-craft.md)) |
-| Go through `std::allocator_traits`, rebind to the slot type | The only portable route; `std::allocator` honours over-aligned `T` since C++17 |
-| One `allocate` in the constructor, one `deallocate` in the destructor | I5. Verified by the zero-allocation test below |
-| A `from_storage(std::span<std::byte>)` constructor that adopts caller memory | Lets users supply a mapping, huge pages, shared memory or a static buffer without an allocator type |
+| `memory::mapping` | Owns one zero-filled anonymous mapping. `granted()` reports what the system gave: huge pages, prefault, interleave, guards |
+| `memory::map_options` | `pages`: `base`, `transparent_huge`, `explicit_huge` (falls back to transparent). `prefault`: `none`, `populate` (every page committed or construction fails). `numa`: `local`, `interleave`. `guard`: inaccessible page on each side |
+| `memory::mapped_allocator<T, Options>` | One mapping per allocation; declares `allocates_zeroed` |
+| none (default) | [`detail/adaptive_allocator.hpp`](../../include/mpmc/detail/adaptive_allocator.hpp). Slots of 1 MiB or more: as `lazy_memory`. Smaller: one zeroed heap block that shares no destructive-size block with its neighbours |
+| `policy::lazy_memory` | Base pages, committed at first touch: construction is O(1), the fault is paid on the hot path |
+| `policy::prefaulted_memory` | `MADV_POPULATE_WRITE` (touch loop before Linux 5.14): the constructor pays |
+| `policy::huge_pages` | `explicit_huge` and prefaulted |
+| `allocates_zeroed` | The allocator's promise that every byte reads zero. With trivially default constructible slots the ring then writes nothing ([10](10-raii-and-lifetime.md#objects-in-zero-filled-or-mapped-memory)) |
+
+- Mapping: reserve `PROT_NONE`, trim to alignment, `mprotect` to writable. Strict overcommit refuses there, not at first touch.
+- Without `mmap` or `VirtualAlloc` (or with `MPMC_VM_PORTABLE`): zeroed heap memory, and `granted()` says populated. On Windows: base pages, local placement.
+- `std::allocator` and `std::pmr` cannot promise zeroed memory: the ring value-constructs every slot, which commits every page.
+- **A lazy ring takes two faults per page** (observed, As of 2026-12; cause presumed: the first push reads the slot sequence, faulting in the shared zero page, then the publish writes it and takes a copy-on-write fault).
+
+### The payload pool
+
+`memory::pool<T, Allocator>`: a fixed number of nodes, `try_acquire()` returns a one-word `pool_ptr<T>` that travels through a queue; destroying it, on any thread, destroys the `T` and returns the node.
+
+- Free nodes sit in the library's own ring: one claim per acquire or release, nothing allocated after the constructor. Mutex-free, not lock-free.
+- Nodes are reused in FIFO order, so a pool over lazy memory ends up fully committed.
+- Free nodes are ASan-poisoned. Destroying the pool while a `pool_ptr` is alive aborts.
 
 ## Lazy allocation
 
@@ -163,7 +180,7 @@ Vision goal 5: reserve eagerly, commit on touch, opt-in prefault. Virtual addres
 
 | Pitfall | Detail | Check |
 |---|---|---|
-| **Initialising sequences commits the whole ring** | A Vyukov-style ring writes `seq[i] = i` to every slot in the constructor. That touches every page, so "lazy" is a lie | Choose a sequence encoding where **all-zero bytes mean "empty, lap 0"**. Fresh anonymous pages are zero-filled. Owned by [03-algorithms.md](03-algorithms.md); lifetime rules for zero-filled storage in [10](10-raii-and-lifetime.md#objects-in-zero-filled-or-mapped-memory) |
+| **Initialising sequences commits the whole ring** | A Vyukov-style ring writes `seq[i] = i` to every slot in the constructor. That touches every page, so "lazy" is a lie | The shipped encoding reads **all-zero bytes as "empty, lap 0"**. Fresh anonymous pages are zero-filled. Owned by [03-algorithms.md](03-algorithms.md); lifetime rules for zero-filled storage in [10](10-raii-and-lifetime.md#objects-in-zero-filled-or-mapped-memory) |
 | `MAP_NORESERVE` is a hint | "In mode 2 the MAP_NORESERVE flag is ignored"; the man page says there are "no guarantees" | Reserve with `PROT_NONE`, which is uncharged in every mode |
 | Commit fails late | Under `vm.overcommit_memory=2`, `mprotect` to writable returns `ENOMEM`. Under modes 0 and 1 the failure arrives as the OOM killer at touch time | Check every `mprotect`; offer prefault for users who need failure at construction |
 | First-touch latency on the hot path | A producer that crosses into an untouched page takes a fault inside `push` | Tail benchmark with and without prefault ([19](19-benchmarking.md)); count with `perf stat -e page-faults` |
@@ -185,133 +202,14 @@ Page-fault cost in nanoseconds is not quoted: it depends on kernel, page size, c
 |---|---|---|---|---|
 | **THP, `madvise` mode** | Align the mapping to 2 MiB, `madvise(p, n, MADV_HUGEPAGE)` | Fewer TLB entries for the ring ([09](09-cache-friendly-allocation.md#tlb-reach)) | "larger clear-page copy-page in page faults"; RSS grows in 2 MiB steps | Silent fallback to 4 KiB. Read `thp_fault_fallback` in `/proc/vmstat` and `AnonHugePages` in `/proc/<pid>/smaps` |
 | THP, synchronous | `madvise(p, n, MADV_COLLAPSE)` (Linux 6.1) after prefault | Collapse now, at a time you choose, not when khugepaged gets round to it | Blocks the caller; best effort | `EBUSY`/`ENOMEM`: check the return value |
-| **hugetlbfs** | `mmap(..., MAP_HUGETLB \| MAP_HUGE_2MB \| ...)` | Guaranteed huge pages from a reserved pool, never swapped | Needs `vm.nr_hugepages` set by an admin; length must be a multiple of the huge page size | `mmap` fails when the pool is empty. Fall back to THP and log it |
+| **hugetlbfs** | `mmap(..., MAP_HUGETLB \| MAP_HUGE_2MB \| ...)` | Guaranteed huge pages from a reserved pool, never swapped | Needs `vm.nr_hugepages` set by an admin; length must be a multiple of the huge page size | `mmap` fails when the pool is empty. It can also succeed and the page be refused at the fault: `mmap` only reserves in the pool, and a hugetlb cgroup limit is enforced at fault time with `SIGBUS` ([HugeTLB controller](https://docs.kernel.org/admin-guide/cgroup-v1/hugetlb.html)). Commit with `MADV_POPULATE_WRITE` before handing the range out; on either failure fall back to THP and report it |
 
 Sources: [THP admin guide](https://docs.kernel.org/admin-guide/mm/transhuge.html), [hugetlbpage](https://docs.kernel.org/admin-guide/mm/hugetlbpage.html), [mmap(2)](https://man7.org/linux/man-pages/man2/mmap.2.html).
 
 - THP `defrag` setting decides whether a fault **stalls** for compaction. `always`: "will stall on allocation failure and directly reclaim pages and compact memory". Latency-critical users prefault at startup or set `defer`.
 - "the mmap region has to be hugepage naturally aligned". An unaligned 2 MiB ring gets zero huge pages.
+- The library never hands out an uncommitted hugetlb range: `page_kind::explicit_huge` populates whatever `prefault` says, and the grant says so (`detail/vm.hpp`, `map_with`). A kernel before 5.14 has no populate that reports instead of signalling, so there the pool is not used.
 - THP and lazy commit pull in opposite directions: one touch commits 2 MiB. Offer THP only with prefault.
-
-### A growable virtual-memory arena
-
-Single owner thread. Reserves once, commits in 2 MiB steps, bumps, rewinds with RAII marks, poisons what is not handed out.
-
-```cpp
-// check: run
-#include <cstddef>
-#include <cstdint>
-#include <new>
-#if defined(__linux__)
-#include <sys/mman.h>
-#if __has_include(<sanitizer/asan_interface.h>)
-#include <sanitizer/asan_interface.h>  // macros expand to nothing without ASan
-#else
-#define ASAN_POISON_MEMORY_REGION(p, n) ((void)(p), (void)(n))
-#define ASAN_UNPOISON_MEMORY_REGION(p, n) ((void)(p), (void)(n))
-#endif
-class vm_arena {
-public:
-    struct mark { std::size_t top; };
-    explicit vm_arena(std::size_t reserve_bytes) : cap_(round_up(reserve_bytes, commit_step)) {
-        void* p = ::mmap(nullptr, cap_, PROT_NONE,
-                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-        if (p == MAP_FAILED) throw std::bad_alloc{};
-        base_ = static_cast<std::byte*>(p);
-    }
-    ~vm_arena() {
-        ASAN_UNPOISON_MEMORY_REGION(base_, committed_);
-        ::munmap(base_, cap_);
-    }
-    vm_arena(const vm_arena&) = delete;
-    vm_arena& operator=(const vm_arena&) = delete;
-    // nullptr when the reservation is exhausted or the kernel refuses the commit.
-    [[nodiscard]] void* allocate(std::size_t bytes, std::size_t align) noexcept {
-        const auto addr = reinterpret_cast<std::uintptr_t>(base_) + top_;
-        const std::size_t start = top_ + ((std::uintptr_t{0} - addr) & (align - 1));
-        if (start > cap_ || bytes > cap_ - start) return nullptr;
-        const std::size_t end = start + bytes;
-        if (end > committed_ && !commit(end)) return nullptr;
-        ASAN_UNPOISON_MEMORY_REGION(base_ + start, bytes);
-        top_ = end;
-        return base_ + start;
-    }
-    [[nodiscard]] mark save() const noexcept { return {top_}; }
-    void rewind(mark m) noexcept {
-        ASAN_POISON_MEMORY_REGION(base_ + m.top, top_ - m.top);
-        top_ = m.top;
-    }
-    // Give physical pages above the high-water mark back. Address range stays reserved.
-    void decommit_unused() noexcept {
-        const std::size_t keep = round_up(top_, commit_step);
-        if (keep >= committed_) return;
-        // Syscalls are not instrumented accesses: poisoned ranges are fine here.
-        (void)::madvise(base_ + keep, committed_ - keep, MADV_DONTNEED);
-        (void)::mprotect(base_ + keep, committed_ - keep, PROT_NONE);  // drops the commit charge
-        committed_ = keep;
-    }
-    [[nodiscard]] std::size_t used() const noexcept { return top_; }
-    [[nodiscard]] std::size_t committed() const noexcept { return committed_; }
-
-private:
-    static constexpr std::size_t commit_step = std::size_t{1} << 21;  // 2 MiB
-    static constexpr std::size_t round_up(std::size_t n, std::size_t to) noexcept {
-        return (n + to - 1) & ~(to - 1);
-    }
-    bool commit(std::size_t end) noexcept {
-        const std::size_t want = round_up(end, commit_step);  // cap_ is a multiple of the step
-        if (::mprotect(base_ + committed_, want - committed_, PROT_READ | PROT_WRITE) != 0) {
-            return false;  // ENOMEM under strict overcommit
-        }
-        ASAN_POISON_MEMORY_REGION(base_ + committed_, want - committed_);
-        committed_ = want;
-        return true;
-    }
-    std::size_t cap_;
-    std::byte* base_ = nullptr;
-    std::size_t top_ = 0;
-    std::size_t committed_ = 0;
-};
-// RAII mark: everything allocated inside the scope is released at scope exit.
-class scratch_scope {
-public:
-    explicit scratch_scope(vm_arena& a) noexcept : arena_(a), mark_(a.save()) {}
-    ~scratch_scope() { arena_.rewind(mark_); }
-    scratch_scope(const scratch_scope&) = delete;
-    scratch_scope& operator=(const scratch_scope&) = delete;
-private:
-    vm_arena& arena_;
-    vm_arena::mark mark_;
-};
-int main() {
-    vm_arena arena(std::size_t{1} << 30);  // 1 GiB of address space, no memory yet
-    if (arena.committed() != 0) return 1;
-    auto* a = static_cast<std::uint64_t*>(arena.allocate(sizeof(std::uint64_t), alignof(std::uint64_t)));
-    if (a == nullptr || *a != 0 || arena.committed() != (std::size_t{1} << 21)) return 2;
-
-    const std::size_t before = arena.used();
-    {
-        scratch_scope scope(arena);
-        auto* big = static_cast<std::byte*>(arena.allocate(std::size_t{3} << 20, 64));
-        if (big == nullptr || big[0] != std::byte{0}) return 3;  // fresh pages are zero
-        big[(std::size_t{3} << 20) - 1] = std::byte{1};
-    }
-    if (arena.used() != before) return 4;
-    arena.decommit_unused();
-    if (arena.committed() != (std::size_t{1} << 21)) return 5;
-    if (arena.allocate(std::size_t{2} << 30, 8) != nullptr) return 6;  // beyond the reservation
-    return 0;
-}
-#else
-int main() { return 0; }  // POSIX mmap only; Windows uses VirtualAlloc MEM_RESERVE / MEM_COMMIT
-#endif
-```
-
-| Goes wrong | Fix |
-|---|---|
-| `align` not a power of two | The mask arithmetic silently returns misaligned memory. Assert `std::has_single_bit(align)` at the boundary |
-| Rewinding a mark from another scope out of order | LIFO only. In debug, store a depth counter in the mark and assert it |
-| Pointers kept across `decommit_unused()` | Anything above the high-water mark is gone and reads fault |
 
 ## Teaching the checkers about arenas
 

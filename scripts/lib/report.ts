@@ -9,12 +9,15 @@ export type Finding = {
 
 const wantsJson = (argv: readonly string[]) => argv.includes('--json');
 
+export const formatFindings = (findings: readonly Finding[]) =>
+  findings.map((f) => `${f.file}:${f.line}: ${f.code}: ${f.message}`).join('\n');
+
 /** Prints findings for humans or as JSON, and returns the process exit code. */
 export function report(name: string, findings: readonly Finding[], argv: readonly string[]) {
   if (wantsJson(argv)) {
     console.log(JSON.stringify({ ok: findings.length === 0, errors: findings }, null, 2));
   } else {
-    for (const f of findings) console.log(`${f.file}:${f.line}: ${f.code}: ${f.message}`);
+    if (findings.length) console.log(formatFindings(findings));
     console.log(findings.length ? `${name}: ${findings.length} problem(s)` : `${name}: ok`);
   }
   return findings.length ? 1 : 0;

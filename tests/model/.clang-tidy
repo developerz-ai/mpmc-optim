@@ -1,0 +1,4 @@
+# The library's callbacks are noexcept and the checker behind them allocates: running out of memory
+# in a test may terminate it.
+InheritParentConfig: true
+Checks: '-bugprone-exception-escape'

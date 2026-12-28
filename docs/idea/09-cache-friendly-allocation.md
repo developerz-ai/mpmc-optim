@@ -27,7 +27,9 @@ Header-only library + two translation units built with different `-mtune` + a la
 
 **Rule.** The library defines its own constant, fixed per architecture, overridable by one macro that the build system sets for every TU. Do not `static_assert` it against the std value: GCC 15 and Clang 22 report 256 on generic AArch64 (seen in this repo's Arm CI, 2026-11), so the assert fails there and would tie the layout check to tuning flags.
 
-| Architecture | `destructive_size` (proposed default) | Why |
+Shipped in [`detail/config.hpp`](../../include/mpmc/detail/config.hpp) as `mpmc::destructive_size`, override `MPMC_DESTRUCTIVE_SIZE`; `constructive_size` is 64.
+
+| Architecture | `destructive_size` | Why |
 |---|---|---|
 | x86-64 | 128 | 64-byte lines fetched in pairs by the adjacent-line prefetcher |
 | aarch64 | 128 | Apple silicon reports 128-byte lines; costs little elsewhere. Cores with 256-byte lines (A64FX) need the override macro |
@@ -37,75 +39,17 @@ Header-only library + two translation units built with different `-mtune` + a la
 
 Whether 128 beats 64 on current x86 is unmeasured here. Experiment: two threads each incrementing its own atomic, spaced 64 then 128 bytes apart, pinned to different cores, prefetcher on and off, on Intel and AMD ([19](19-benchmarking.md)). Until then 128 is the safe default: the cost is a few hundred bytes per queue.
 
-## Queue layout, with the tests that pin it
+## Queue layout
 
-```cpp
-// check: compile
-#include <atomic>
-#include <cstddef>
-#include <cstdint>
-#include <new>
-#include <type_traits>
+Shipped: [`detail/layout.hpp`](../../include/mpmc/detail/layout.hpp), [`detail/storage.hpp`](../../include/mpmc/detail/storage.hpp).
 
-namespace mpmc {
-
-#if defined(MPMC_DESTRUCTIVE_SIZE)  // set for EVERY translation unit or not at all
-inline constexpr std::size_t destructive_size = MPMC_DESTRUCTIVE_SIZE;
-#elif defined(__s390x__)
-inline constexpr std::size_t destructive_size = 256;
-#elif defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(__powerpc64__)
-inline constexpr std::size_t destructive_size = 128;
-#else
-inline constexpr std::size_t destructive_size = 64;
-#endif
-inline constexpr std::size_t constructive_size = 64;
-
-// Members ordered by writer, not by "logical" grouping.
-struct ring_header {
-    // Block 0: written once in the constructor, then read by everyone. True sharing, wanted.
-    std::byte* slots = nullptr;
-    std::uint64_t mask = 0;
-    // Block 1: written by producers.
-    alignas(destructive_size) std::atomic<std::uint64_t> tail{0};
-    // Block 2: written by consumers.
-    alignas(destructive_size) std::atomic<std::uint64_t> head{0};
-};
-
-constexpr std::size_t block_of(std::size_t offset) noexcept { return offset / destructive_size; }
-
-static_assert(std::is_standard_layout_v<ring_header>);  // keeps offsetof well defined
-static_assert(alignof(ring_header) == destructive_size);
-static_assert(sizeof(ring_header) % destructive_size == 0);  // nothing foreign shares the last block
-static_assert(block_of(offsetof(ring_header, mask)) == block_of(offsetof(ring_header, slots)));
-static_assert(block_of(offsetof(ring_header, tail)) != block_of(offsetof(ring_header, mask)));
-static_assert(block_of(offsetof(ring_header, head)) != block_of(offsetof(ring_header, tail)));
-static_assert(offsetof(ring_header, mask) + sizeof(std::uint64_t) <= constructive_size);
-
-// Slot: sequence and element are touched by the same operation, so they share a line.
-template <class T>
-struct slot {
-    std::atomic<std::uint64_t> sequence;
-    union {
-        T value;  // lifetime managed by hand, see 10-raii-and-lifetime.md
-    };
-    slot() noexcept {}
-    ~slot() {}
-};
-
-static_assert(sizeof(slot<std::uint64_t>) == 16);
-static_assert(constructive_size / sizeof(slot<std::uint64_t>) == 4);  // 4 slots per line: see remapping
-
-}  // namespace mpmc
-int main() {}
-```
-
-| Test | Catches |
+| Piece | Layout |
 |---|---|
-| `block_of(a) != block_of(b)` | A new member silently merging two writer groups |
-| `sizeof % destructive_size == 0` | The next heap object sharing the consumers' block |
-| `is_standard_layout` | `offsetof` on a non-standard-layout type is only conditionally supported |
-| `sizeof(slot<T>)` for the benchmark payloads | A padding change that halves slots per line |
-| Runtime: `assert(reinterpret_cast<uintptr_t>(this) % destructive_size == 0)` | Allocation through a path that drops alignment (`malloc` of an over-aligned type, a C API) |
+| Ring object | Three `block_of<>`: read-mostly (slot pointer, masks), tail, head. Each aligned to and a multiple of `destructive_size`, pinned by `static_assert` |
+| `spsc_ring` | Same, with each counter beside its owner's cached copy of the other counter |
+| Slot | `{sequence, cell}`: one line per operation for a small `T`. `padded` aligns each slot to `destructive_size` |
+| Slot array | Inside the object with `static_capacity<N>`, else one allocation, alignment checked |
+| Parking queue | Two eventcounts, one destructive block each ([07](07-waiting.md)) |
 
 Layout asserts prove the layout. They do not prove absence of false sharing with **other** objects, or within the slot array. That needs `perf c2c` ([20-profiling.md](20-profiling.md)).
 
@@ -134,6 +78,8 @@ Memory figures are arithmetic (`2^20 × size`). Which wins on throughput depends
 
 ## Index remapping
 
+Shipped as the default layout, `compact`: swap the low index bits with the next ones, bits = log2(slots per 64-byte line); identity when a slot fills a line or capacity is below 2^(2N). `contiguous` and `spsc_ring` keep ticket order. Only the final array index is remapped. Whether `compact` should stay the default awaits measurement ([23](23-open-questions.md)).
+
 Goal: consecutive tickets touch different lines, without padding. Requires power-of-two capacity and a **bijection** on indices.
 
 | Library | Method | Verified in source |
@@ -144,58 +90,7 @@ Goal: consecutive tickets touch different lines, without padding. Requires power
 
 atomic_queue's source comments claim its `RemapAnd` is "at least +1% faster throughput benchmark relative to RemapXor" and `RemapBmi` "+1.5%". Those are the author's numbers with no hardware stated; treat as a hint that the remap sits on the critical path.
 
-```cpp
-// check: compile
-#include <array>
-#include <cstddef>
-#include <cstdint>
-
-// Swap the low `bits` bits with the next `bits` bits. Idea from atomic_queue (MIT); code is ours.
-constexpr std::uint64_t remap_swap(std::uint64_t ticket, std::uint64_t mask, unsigned bits) noexcept {
-    const std::uint64_t low = (std::uint64_t{1} << bits) - 1;
-    const std::uint64_t i = ticket & mask;
-    return ((i >> bits) & low) | ((i & low) << bits) | (i & ~(low | (low << bits)));
-}
-
-// Multiply by an odd constant: a bijection modulo any power of two.
-constexpr std::uint64_t remap_stride(std::uint64_t ticket, std::uint64_t mask, std::uint64_t odd) noexcept {
-    return (ticket * odd) & mask;
-}
-
-template <class F>
-constexpr bool is_bijection(F f, std::size_t capacity) {
-    std::array<bool, 1024> seen{};
-    for (std::size_t t = 0; t < capacity; ++t) {
-        const auto i = static_cast<std::size_t>(f(t));
-        if (i >= capacity || seen[i]) return false;
-        seen[i] = true;
-    }
-    return true;
-}
-
-// Tickets t and t+1 must land at least `per_line` slots apart, the wrap included.
-template <class F>
-constexpr bool neighbours_split(F f, std::size_t capacity, std::size_t per_line) {
-    for (std::size_t t = 0; t < capacity; ++t) {
-        const auto a = static_cast<std::size_t>(f(t));
-        const auto b = static_cast<std::size_t>(f(t + 1));
-        if (a / per_line == b / per_line) return false;
-    }
-    return true;
-}
-
-inline constexpr std::size_t cap = 1024;  // slots
-inline constexpr unsigned bits = 2;       // 4 slots of 16 bytes per 64-byte line
-constexpr auto swap4 = [](std::uint64_t t) { return remap_swap(t, cap - 1, bits); };
-constexpr auto stride5 = [](std::uint64_t t) { return remap_stride(t, cap - 1, 5); };
-
-static_assert(is_bijection(swap4, cap));
-static_assert(is_bijection(stride5, cap));
-static_assert(neighbours_split(swap4, cap, 4));
-static_assert(neighbours_split(stride5, cap, 4));
-static_assert(remap_swap(1, cap - 1, bits) == 4);  // ticket 1 -> first slot of line 1
-int main() {}
-```
+The shipped function is `swap_low_bits` in [`detail/layout.hpp`](../../include/mpmc/detail/layout.hpp) (idea from atomic_queue, MIT; code is ours), with `static_assert`s that it is a bijection and splits neighbouring tickets.
 
 | Use when | Do NOT use when |
 |---|---|
@@ -228,7 +123,7 @@ Pick AoS for `sizeof(slot) <= constructive_size`. Reconsider at larger `T`: the 
 | `head` or `tail`, `mask`, `slots`, the slot | Waiter count, eventcount ([07](07-waiting.md)), cached opposite index | Allocator, capacity as given, name, counters, handle registry |
 
 - Cold fields go **after** the hot blocks or behind a pointer. Never between head and tail.
-- A handle's cached copy of the opposite counter is hot for its owner only. It lives in the handle, not in the queue.
+- A side's cached copy of the opposite counter is hot for its owner only: `spsc_ring` keeps it in that side's block.
 - Do not split so far that the slow path needs a second cache miss to learn it is the slow path.
 
 ## Sets, colours and 4K aliasing

@@ -1,0 +1,181 @@
+// Policies: one tag type per category, any order, each category at most once, defaults for the rest.
+// `make_config` canonicalises them, so policy order never creates a second type.
+#pragma once
+
+#include <bit>
+#include <concepts>
+#include <cstddef>
+#include <memory>
+#include <type_traits>
+
+#include "detail/adaptive_allocator.hpp"
+#include "detail/backend.hpp"
+#include "detail/orders.hpp"
+
+namespace mpmc::inline v1 {
+
+namespace policy {
+
+struct wait_tag {};
+struct layout_tag {};
+struct capacity_tag {};
+struct producers_tag {};
+struct consumers_tag {};
+struct checks_tag {};
+struct stats_tag {};
+struct allocator_tag {};
+
+// Waiting. Every policy but no_wait adds push, pop and their timed forms.
+struct no_wait {
+  using category = wait_tag;
+};
+struct spin {
+  using category = wait_tag;
+};  // never sleeps: one core per waiter
+struct spin_then_park {
+  using category = wait_tag;
+};  // default
+struct park {
+  using category = wait_tag;
+};  // sleeps at once: threads outnumber cores
+
+// Slot placement.
+struct compact {
+  using category = layout_tag;
+};  // dense, neighbours remapped apart. Default
+struct contiguous {
+  using category = layout_tag;
+};  // dense, ticket order: large batches
+struct padded {
+  using category = layout_tag;
+};  // one slot per destructive_size
+
+struct dynamic_capacity {
+  using category = capacity_tag;
+};
+template <std::size_t N>
+  requires(std::has_single_bit(N))
+struct static_capacity {
+  using category = capacity_tag;
+  static constexpr std::size_t value = N;
+};
+
+// Thread roles. A single_* side drops its contended RMW. Breaking the promise is undefined behaviour;
+// `checked` detects it.
+struct multi_producer {
+  using category = producers_tag;
+};
+struct single_producer {
+  using category = producers_tag;
+};
+struct multi_consumer {
+  using category = consumers_tag;
+};
+struct single_consumer {
+  using category = consumers_tag;
+};
+
+struct unchecked {
+  using category = checks_tag;
+};
+struct checked {
+  using category = checks_tag;
+};  // live handles, roles, re-entry; aborts on misuse
+
+struct no_stats {
+  using category = stats_tag;
+};
+struct counters {
+  using category = stats_tag;
+};  // per-handle, never a shared line
+
+template <class A>
+struct allocator {
+  using category = allocator_tag;
+  using type = A;
+};
+
+}  // namespace policy
+
+namespace detail {
+
+struct backend_tag {};
+struct orders_tag {};
+// Zeroed, and lazily committed from detail::lazy_threshold on. The plain heap is
+// policy::allocator<std::allocator<std::byte>>.
+struct default_allocator {
+  using category = policy::allocator_tag;
+  using type = adaptive_allocator<std::byte>;
+};
+
+// Test seams. Not public API.
+template <class B>
+struct use_backend {
+  using category = backend_tag;
+  using type = B;
+};
+template <template <bool CanBlock> class O>
+struct use_orders {
+  using category = orders_tag;
+  template <bool CanBlock>
+  using type = O<CanBlock>;
+};
+
+template <class P, class Tag>
+concept in_category = std::same_as<typename P::category, Tag>;
+
+template <class Tag, class Default, class... Ps>
+struct select : std::type_identity<Default> {};
+template <class Tag, class Default, class P, class... Ps>
+struct select<Tag, Default, P, Ps...> : select<Tag, Default, Ps...> {};
+template <class Tag, class Default, class P, class... Ps>
+  requires in_category<P, Tag>
+struct select<Tag, Default, P, Ps...> : std::type_identity<P> {
+  static_assert((0 + ... + int{in_category<Ps, Tag>}) == 0,
+                "mpmc: two policies of the same category");
+};
+template <class Tag, class Default, class... Ps>
+using select_t = typename select<Tag, Default, Ps...>::type;
+
+template <class P>
+concept known_policy =
+    in_category<P, policy::wait_tag> || in_category<P, policy::layout_tag> ||
+    in_category<P, policy::capacity_tag> || in_category<P, policy::producers_tag> ||
+    in_category<P, policy::consumers_tag> || in_category<P, policy::checks_tag> ||
+    in_category<P, policy::stats_tag> || in_category<P, policy::allocator_tag> ||
+    in_category<P, backend_tag> || in_category<P, orders_tag>;
+
+template <class Wait, class Layout, class Capacity, class Producers, class Consumers, class Checks,
+          class Stats, class Allocator, class Backend, class Orders>
+struct config {
+  using wait = Wait;
+  using layout = Layout;
+  using capacity = Capacity;
+  using allocator = typename Allocator::type;
+  using backend = typename Backend::type;
+  static constexpr bool can_block = !std::same_as<Wait, policy::no_wait>;
+  static constexpr bool parks =
+      std::same_as<Wait, policy::spin_then_park> || std::same_as<Wait, policy::park>;
+  static constexpr bool single_producer = std::same_as<Producers, policy::single_producer>;
+  static constexpr bool single_consumer = std::same_as<Consumers, policy::single_consumer>;
+  static constexpr bool checked = std::same_as<Checks, policy::checked>;
+  static constexpr bool stats = std::same_as<Stats, policy::counters>;
+  // Parking needs the store-load (Dekker) handshake, so only parking queues pay for seq_cst.
+  using orders = typename Orders::template type<parks>;
+};
+
+template <class... Ps>
+  requires(known_policy<Ps> && ...)
+using make_config = config<select_t<policy::wait_tag, policy::spin_then_park, Ps...>,
+                           select_t<policy::layout_tag, policy::compact, Ps...>,
+                           select_t<policy::capacity_tag, policy::dynamic_capacity, Ps...>,
+                           select_t<policy::producers_tag, policy::multi_producer, Ps...>,
+                           select_t<policy::consumers_tag, policy::multi_consumer, Ps...>,
+                           select_t<policy::checks_tag, policy::unchecked, Ps...>,
+                           select_t<policy::stats_tag, policy::no_stats, Ps...>,
+                           select_t<policy::allocator_tag, default_allocator, Ps...>,
+                           select_t<backend_tag, use_backend<native_backend>, Ps...>,
+                           select_t<orders_tag, use_orders<ring_orders>, Ps...>>;
+
+}  // namespace detail
+}  // namespace mpmc::inline v1

@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
-# The gate. CI runs exactly this command.
+# The gate, and the only one: CI runs its stages too. `bin/check --list` names them.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-bunx biome check scripts
-bunx tsc --noEmit
-bun test scripts
-bun scripts/check-docs.ts
-bun scripts/check-snippets.ts
+exec bun scripts/check.ts "$@"

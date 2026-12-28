@@ -1,212 +1,119 @@
 # Algorithms
 
-**Default: bounded per-slot sequence ring, CAS claim, 64-bit tickets. Everything else is opt-in.** Reasons and the losing candidates are below. Recommendation, not measurement: the experiments that could overturn it are listed at the end.
+**Shipped: a bounded per-slot sequence ring with CAS claim and 64-bit tickets (`ring`), and a two-counter ring for one producer and one consumer (`spsc_ring`).** SCQ and segments are the next candidates; the rest is here for the reasons it lost. Code: [`detail/ring.hpp`](../../include/mpmc/detail/ring.hpp), [`detail/spsc_ring.hpp`](../../include/mpmc/detail/spsc_ring.hpp), [`detail/ticket.hpp`](../../include/mpmc/detail/ticket.hpp).
 
-Words follow [01-vision.md](01-vision.md): tail is the producer counter, head is the consumer counter. Orderings are justified edge by edge in [05-memory-model.md](05-memory-model.md). Progress terms: [06-progress-and-reclamation.md](06-progress-and-reclamation.md). Sources for each design: [02-prior-art.md](02-prior-art.md).
+Words follow [01-vision.md](01-vision.md): tail is the producer counter, head is the consumer counter. Orderings: [05-memory-model.md](05-memory-model.md). Progress terms: [06-progress-and-reclamation.md](06-progress-and-reclamation.md). Sources for each design: [02-prior-art.md](02-prior-art.md).
 
 ## Candidates
 
 | # | Candidate | Claim | Hand-off | Progress | Failed `try` linearizable |
 |---|---|---|---|---|---|
-| A | Sequence ring, CAS claim | CAS on counter | slot sequence, release store | blocking (mutex-free) | no, unless A-strict |
+| A | Sequence ring, CAS claim (shipped) | CAS on counter | slot sequence, release store | blocking (mutex-free) | no: `full` and `empty` mean "not ready" |
 | B | Sequence ring, FAA ticket | FAA on counter | same slot sequence | blocking, total operations | no `try` without CAS |
 | C | SCQ index ring | FAA on counter | CAS on cycle-tagged entry | lock-free | yes |
 | D | Segmented (LCRQ, LPRQ style) | FAA inside a segment | CAS on cell | lock-free with reclamation | yes |
 | E | Sharded rings | per shard | per shard | as the shard | no global order |
 
-## A. Sequence ring with CAS claim (default)
+## A. Sequence ring with CAS claim (shipped)
 
-Slot protocol for ticket `t`, slot `i = t mod cap`:
+### Encoding
+
+All words are 64-bit and modular. `2 * capacity` divides 2^64, so wrap needs no special case; words are compared by signed distance only.
+
+| Word | Value |
+|---|---|
+| tail | `2 * ticket + closed` |
+| head | `2 * ticket` |
+| lap base of word `w` | `L = w & ~(2C - 1)`, `C` the capacity |
+| slot index | `(w & (2C - 1)) >> 1`, then the layout's remap ([09-cache-friendly-allocation.md](09-cache-friendly-allocation.md)) |
+| slot sequence | `L` empty, `L + 1` full, `L + 2C` empty for the next lap |
+
+- **Zero bytes are a valid empty ring at lap 0.** No init pass, so lazily committed pages stay untouched ([08-arenas-and-allocators.md](08-arenas-and-allocators.md)).
+- **Capacity 1 is legal**: full (`L + 1`) differs from the next lap's empty (`L + 2`).
+- A claim of `n` tickets adds `2n`.
 
 ```text
-push:  t = tail                          pop:  h = head
-  loop: s = slot[t].seq (acquire)          loop: s = slot[h].seq (acquire)
-    s == t   : CAS tail t -> t+1             s == h+1 : CAS head h -> h+1
-               ok: write T; seq = t+1                   ok: read T; destroy; seq = h+cap
-               fail: retry with new t                   fail: retry with new h
-    s <  t   : return false                  s <  h+1 : return false
-    s >  t   : t = tail; retry               s >  h+1 : h = head; retry
+push:  w = tail                                pop:  h = head
+  closed bit set: return closed                  d = slot[h].seq - (L(h) + 1)
+  d = slot[w].seq - L(w)                         d == 0: CAS head h -> h+2; take T; destroy; seq = L(h)+2C
+  d == 0: CAS tail w -> w+2; build; seq = L+1    d <  0: return closed if tail == h|1, else empty
+  d <  0: return full                            d >  0: stale guess, reload h
+  d >  0: stale guess, reload w
 ```
 
-| `seq` of slot `i` | State | Who may touch the element | Next |
-|---|---|---|---|
-| `t`, tail ≤ `t` | Empty, lap `t / cap` | nobody | a producer wins the CAS |
-| `t`, tail > `t` | Claimed for write | only the producer holding `t` | it stores `t+1` |
-| `t+1`, head ≤ `t` | Full | nobody | a consumer wins the CAS |
-| `t+1`, head > `t` | Claimed for read | only the consumer holding `t` | it stores `t+cap` |
-| `t+cap` | Empty, next lap | nobody | as row 1 |
+A lost CAS retries after a bounded exponential pause (1 to 16 spin hints).
 
-Complete, minimal, TSan-clean. Layout (padding between slots, cached counters) is deliberately absent: [09-cache-friendly-allocation.md](09-cache-friendly-allocation.md) and [12-cpu-and-cache.md](12-cpu-and-cache.md) own it.
+### Slot states
 
-```cpp
-// check: run
-#include <atomic>
-#include <bit>
-#include <cstddef>
-#include <cstdint>
-#include <cstdlib>
-#include <memory>
-#include <new>
-#include <thread>
-#include <type_traits>
-#include <utility>
-#include <vector>
-template <class T>
-  requires std::is_nothrow_move_constructible_v<T> && std::is_nothrow_destructible_v<T>
-class Ring {
-  static constexpr std::size_t kLine = std::hardware_destructive_interference_size;
-  struct Slot {
-    std::atomic<std::uint64_t> seq;       // == t: ticket t may write. == t+1: ticket t may read.
-    alignas(T) std::byte raw[sizeof(T)];  // holds a T only while seq == t+1
-    T* obj() noexcept { return std::launder(reinterpret_cast<T*>(raw)); }
-  };
-  const std::uint64_t cap_, mask_;
-  const std::unique_ptr<Slot[]> slots_;
-  alignas(kLine) std::atomic<std::uint64_t> tail_{0};  // next producer ticket
-  alignas(kLine) std::atomic<std::uint64_t> head_{0};  // next consumer ticket
- public:
-  explicit Ring(std::size_t capacity)
-      : cap_(std::bit_ceil(capacity < 2 ? std::size_t{2} : capacity)), mask_(cap_ - 1),
-        slots_(new Slot[cap_]) {
-    for (std::uint64_t i = 0; i < cap_; ++i) slots_[i].seq.store(i, std::memory_order_relaxed);
-  }  // publishing `this` to other threads supplies the happens-before for these stores
-  ~Ring() {  // I6: single-threaded here. seq == t+1 marks the slots still holding a T
-    for (std::uint64_t t = head_.load(std::memory_order_relaxed);
-         slots_[t & mask_].seq.load(std::memory_order_relaxed) == t + 1; ++t)
-      std::destroy_at(slots_[t & mask_].obj());
-  }
-  template <class... A>
-    requires std::is_nothrow_constructible_v<T, A...>
-  [[nodiscard]] bool try_push(A&&... a) noexcept {
-    std::uint64_t t = tail_.load(std::memory_order_relaxed);  // E1: a guess, checked by E2 + E3
-    for (;;) {
-      Slot& s = slots_[t & mask_];
-      // E2 acquire: pairs with E8. Brings in the previous lap's destroy of this slot.
-      const std::uint64_t seq = s.seq.load(std::memory_order_acquire);
-      const auto d = static_cast<std::int64_t>(seq - t);
-      if (d == 0) {
-        // E3: the claim. Relaxed: exclusivity comes from CAS atomicity, visibility from E2/E4.
-        if (tail_.compare_exchange_weak(t, t + 1, std::memory_order_relaxed,
-                                        std::memory_order_relaxed)) {
-          ::new (static_cast<void*>(s.raw)) T(std::forward<A>(a)...);
-          s.seq.store(t + 1, std::memory_order_release);  // E4 release: publishes the T to E6
-          return true;
-        }  // CAS failure reloaded t
-      } else if (d < 0) {
-        return false;  // slot not released yet: full, or its consumer is mid-pop
-      } else {
-        t = tail_.load(std::memory_order_relaxed);  // E5: we raced, refresh the guess
-      }
-    }
-  }
-  [[nodiscard]] bool try_pop(T& out) noexcept
-    requires std::is_nothrow_move_assignable_v<T>
-  {
-    std::uint64_t h = head_.load(std::memory_order_relaxed);
-    for (;;) {
-      Slot& s = slots_[h & mask_];
-      // E6 acquire: pairs with E4. The T is visible before obj() is touched (I3, I4).
-      const std::uint64_t seq = s.seq.load(std::memory_order_acquire);
-      const auto d = static_cast<std::int64_t>(seq - (h + 1));
-      if (d == 0) {
-        if (head_.compare_exchange_weak(h, h + 1, std::memory_order_relaxed,  // E7: the claim
-                                        std::memory_order_relaxed)) {
-          out = std::move(*s.obj());
-          std::destroy_at(s.obj());
-          s.seq.store(h + cap_, std::memory_order_release);  // E8 release: frees slot for E2
-          return true;
-        }
-      } else if (d < 0) {
-        return false;  // nothing published at head: empty, or its producer is mid-push
-      } else {
-        h = head_.load(std::memory_order_relaxed);
-      }
-    }
-  }
-};
-int main() {
-  constexpr std::uint64_t kProducers = 4, kConsumers = 4, kPer = 20000;
-  Ring<std::uint64_t> q(64);
-  std::atomic<std::uint64_t> sum{0}, popped{0};
-  std::vector<std::jthread> ts;
-  for (std::uint64_t p = 0; p < kProducers; ++p)
-    ts.emplace_back([&q, p] {
-      for (std::uint64_t i = 0; i < kPer; ++i)
-        while (!q.try_push((p << 32) | i)) std::this_thread::yield();
-    });
-  for (std::uint64_t c = 0; c < kConsumers; ++c)
-    ts.emplace_back([&] {
-      std::vector<std::uint64_t> next(kProducers, 0);
-      for (std::uint64_t v = 0; popped.load(std::memory_order_relaxed) < kProducers * kPer;) {
-        if (!q.try_pop(v)) { std::this_thread::yield(); continue; }
-        if ((v & 0xffffffffu) < next[v >> 32]) std::abort();  // I2 as seen by one consumer
-        next[v >> 32] = (v & 0xffffffffu) + 1;
-        sum.fetch_add(v & 0xffffffffu, std::memory_order_relaxed);
-        popped.fetch_add(1, std::memory_order_relaxed);
-      }
-    });
-  ts.clear();  // join
-  return sum.load(std::memory_order_relaxed) == kProducers * (kPer * (kPer - 1) / 2) ? 0 : 1;  // I1
-}
-```
+Slot of ticket word `w`, `L` its lap base:
 
-Why it holds:
+| Sequence | Counters | State | Who may touch the element | Next |
+|---|---|---|---|---|
+| `L` | tail <= `w` | Empty | nobody | a producer claims `w` |
+| `L` | tail > `w` | Claimed for write | the producer of `w` | it stores `L + 1` |
+| `L + 1` | head <= `w` | Full | nobody | a consumer claims `w` |
+| `L + 1` | head > `w` | Claimed for read | the consumer of `w` | it stores `L + 2C` |
+| `L + 2C` | | Empty, next lap | nobody | as row 1 |
+
+### Invariants
 
 | Invariant | Argument |
 |---|---|
-| I1 | A ticket is issued by exactly one successful CAS (E3 or E7). Ticket `t` writes slot `t mod cap` once and reads it once |
-| I2 | One producer's pushes are sequential, so its tickets increase. Consumers take tickets in increasing order, and ticket `t` pops what ticket `t` pushed |
-| I3 | Pop touches the element only after E6 reads `t+1`, which E4 wrote after constructing it. Release to acquire gives happens-before |
-| I4 | Element access sits strictly between a won CAS and the following release store. `seq` is the only field read outside that window |
+| I1 | One successful claim issues each ticket. It writes its slot once and reads it once |
+| I2 | One producer's pushes take increasing tickets; consumers take tickets in order |
+| I3 | Pop touches the element only after the sequence reads `L + 1`, stored with release after construction |
+| I4 | Element access sits between a won claim and the following sequence store |
 | I5 | Storage is allocated in the constructor only |
-| I6 | Destructor walks from head while `seq == t+1`. Stops within `cap` steps because `cap ≥ 2` makes `t+1 ≠ t+cap` |
-| I7 | No size function exists. If added it reads both counters relaxed and is a hint |
+| I6 | The destructor walks **sequences**, not counters, from the head while they read `L + 1`; it ends within one lap |
+| I7 | `size_approx()` is a clamped difference of two relaxed loads |
 
-Where it fails:
+### Close and `closed`
+
+- `close()` is `tail.fetch_or(1)` (a plain store with `single_producer`, so it belongs to the producer). Every later claim CAS fails: no ticket is claimed after the bit is set, and the tail is frozen.
+- `closed` from a pop is exact: it is returned only when the slot at the head is not full **and** `tail == head | 1`. A push that claimed before the close and has not published yet keeps pops at `empty` until it does.
+- A separate `closed` flag beside the ticket could not give this: a producer could pass the check, be preempted, and publish after consumers saw "closed and drained". crossbeam keeps a mark bit in its tail for the same reason ([array.rs](https://github.com/crossbeam-rs/crossbeam/blob/master/crossbeam-channel/src/flavors/array.rs)).
+- Ordering of a `closed` result: [05-memory-model.md](05-memory-model.md#closed-needs-its-own-edge).
+
+### Where it fails
 
 | Failure | Cause | Guard or check |
 |---|---|---|
-| Consumers stop while elements exist | Producer preempted between E3 and E4 holds ticket `t`. Later tickets are published but unreachable | By design: say "mutex-free". Measure with a stalled-thread test ([17-testing-and-verification.md](17-testing-and-verification.md)) |
-| `try_pop` false, queue not empty | Same window. A push that already returned sits behind an unpublished ticket | Document `false` as "not ready". Use A-strict when the caller needs "empty" |
-| `try_push` false, queue not full | Consumer between E7 and E8 | Same |
-| Slot never recovers | Constructor or move throws after the claim | `noexcept` in the `requires` clause. folly enforces the same |
-| Wrong state after wrap | 32-bit tickets, or `cap = 1` (`t+1 == t+cap`) | 64-bit tickets, `cap ≥ 2` in the constructor |
-| False sharing | Small `T`: neighbours' `seq` share a line | Index remap or padding, owned by doc 09 |
-| CAS storm | Many producers retry E3 | Backoff ([07-waiting.md](07-waiting.md)) or variant B |
+| Consumers stop while elements exist | Producer stalled between claim and publish holds its ticket | By design: "mutex-free". Stated as a fact by [`tests/stress/progress_test.cpp`](../../tests/stress/progress_test.cpp) |
+| `empty`, queue not empty; `full`, queue not full | The same window, or a consumer between claim and release | Both mean "not ready". The exact-empty variant (re-read the opposite counter after a fence, as crossbeam `ArrayQueue` does) is not offered |
+| Slot never recovers | Constructor or move throws after the claim | Refused at compile time ([10-raii-and-lifetime.md](10-raii-and-lifetime.md)) |
+| False sharing | Small `T`: neighbours' sequences share a line | Index remap or padding, doc 09 |
+| CAS storm | Many producers retry | Backoff ([07-waiting.md](07-waiting.md)) or variant B |
 
-**A-strict (opt-in).** On `s < t` (or `s < h+1`): full fence, re-read the opposite counter, return false only when the counters prove full or empty, otherwise spin and retry. Needs `seq_cst` on E3 and E7. Gives linearizable `false`, costs a wait on a stalled thread. crossbeam `ArrayQueue` does exactly this. The fence is a store-load pattern: see doc 05 before touching it.
+## SPSC: two counters, no sequences (`spsc_ring`)
 
-## B. FAA tickets on the same slot protocol
+Selected when both `single_producer` and `single_consumer` are set. A dense array of `T` in ticket order, the same tail word and closed bit, no slot sequence: the counters are the hand-off.
 
-Use when the API is "wait until done" (`push`, `pop`). Do not use when the caller needs a timeout or `try`. One FAA cannot fail, so contention costs no retries.
+| Counters | Slot state | Who may touch | Next |
+|---|---|---|---|
+| tail <= `w` | empty | producer | stores `tail = w + 2` |
+| head <= `w` < tail | full | consumer | stores `head = w + 2` |
+| head > `w` | empty | producer of `w + 2C` | as row 1 |
 
-```cpp
-void push(T v) noexcept {  // fragment: members as in Ring above
-  const std::uint64_t t = tail_.fetch_add(1, std::memory_order_relaxed);  // cannot fail, cannot undo
-  Slot& s = slots_[t & mask_];
-  while (s.seq.load(std::memory_order_acquire) != t) wait();  // previous lap not popped yet
-  ::new (static_cast<void*>(s.raw)) T(std::move(v));
-  s.seq.store(t + 1, std::memory_order_release);
-}
-T pop() noexcept {
-  const std::uint64_t h = head_.fetch_add(1, std::memory_order_relaxed);
-  Slot& s = slots_[h & mask_];
-  while (s.seq.load(std::memory_order_acquire) != h + 1) wait();  // not pushed yet
-  T v = std::move(*s.obj());
-  std::destroy_at(s.obj());
-  s.seq.store(h + cap_, std::memory_order_release);
-  return v;
-}
-```
+- Each side keeps a private copy of the other's counter. A copy is trusted only to succeed; `full` or `empty` is reported only after a reload.
+- Wait-free: no retry loop, no RMW.
+- Batches run over at most two contiguous runs, so loops over trivially copyable `T` can vectorise.
+- Misuse (a second producer or consumer without a happens-before between owners) is undefined behaviour; `policy::checked` detects it ([04-api.md](04-api.md)).
 
-- Same state table, so A's `try_push` and B's `push` can share one ring. rigtorp ships that mix.
-- Waiting consumers queue in ticket order: fair hand-off, no thundering herd on one counter.
-- Goes wrong: a ticket is a debt. A thread that takes one and never completes blocks that slot for every lap. Timeouts need a ticket-abandon protocol; none is designed here.
-- Goes wrong: counters overshoot. `tail − head` can exceed `cap` or go negative, so a size hint needs clamping, and A's `try_push` sees "full" while pushers are parked.
+## B. FAA tickets on the same slot protocol (not shipped)
+
+`fetch_add` the counter, then wait for the slot's sequence. One FAA cannot fail, so contention costs no retries. rigtorp ships it beside a CAS `try_push`.
+
+| Why it is not here | |
+|---|---|
+| A ticket is a debt | A thread that takes one and never completes blocks that slot every lap |
+| No timeout, no `try_` | Needs a ticket-abandon protocol; none is designed |
+| Counters overshoot | `tail - head` can exceed capacity or go negative |
+
+The shipped blocking `push` and `pop` are the `try` operations plus parking ([07-waiting.md](07-waiting.md)).
 
 ## C. SCQ: lock-free bounded ring
 
-Use when a stalled thread must not stop the others and the payload fits an index. Do not use as the default: four shared RMWs per element against two for A.
+Next candidate, for `policy::lock_free`; not in the code. Use when a stalled thread must not stop the others and the payload fits an index. Do not use as the default: four shared RMWs per element against two for A.
 
 Idea ([Nikolaev, DISC 2019](https://arxiv.org/abs/1908.04511)): counters advance by FAA and never wait. An entry carries the cycle (lap) it belongs to. A consumer that arrives first bumps the entry's cycle, so the late producer's CAS fails and it takes a new ticket instead of blocking. `2n` entries hold `n` indices so a free entry is always near. A threshold counter of `3n − 1` stops consumers spinning on an empty ring. Payload lives in a plain array addressed by index; two index rings (free, used) make a queue.
 
@@ -300,7 +207,7 @@ int main() { ScqIndexRing r(4); r.enqueue(1); return r.dequeue() == 1u ? 0 : 1; 
 
 ## D. Segmented unbounded: LCRQ and LPRQ
 
-Use for the unbounded variant only. I5 does not apply; allocation happens on segment change.
+Next candidate for the unbounded variant; not in the code. I5 does not apply; allocation happens on segment change.
 
 ```text
 queue = linked list of segments, each a small ring with its own head and tail
@@ -309,9 +216,11 @@ pop:  seg = head_seg; try seg.pop;  on "empty and seg.next != null": CAS head_se
 close: a producer that fails too often, or finds the ring full, sets a closed bit in the segment tail
 ```
 
+The leading shape is the ring chain: each segment is the shipped `ring` (or SCQ), and switching segments is `close()`. Its reclamation and growth protocol are unproven.
+
 | Choice | LCRQ | LPRQ | Ring chain (hypothesis) |
 |---|---|---|---|
-| Segment | CRQ: FAA + CAS2 on a 16 B cell | PRQ: FAA + single-width CAS | Candidate A ring |
+| Segment | CRQ: FAA + CAS2 on a 16 B cell | PRQ: FAA + single-width CAS | Shipped `ring` |
 | Portability | needs `cmpxchg16b` or CASP | any 64-bit CAS | any |
 | Segment progress | livelock-prone alone, closes | same | blocking |
 | Whole queue | lock-free | lock-free | blocking pop on in-flight push |
@@ -330,28 +239,25 @@ Use when throughput matters more than cross-producer order. Never the default: i
 
 ## Batch claims
 
-| Ring | Batch claim of `n` | Catch |
+| Ring | Batch of `n` | Catch |
 |---|---|---|
-| A | Not sound by checking one slot: slots are released out of order. Check all `n` sequences, then CAS tail by `n` | `n` acquire loads before the claim; partial batches when one slot lags |
+| A, shipped: `push_n` / `pop_n` | Count the ready prefix (acquire each sequence), then claim exactly that with **one** CAS of `2n`. Never claim past a slot not seen ready. Checking one slot would be unsound: slots are released out of order | `n` acquire loads before the claim; short batches when one slot lags |
+| `spsc_ring` | Compare against the cached opposite counter, reload once, publish all `n` with one store | |
 | B | `fetch_add(n)`, then wait per slot | Debt of `n` tickets |
-| Head/tail pair (DPDK) | CAS head by `n`, copy, publish tail in order | Contiguous by construction; ordered publish waits on preempted peers |
-| SPSC | Free: compare against the cached opposite counter once | |
+| Head/tail pair (DPDK) | CAS head by `n`, copy, publish tail in order | Ordered publish waits on preempted peers |
 
-Consumer-side batching on A is cheaper to get right: claim `n` with one CAS only after seeing `seq == h+1` on each of the `n` slots. API shape: [04-api.md](04-api.md).
+Elements of one batch get consecutive tickets. API: [04-api.md](04-api.md).
 
-## Specialisations
+## Roles
 
-Selected at compile time. Using the wrong one is undefined behaviour, so debug builds should assert the single-thread side.
+Compile-time policies; breaking the promise is undefined behaviour.
 
 | Variant | Producer side | Consumer side | Slot sequence | RMWs per op |
 |---|---|---|---|---|
-| MPMC (A) | CAS tail | CAS head | yes | 1 + 1 |
-| MPSC | CAS tail | plain private head; release store of `seq` | yes | 1 + 0 |
-| SPMC | plain private tail; release store of `seq` | CAS head | yes | 0 + 1 |
-| SPSC | release store of tail; cached head | release store of head; cached tail | no | 0 + 0 |
-
-- SPSC drops the sequence word: the two counters are the hand-off. The cached opposite counter turns most operations into zero shared reads.
-- Goes wrong: an "SPSC" queue used from a thread pool where the producer role migrates without a happens-before between owners.
+| MPMC | CAS tail | CAS head | yes | 1 + 1 |
+| MPSC (`single_consumer`) | CAS tail | plain store of head | yes | 1 + 0 |
+| SPMC (`single_producer`) | plain store of tail | CAS head | yes | 0 + 1 |
+| SPSC (both) | release store of tail; cached head | release store of head; cached tail | no | 0 + 0 |
 
 ## Inline or indirect payload
 
@@ -367,18 +273,14 @@ Selected at compile time. Using the wrong one is undefined behaviour, so debug b
 
 | Need | Choice | Status |
 |---|---|---|
-| Default bounded MPMC | A, `try_push` / `try_pop`, `false` means "not ready" | recommended |
-| "Empty" must be exact | A-strict | opt-in |
-| Blocking `push` / `pop` | B on the same ring, parking from doc 07 | opt-in |
-| One side single-threaded | SPSC, MPSC, SPMC policies | opt-in, compile time |
-| Survive stalled or killed threads | C (SCQ) | opt-in |
-| Unbounded | D with LPRQ-style segments | opt-in, design open |
-| Maximum throughput, order relaxed | E | opt-in, separate type |
+| Default bounded MPMC | A; `full` and `empty` mean "not ready" | shipped |
+| One side single-threaded | role policies; `spsc_ring` when both | shipped |
+| Blocking `push` / `pop` | A plus eventcounts ([07-waiting.md](07-waiting.md)) | shipped |
+| Exact "empty" | only after `close()`: `closed` | not offered otherwise |
+| Survive stalled or killed threads | C (SCQ) | next |
+| Unbounded or elastic | D, as a chain of rings | next |
+| Maximum throughput, order relaxed | E, sharded | next ([22-roadmap.md](22-roadmap.md)) |
 
-Why A is the default: one contended RMW per side, the target in the vision; smallest state space to model-check; inline payload of any nothrow-movable `T`; every ordering already justified. What it gives up, stated in the public contract: lock-freedom and exact empty.
+Why A: one contended RMW per side, the target in the vision; small state space to model check; inline payload of any nothrow-movable `T`. What it gives up, stated in the public contract: lock-freedom and exact empty.
 
-Experiments that could change this:
-
-- A against C at 1 to 2× core count with oversubscription. If A's p99.99 collapses under preemption, C or an RTS-style publish moves up.
-- A against A-strict on AArch64: cost of `seq_cst` CAS on the success path.
-- B against A with 8 or more producers: FAA against CAS retries.
+Experiments that could change this: [23-open-questions.md](23-open-questions.md).

@@ -5,13 +5,13 @@ export type ScriptEntry = { readonly command: string; readonly summary: string }
 
 const SUMMARY = /\/\*\*\s*(.+?)\s*\*\//s;
 
-/** Every top-level script with the summary from its first doc comment. */
+/** Every script with the summary from its first doc comment. scripts/lib is code, not commands. */
 export function scriptCatalog(scriptsDir: string): ScriptEntry[] {
-  return readdirSync(scriptsDir)
-    .filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts'))
+  return readdirSync(scriptsDir, { recursive: true, encoding: 'utf8' })
+    .filter((path) => path.endsWith('.ts') && !path.endsWith('.test.ts') && !path.startsWith('lib'))
     .sort()
-    .map((name) => {
-      const summary = SUMMARY.exec(readFileSync(join(scriptsDir, name), 'utf8'))?.[1];
-      return { command: `bun scripts/${name}`, summary: summary ?? '(no summary)' };
+    .map((path) => {
+      const summary = SUMMARY.exec(readFileSync(join(scriptsDir, path), 'utf8'))?.[1];
+      return { command: `bun scripts/${path}`, summary: summary ?? '(no summary)' };
     });
 }

@@ -347,7 +347,7 @@ How it goes wrong: `no_thread_safety_analysis` on one function silently unproves
 | GCC `-fanalyzer` | Little | The manual states it "is only suitable for use on C code in this release" ([GCC docs](https://gcc.gnu.org/onlinedocs/gcc/Static-Analyzer-Options.html)). No race checks; one signal check (`-Wanalyzer-unsafe-call-within-signal-handler`). Flag accepted by `g++` 16, so it runs, with template-heavy false positives | Weekly, non-blocking. Do not gate |
 | Clang static analyzer (`scan-build-22`, or `clang-analyzer-*` in tidy) | Use-after-move, `PlacementNew`, leaks on error paths, `unix.BlockInCriticalSection` | Per-TU, path explosion in retry loops. Cross-TU needs `clang-extdef-mapping` | Already inside the tidy run |
 | [cppcheck](https://cppcheck.sourceforge.io/manual.html) | Unused members, redundant conditions, some UB in non-template code | Own parser, weak on C++23 templates. Unverified here | Cheap. Non-blocking: `cppcheck --enable=warning,performance,portability --std=c++23 --inline-suppr --error-exitcode=1 -I include src` |
-| [CodeQL](https://codeql.github.com/codeql-query-help/cpp/) | Dataflow: unchecked sizes reaching allocation, integer overflow in size math | Needs a traced build. No memory-order reasoning. Free for public repos | GitHub Action, `security-extended` suite, PR plus weekly |
+| [CodeQL](https://codeql.github.com/codeql-query-help/cpp/) | Dataflow: unchecked sizes reaching allocation, integer overflow in size math | Needs a traced build. No memory-order reasoning | Not used: the library takes no untrusted input, and sizes are checked in one place with tests |
 | [Coverity Scan](https://scan.coverity.com/) | Deep interprocedural defects, some lock-based concurrency checkers | Closed, upload quota, results on a web dashboard | Free for open source. Weekly at most |
 | [Infer RacerD](https://fbinfer.com/docs/checker-racerd) | Lock-consistency races in C++ | Its docs say it "avoids reasoning about weak memory"; lock-based only | Only if the wait path grows |
 | [include-what-you-use](https://include-what-you-use.org/) / `misc-include-cleaner` | Missing and unused includes. Header-only libraries break users when they lean on transitive includes | IWYU must match the Clang version it was built against. `misc-include-cleaner` is in the tidy run; standalone `clang-include-cleaner-22` is installed | Gate via tidy |
@@ -382,7 +382,6 @@ Targets, not measurements (no code yet). Template-heavy headers make tidy the sl
 | Warnings | every push | GCC 16 and Clang 22, full sets, `-Werror`, `-O2` (flow warnings need optimisation), libstdc++ and libc++ | under 5 min |
 | Tidy on diff | PR | `clang-tidy-diff.py` plus custom checks | under 5 min |
 | Tidy full | merge to main, nightly | `run-clang-tidy -p build` all TUs, cached with ccache-style key on file hash plus config | under 20 min |
-| CodeQL | PR and weekly | `security-extended` | under 30 min |
 | Discovery | weekly, non-blocking | `-Weverything`, `-fanalyzer`, cppcheck, Clang 23 `-Wlifetime-safety`, next compiler snapshot | report only |
 
 Build layout lives in [21-build-and-toolchain.md](21-build-and-toolchain.md).

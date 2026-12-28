@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 3.25)
+project(mpmc_consumer LANGUAGES CXX)
+
+if(ROUTE STREQUAL "find_package")
+  # Imported headers are system headers by default, which would hide every warning in them.
+  set(CMAKE_NO_SYSTEM_FROM_IMPORTED ON)
+  find_package(mpmc 999 CONFIG QUIET)
+  if(mpmc_FOUND)
+    message(FATAL_ERROR "the package claims to satisfy version 999")
+  endif()
+  find_package(mpmc ${VERSION} CONFIG REQUIRED)
+elseif(ROUTE STREQUAL "add_subdirectory")
+  add_subdirectory("${MPMC_SOURCE}" mpmc)
+elseif(ROUTE STREQUAL "fetch_content" OR ROUTE STREQUAL "tarball")
+  include(FetchContent)
+  if(ROUTE STREQUAL "tarball")
+    FetchContent_Declare(mpmc URL "${MPMC_SOURCE}")
+  else()
+    FetchContent_Declare(mpmc SOURCE_DIR "${MPMC_SOURCE}")
+  endif()
+  FetchContent_MakeAvailable(mpmc)
+endif()
+
+if(TARGET mpmc_warnings OR TARGET mpmc_test_support)
+  message(FATAL_ERROR "mpmc built its own tests, benchmarks or examples inside a consumer")
+endif()
+
+add_executable(app main.cpp)
+target_link_libraries(app PRIVATE mpmc::mpmc)
+string(REPLACE "." ";" version "${VERSION}")
+list(GET version 0 major)
+list(GET version 1 minor)
+list(GET version 2 patch)
+target_compile_definitions(
+  app PRIVATE EXPECT_VERSION_MAJOR=${major} EXPECT_VERSION_MINOR=${minor}
+              EXPECT_VERSION_PATCH=${patch})
