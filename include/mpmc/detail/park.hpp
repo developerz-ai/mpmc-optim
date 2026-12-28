@@ -1,8 +1,14 @@
 // Parking on a 32-bit word: futex on Linux, WaitOnAddress on Windows, os_sync_wait_on_address on
 // Apple systems that have it, a striped mutex and condition variable elsewhere.
 //
-// MPMC_PARK_PORTABLE selects the last one on any system. Set it for every translation unit or for
-// none.
+// MPMC_PARK_PORTABLE selects the last one on any system.
+//
+// Each implementation lives in an inline namespace of its own, and so does whatever is built on it:
+// native_backend, and through it every queue type. A program may hold translation units built for
+// different implementations (a library for an older system, MPMC_PARK_PORTABLE in one of them), and
+// a linker that kept one of two functions with the same name would wake one unit's sleepers with
+// the other unit's primitive. With the names apart each unit parks its own queues; handing a queue
+// from one such unit to another does not link, which is the honest answer.
 #pragma once
 
 #include <chrono>
@@ -40,6 +46,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <mutex>
+#include <new>
 #endif
 
 #if MPMC_PARK_IMPL == 2
@@ -62,6 +69,19 @@ __declspec(dllimport) void __stdcall WakeByAddressAll(void* address);
 #endif
 
 namespace mpmc::inline v1::detail {
+
+#if MPMC_PARK_IMPL == 0
+inline namespace park_portable {
+#elif MPMC_PARK_IMPL == 1
+inline namespace park_futex {
+#elif MPMC_PARK_IMPL == 2
+inline namespace park_wait_on_address {
+#else
+inline namespace park_os_sync {
+#endif
+
+// Names the implementation in the type of what is built on it: backend.hpp.
+struct park_implementation {};
 
 #if MPMC_PARK_IMPL == 1 || MPMC_PARK_IMPL == 3
 // The clock behind steady_clock, read directly: steady_clock::now() is a function of the C++ runtime
@@ -203,7 +223,19 @@ struct park_bucket {
 // contract allows.
 inline park_bucket& park_bucket_of(const std::uint32_t* word) noexcept {
   constexpr std::size_t count = 64;
-  static park_bucket buckets[count];
+  // Built on first use in static storage and never destroyed. A thread may sleep here after main
+  // has returned, detached or joined by the destructor of a static object, and a destructor of
+  // these would take the mutex away from under it. Storage without one registers nothing to run
+  // at exit, and allocates nothing.
+  alignas(park_bucket) static unsigned char storage[count * sizeof(park_bucket)];
+  // One by one: an array placement new may ask for more room than the elements take.
+  static park_bucket* const buckets = [] {
+    for (std::size_t i = 0; i < count; ++i) {
+      ::new (static_cast<void*>(storage + i * sizeof(park_bucket))) park_bucket;
+    }
+    // reinterpret_cast, launder: the objects were just created in this storage.
+    return std::launder(reinterpret_cast<park_bucket*>(storage));
+  }();
   // The address is only hashed, never dereferenced through the integer. Multiplicative hash: the
   // top six bits index the table.
   const std::uint64_t key = reinterpret_cast<std::uintptr_t>(word) / alignof(std::uint32_t);
@@ -239,6 +271,7 @@ inline void unpark_on(std::uint32_t* word, std::uint32_t) noexcept {
 
 #endif
 
+}  // namespace park_portable, park_futex, park_wait_on_address or park_os_sync
 }  // namespace mpmc::inline v1::detail
 
 #undef MPMC_PARK_IMPL

@@ -130,6 +130,54 @@ TEST("a retried push of a convertible type delivers the object") {
   MPMC_CHECK(q.try_pop().value().get() == address);
 }
 
+namespace {
+
+struct header {
+  unsigned length : 12;
+  unsigned kind : 4;
+};
+struct [[gnu::packed]] wire {
+  char tag;
+  unsigned length;
+};
+// Constructible from anything, as std::any is: a copy must still pick the copy constructor.
+struct greedy {
+  greedy() = default;
+  greedy(const greedy&) noexcept = default;
+  greedy(greedy&&) noexcept = default;
+  template <class U>
+  greedy(U&&) {}  // NOLINT: implicit and throwing on purpose
+};
+static_assert(can_push<mpmc::queue<greedy>, greedy&> &&
+              can_wait_push<mpmc::queue<greedy>, greedy&>);
+static_assert(can_push<mpmc::queue<greedy>, const greedy&>);
+static_assert(!can_push<mpmc::queue<std::unique_ptr<int>>, std::unique_ptr<int>&>);
+static_assert(!can_wait_push<mpmc::queue<std::unique_ptr<int>>, const std::unique_ptr<int>&>);
+
+}  // namespace
+
+TEST("an lvalue is copied through const T&: bit-fields, packed members, greedy constructors") {
+  mpmc::queue<unsigned> numbers(8);
+  header h{7, 1};
+  const wire w{'x', 9};
+  MPMC_CHECK_EQ(numbers.try_push(h.length), status::ok);
+  MPMC_CHECK_EQ(numbers.push(w.length), status::ok);
+  MPMC_CHECK_EQ(numbers.try_push_for(h.kind, 1ms), status::ok);
+  MPMC_CHECK_EQ(numbers.try_push_until(w.length, std::chrono::steady_clock::now()), status::ok);
+  MPMC_CHECK_EQ(numbers.producer().try_push(h.length), status::ok);
+  for (const unsigned expected : {7u, 9u, 1u, 9u, 7u}) {
+    MPMC_CHECK_EQ(numbers.try_pop().value(), expected);
+  }
+
+  mpmc::queue<greedy> anything(4);
+  greedy value;
+  const greedy constant;
+  MPMC_CHECK_EQ(anything.try_push(value), status::ok);
+  MPMC_CHECK_EQ(anything.push(constant), status::ok);
+  MPMC_CHECK_EQ(anything.try_push_for(value, 1ms), status::ok);
+  MPMC_CHECK_EQ(anything.try_push(greedy()), status::ok);
+}
+
 TEST("a push takes braces, literals and lvalues of other types") {
   mpmc::queue<point> points(2);
   MPMC_CHECK_EQ(points.try_push({1, 2}), status::ok);

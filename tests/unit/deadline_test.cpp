@@ -4,6 +4,8 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <ratio>
 #include <thread>
 
 #include "support/check.hpp"
@@ -13,6 +15,20 @@ using namespace std::chrono_literals;
 namespace policy = mpmc::policy;
 
 namespace {
+
+// Seconds as a double since the steady epoch, as simulation and game clocks count.
+struct double_clock {
+  using duration = std::chrono::duration<double>;
+  using rep = duration::rep;
+  using period = duration::period;
+  using time_point = std::chrono::time_point<double_clock>;
+  [[maybe_unused]] static constexpr bool is_steady = true;  // a clock has one
+  static time_point now() noexcept {
+    return time_point(std::chrono::steady_clock::now().time_since_epoch());
+  }
+};
+// Media time: 90 kHz ticks, which do not divide a nanosecond.
+using media_ticks = std::chrono::duration<std::int64_t, std::ratio<1, 90000>>;
 
 template <class Wait>
 void accepts_any_clock_and_duration() {
@@ -36,6 +52,12 @@ void accepts_any_clock_and_duration() {
   // Coarser than the clock's own ticks: the far end does not fit them.
   waits([&] { return q.try_pop_until(std::chrono::sys_seconds::max()); });
   waits([&] { return q.try_pop_until(std::chrono::sys_days::max()); });
+  // A scale whose count times a ratio overflows long before the time does.
+  waits([&] {
+    const auto today = std::chrono::floor<std::chrono::seconds>(system::now().time_since_epoch());
+    return q.try_pop_until(std::chrono::time_point<system, media_ticks>(today + 30s));
+  });
+  waits([&] { return q.try_pop_until(double_clock::now() + 30s); });
 
   // Nothing to wait for.
   MPMC_CHECK_EQ(q.try_pop_for(seconds_f(NAN)), empty);
@@ -62,6 +84,33 @@ TEST("a spinning queue takes any clock and duration") {
 }
 TEST("a parking queue takes any clock and duration") {
   accepts_any_clock_and_duration<policy::park>();
+}
+
+TEST("a duration converts without a tick added or a count overflowed") {
+  using mpmc::detail::clamped;
+  using seconds_f = std::chrono::duration<double>;
+  using std::chrono::minutes;
+  using std::chrono::nanoseconds;
+  // Onto a floating-point scale: the value itself, not the tick after it.
+  for (int i = 1; i <= 2000; ++i) {
+    const std::chrono::duration<double, std::milli> ms(i * 1.1);
+    MPMC_CHECK(std::abs((clamped<seconds_f>(ms) - seconds_f(ms)).count()) < 1e-9);
+    const std::chrono::microseconds us(i * 7919LL);
+    MPMC_CHECK(std::abs((clamped<seconds_f>(us) - seconds_f(us)).count()) < 1e-9);
+  }
+  // Today in media ticks, one tick past a whole second: 11111.1 ns, rounded up.
+  constexpr std::int64_t today = 1'800'000'000;
+  MPMC_CHECK_EQ(clamped<nanoseconds>(media_ticks(today * 90000 + 1)).count(),
+                today * 1'000'000'000 + 11112);
+  MPMC_CHECK_EQ(clamped<nanoseconds>(media_ticks(-today * 90000 - 1)).count(),
+                -today * 1'000'000'000 - 11111);
+  // Rounded up once, never twice, never down.
+  MPMC_CHECK_EQ(clamped<minutes>(90500ms).count(), 2);
+  MPMC_CHECK_EQ(clamped<minutes>(120s).count(), 2);
+  MPMC_CHECK_EQ(clamped<minutes>(-90s).count(), -1);
+  MPMC_CHECK_EQ(clamped<nanoseconds>(seconds_f(0.5)).count(), 500'000'000);
+  MPMC_CHECK_EQ(clamped<nanoseconds>(-1500ms).count(), -1'500'000'000);
+  MPMC_CHECK_EQ(clamped<media_ticks>(1ns).count(), 1);
 }
 
 TEST("a wait whose deadline has passed is not counted as a park") {

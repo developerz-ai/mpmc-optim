@@ -24,6 +24,23 @@ if(NOT WIN32) # death.hpp forks
   target_link_libraries(mpmc_unit_nonblocking PRIVATE mpmc_unit_matrix)
 endif()
 
+# Portable parking is what an unknown system gets, and no preset is such a system: the waiting
+# tests once more with MPMC_PARK_PORTABLE, over their own copy of the matrix. A queue type names
+# its parking, so a copy built the other way would not link.
+add_library(mpmc_unit_matrix_portable STATIC matrix_mm.cpp matrix_ms.cpp matrix_sm.cpp matrix_ss.cpp)
+target_link_libraries(mpmc_unit_matrix_portable PUBLIC mpmc::mpmc mpmc_test_support
+                                                PRIVATE mpmc_warnings)
+mpmc_add_test(mpmc_unit_wait_portable SOURCES wait_test.cpp deadline_test.cpp LABELS unit stress
+              PROCESSORS 2)
+target_link_libraries(mpmc_unit_wait_portable PRIVATE mpmc_unit_matrix_portable)
+# What is left of the process after main: see the two files.
+mpmc_add_test(mpmc_unit_exit_static_portable SOURCES wait_exit_static.cpp LABELS unit TIMEOUT 20)
+mpmc_add_test(mpmc_unit_exit_detached_portable SOURCES wait_exit_detached.cpp LABELS unit TIMEOUT 20)
+foreach(target IN ITEMS mpmc_unit_matrix_portable mpmc_unit_wait_portable
+                        mpmc_unit_exit_static_portable mpmc_unit_exit_detached_portable)
+  target_compile_definitions(${target} PRIVATE MPMC_PARK_PORTABLE)
+endforeach()
+
 mpmc_add_test(mpmc_unit_no_exceptions SOURCES no_exceptions_test.cpp LABELS unit)
 target_compile_options(mpmc_unit_no_exceptions PRIVATE
   "$<IF:$<BOOL:${MSVC}>,/EHs-c-;/GR-,-fno-exceptions;-fno-rtti>")

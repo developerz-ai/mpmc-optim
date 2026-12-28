@@ -38,14 +38,30 @@ namespace mpmc::inline v1::detail {
 struct no_waiting {};
 struct no_limit {};
 
-// `d` as a To, rounded up and clamped to what To can hold. The comparisons are made in
-// floating-point seconds, where no duration overflows.
+// `d` as a To: never less than `d`, and clamped to what To and whole seconds can hold. The limits
+// are compared in floating-point seconds, where no duration overflows.
 template <class To, class Rep, class Period>
 To clamped(std::chrono::duration<Rep, Period> d) noexcept {
   using seconds = std::chrono::duration<double>;
-  if (!(seconds(d) > seconds(To::min()))) return To::min();  // also not-a-number
-  if (seconds(d) >= seconds(To::max())) return To::max();
-  return std::chrono::ceil<To>(d);
+  using whole_seconds = std::chrono::seconds;
+  const seconds low = std::max(seconds(To::min()), seconds(whole_seconds::min()));
+  const seconds high = std::min(seconds(To::max()), seconds(whole_seconds::max()));
+  if (!(seconds(d) > low)) return To::min();  // also not-a-number
+  if (seconds(d) >= high) return To::max();
+  if constexpr (std::chrono::treat_as_floating_point_v<typename To::rep>) {
+    // No rounding up: ceil compares after the conversion, and adds a whole tick of To when the
+    // quotient came out one bit low.
+    return std::chrono::duration_cast<To>(d);
+  } else {
+    // Whole seconds first, then what they leave: a tick count times the ratio of two periods
+    // overflows long before the duration does (today in 90 kHz ticks, as nanoseconds).
+    const whole_seconds whole = std::chrono::floor<whole_seconds>(d);
+    To result = std::chrono::ceil<To>(whole);
+    const auto rest = d - whole;
+    const auto covered = result - whole;  // what rounding the seconds up has already added
+    if (covered < rest) result += std::chrono::ceil<To>(rest - covered);
+    return result;
+  }
 }
 
 // The deadline a limit stands for. Backend::now() is the only read of the park clock.

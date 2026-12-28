@@ -5,7 +5,7 @@
 //   while (auto j = q.pop()) run(*j);                // ends when q is closed and drained
 //
 // The operations are written once, in producer_ops, consumer_ops and common_ops, and the queue and
-// its handles inherit them. Waiting: detail/waiting.hpp.
+// its handles inherit them. What they do: detail/transfer.hpp. Waiting: detail/waiting.hpp.
 #pragma once
 
 #include <chrono>
@@ -24,6 +24,7 @@
 #include "detail/side.hpp"
 #include "detail/spsc_ring.hpp"
 #include "detail/ticket.hpp"
+#include "detail/transfer.hpp"
 #include "detail/waiting.hpp"
 #include "handle.hpp"
 #include "policy.hpp"
@@ -39,20 +40,17 @@ namespace detail {
 template <class Self>
 concept mutable_self = !std::is_const_v<std::remove_reference_t<Self>>;
 
-// How a push takes its argument. A T rvalue, a braced initialiser, and anything that is not a class
-// rvalue (a number, a literal, an lvalue of another type) bind to the T&& overload: converting
-// those at the call moves nothing away, and the caller sees the narrowing warning. An rvalue of
-// another class would be moved into a temporary T and lost with it on `full`, so it is forwarded
-// and converted in the slot, once the slot is claimed.
+// How a push takes its argument. An lvalue of T is copied through const T&, which also binds a
+// bit-field or a packed member. A T rvalue, a braced initialiser, and anything else that is not a
+// class rvalue (a number, a literal, an lvalue of another type) bind to T&&: converting those at
+// the call moves nothing away, and the caller sees the narrowing warning. An rvalue of another
+// class would be moved into a temporary T and lost with it on `full`, so it is forwarded and
+// converted in the slot, once the slot is claimed.
 template <class U, class T>
 concept foreign_rvalue = !std::is_reference_v<U> && (std::is_class_v<U> || std::is_union_v<U>) &&
                          !std::same_as<std::remove_cv_t<U>, T> && std::convertible_to<U, T>;
 template <class U, class T>
-concept lvalue_of = std::same_as<std::remove_cvref_t<U>, T> && !std::same_as<U, T>;
-template <class U, class T>
-concept forwarded_in = (lvalue_of<U, T> || foreign_rvalue<U, T>) &&
-                       (lvalue_of<U, T> ? std::is_nothrow_copy_constructible_v<T>
-                                        : std::is_nothrow_constructible_v<T, U>);
+concept forwarded_in = foreign_rvalue<U, T> && std::is_nothrow_constructible_v<T, U>;
 // Refused rather than converted early: construct the T yourself, then push it.
 template <class U, class T>
 concept conversion_may_throw = foreign_rvalue<U, T> && !std::is_nothrow_constructible_v<T, U>;
@@ -61,14 +59,18 @@ template <class T, class Cfg>
 class producer_ops {
   template <class Self, class Limit, class U>
   static status push(Self& self, const Limit& limit, U&& v) noexcept {
-    return access::queue(self).push_with(access::tally(self), limit, [&](auto& cell) noexcept {
-      cell.construct(std::forward<U>(v));
-    });
+    return transfer::push(access::queue(self), access::tally(self), limit,
+                          [&](auto& cell) noexcept { cell.construct(std::forward<U>(v)); });
   }
 
  public:
   /// Moves or copies `v` in. `full` or `closed`: `v` is untouched, also when it is of a type that
   /// converts to T. Never blocks.
+  status try_push(this mutable_self auto&& self, const T& v) noexcept
+    requires std::is_nothrow_copy_constructible_v<T>
+  {
+    return push(self, no_waiting{}, v);
+  }
   status try_push(this mutable_self auto&& self, T&& v) noexcept {
     return push(self, no_waiting{}, std::move(v));
   }
@@ -83,16 +85,16 @@ class producer_ops {
   template <class... Args>
     requires std::is_nothrow_constructible_v<T, Args...>
   status try_emplace(this mutable_self auto&& self, Args&&... args) noexcept {
-    return access::queue(self).push_with(
-        access::tally(self), no_waiting{},
+    return transfer::push(
+        access::queue(self), access::tally(self), no_waiting{},
         [&](auto& cell) noexcept { cell.construct(std::forward<Args>(args)...); });
   }
 
   /// Moves from a prefix of `items` and returns its length. Shorter than `items`: full or closed.
   [[nodiscard]] std::size_t try_push_bulk(this mutable_self auto&& self,
                                           std::span<T> items) noexcept {
-    return access::queue(self).push_n_with(
-        access::tally(self), items.size(),
+    return transfer::push_n(
+        access::queue(self), access::tally(self), items.size(),
         [&](auto& cell, std::size_t i) noexcept { cell.construct(std::move(items[i])); });
   }
   /// Constructs up to `count` elements from `*first` onwards and returns how many. Reads `*first`
@@ -102,14 +104,19 @@ class producer_ops {
     requires std::is_nothrow_constructible_v<T, std::iter_reference_t<It>>
   [[nodiscard]] std::size_t try_push_bulk(this mutable_self auto&& self, It first,
                                           std::size_t count) noexcept {
-    return access::queue(self).push_n_with(access::tally(self), count,
-                                           [&](auto& cell, std::size_t) noexcept {
-                                             cell.construct(*first);
-                                             ++first;
-                                           });
+    return transfer::push_n(access::queue(self), access::tally(self), count,
+                            [&](auto& cell, std::size_t) noexcept {
+                              cell.construct(*first);
+                              ++first;
+                            });
   }
 
   /// Waits for room. `ok`, or `closed` with `v` untouched.
+  status push(this mutable_self auto&& self, const T& v) noexcept
+    requires Cfg::can_block && std::is_nothrow_copy_constructible_v<T>
+  {
+    return push(self, no_limit{}, v);
+  }
   status push(this mutable_self auto&& self, T&& v) noexcept
     requires Cfg::can_block
   {
@@ -125,6 +132,13 @@ class producer_ops {
   status push(this mutable_self auto&& self, U&& v) = delete;
 
   /// Waits for room up to `timeout`. `full` on timeout, with `v` untouched.
+  template <class Rep, class Period>
+  status try_push_for(this mutable_self auto&& self, const T& v,
+                      std::chrono::duration<Rep, Period> timeout) noexcept
+    requires Cfg::can_block && std::is_nothrow_copy_constructible_v<T>
+  {
+    return push(self, timeout, v);
+  }
   template <class Rep, class Period>
   status try_push_for(this mutable_self auto&& self, T&& v,
                       std::chrono::duration<Rep, Period> timeout) noexcept
@@ -145,6 +159,13 @@ class producer_ops {
 
   /// Waits for room until `deadline`. A deadline on another clock than steady_clock is converted
   /// once, on entry.
+  template <class Clock, class Duration>
+  status try_push_until(this mutable_self auto&& self, const T& v,
+                        std::chrono::time_point<Clock, Duration> deadline) noexcept
+    requires Cfg::can_block && std::is_nothrow_copy_constructible_v<T>
+  {
+    return push(self, deadline, v);
+  }
   template <class Clock, class Duration>
   status try_push_until(this mutable_self auto&& self, T&& v,
                         std::chrono::time_point<Clock, Duration> deadline) noexcept
@@ -169,14 +190,14 @@ class consumer_ops {
  public:
   /// The oldest element, `empty`, or `closed` once the queue is closed and drained. Never blocks.
   [[nodiscard]] pop_result<T> try_pop(this mutable_self auto&& self) noexcept {
-    return access::queue(self).pop_with(access::tally(self), no_waiting{});
+    return transfer::pop(access::queue(self), access::tally(self), no_waiting{});
   }
 
   /// Calls `f(T&&)` on the oldest element inside its slot, then destroys it there: no move out of
   /// the ring. Neither `f` nor ~T may block or use this queue. Returns `ok`, `empty` or `closed`.
   template <sink<T> F>
   status try_consume(this mutable_self auto&& self, F&& f) noexcept {
-    return access::queue(self).consume_with(access::tally(self), f);
+    return transfer::consume(access::queue(self), access::tally(self), f);
   }
 
   /// Assigns up to `max` elements through `out`, oldest first, and returns how many. `out` is
@@ -185,7 +206,7 @@ class consumer_ops {
   template <std::output_iterator<T> Out>
   [[nodiscard]] std::size_t try_pop_bulk(this mutable_self auto&& self, Out out,
                                          std::size_t max) noexcept {
-    return access::queue(self).pop_n_with(access::tally(self), max, [&](T& v) noexcept {
+    return transfer::pop_n(access::queue(self), access::tally(self), max, [&](T& v) noexcept {
       *out = std::move(v);
       ++out;
     });
@@ -194,15 +215,15 @@ class consumer_ops {
   template <sink<T> F>
   [[nodiscard]] std::size_t try_consume_bulk(this mutable_self auto&& self, F&& f,
                                              std::size_t max) noexcept {
-    return access::queue(self).pop_n_with(access::tally(self), max,
-                                          [&](T& v) noexcept { f(std::move(v)); });
+    return transfer::pop_n(access::queue(self), access::tally(self), max,
+                           [&](T& v) noexcept { f(std::move(v)); });
   }
 
   /// Waits for an element. `closed` once the queue is closed and drained.
   [[nodiscard]] pop_result<T> pop(this mutable_self auto&& self) noexcept
     requires Cfg::can_block
   {
-    return access::queue(self).pop_with(access::tally(self), no_limit{});
+    return transfer::pop(access::queue(self), access::tally(self), no_limit{});
   }
   /// Waits for an element up to `timeout`. `empty` on timeout.
   template <class Rep, class Period>
@@ -210,7 +231,7 @@ class consumer_ops {
                                           std::chrono::duration<Rep, Period> timeout) noexcept
     requires Cfg::can_block
   {
-    return access::queue(self).pop_with(access::tally(self), timeout);
+    return transfer::pop(access::queue(self), access::tally(self), timeout);
   }
   /// Waits for an element until `deadline`. A deadline on another clock than steady_clock is
   /// converted once, on entry.
@@ -219,7 +240,7 @@ class consumer_ops {
       this mutable_self auto&& self, std::chrono::time_point<Clock, Duration> deadline) noexcept
     requires Cfg::can_block
   {
-    return access::queue(self).pop_with(access::tally(self), deadline);
+    return transfer::pop(access::queue(self), access::tally(self), deadline);
   }
 };
 
@@ -227,7 +248,7 @@ class common_ops {
  public:
   /// Refuses every later push and wakes every waiter. Pops drain what is left, then report
   /// `closed`. Idempotent. With single_producer only the producer may call it.
-  void close(this mutable_self auto&& self) noexcept { access::queue(self).close_and_wake(); }
+  void close(this mutable_self auto&& self) noexcept { transfer::close(access::queue(self)); }
   [[nodiscard]] bool is_closed(this const auto& self) noexcept {
     return access::queue(self).core_.is_closed();
   }
@@ -303,89 +324,11 @@ class MPMC_EMPTY_BASES basic_queue : public detail::producer_ops<T, Cfg>,
   friend producer_handle;
   friend consumer_handle;
   friend detail::access;
+  friend detail::transfer;
 
   basic_queue& queue_() noexcept { return *this; }
   const basic_queue& queue_() const noexcept { return *this; }
   static detail::tally<false> tally_() noexcept { return {}; }
-
-  template <class Tally, class Limit, class Build>
-  MPMC_ALWAYS_INLINE status push_with(Tally&& tally, const Limit& limit, Build&& build) noexcept {
-    [[maybe_unused]] const auto scope = checks_.enter(side::producer);
-    const status s = waiting_.template await<side::producer>(
-        limit, tally,
-        [&]() noexcept {
-          const status pushed = core_.push(build);
-          if (pushed == status::ok) waiting_.template wake<side::consumer>(1);
-          return pushed;
-        },
-        [this]() noexcept { return core_.push_actionable(); });
-    if (s == status::ok) {
-      tally.pushed(1);
-    } else {
-      tally.refused(s);
-    }
-    return s;
-  }
-
-  template <class Tally, class Limit>
-  MPMC_ALWAYS_INLINE pop_result<T> pop_with(Tally&& tally, const Limit& limit) noexcept {
-    [[maybe_unused]] const auto scope = checks_.enter(side::consumer);
-    pop_result<T> result = waiting_.template await<side::consumer>(
-        limit, tally,
-        [&]() noexcept {
-          pop_result<T> r(std::unexpect, status::empty);
-          const status s = core_.pop([&](T& v) noexcept { r.emplace(std::move(v)); });
-          if (s == status::ok) {
-            waiting_.template wake<side::producer>(1);
-          } else if (s == status::closed) {
-            r = std::unexpected(status::closed);
-          }
-          return r;
-        },
-        [this]() noexcept { return core_.pop_actionable(); });
-    if (result) {
-      tally.popped(1);
-    } else {
-      tally.refused(result.error());
-    }
-    return result;
-  }
-
-  template <class Tally, class F>
-  MPMC_ALWAYS_INLINE status consume_with(Tally&& tally, F& f) noexcept {
-    [[maybe_unused]] const auto scope = checks_.enter(side::consumer);
-    const status s = core_.pop([&](T& v) noexcept { f(std::move(v)); });
-    if (s == status::ok) {
-      waiting_.template wake<side::producer>(1);
-      tally.popped(1);
-    } else {
-      tally.refused(s);
-    }
-    return s;
-  }
-
-  template <class Tally, class Build>
-  std::size_t push_n_with(Tally&& tally, std::size_t max, Build&& build) noexcept {
-    [[maybe_unused]] const auto scope = checks_.enter(side::producer);
-    const std::size_t n = core_.push_n(max, build);
-    if (n != 0) waiting_.template wake<side::consumer>(n);
-    tally.pushed(n);
-    return n;
-  }
-
-  template <class Tally, class Take>
-  std::size_t pop_n_with(Tally&& tally, std::size_t max, Take&& take) noexcept {
-    [[maybe_unused]] const auto scope = checks_.enter(side::consumer);
-    const std::size_t n = core_.pop_n(max, [&](T& v, std::size_t) noexcept { take(v); });
-    if (n != 0) waiting_.template wake<side::producer>(n);
-    tally.popped(n);
-    return n;
-  }
-
-  void close_and_wake() noexcept {
-    [[maybe_unused]] const auto scope = checks_.enter(side::producer);
-    if (core_.close()) waiting_.wake_all();
-  }
 
   core_type core_;
   MPMC_NO_UNIQUE_ADDRESS detail::waiting<Cfg> waiting_;

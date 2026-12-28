@@ -127,7 +127,11 @@ class native_cell {
   void destroy() noexcept { std::destroy_at(std::addressof(get())); }
 };
 
-struct native_backend {
+// `Parking` is park.hpp's park_implementation: it puts the parking implementation into the name
+// of this backend and of every queue over it, so that two translation units built for different
+// ones cannot be linked into sharing a sleeper. See park.hpp.
+template <class Parking>
+struct backend_over {
   template <class V>
   using atomic = native_atomic<V>;
   template <class T>
@@ -149,5 +153,6 @@ struct native_backend {
     unpark_on(word.address(), count);
   }
 };
+using native_backend = backend_over<park_implementation>;
 
 }  // namespace mpmc::inline v1::detail

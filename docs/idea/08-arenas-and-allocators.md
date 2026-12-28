@@ -202,12 +202,13 @@ Page-fault cost in nanoseconds is not quoted: it depends on kernel, page size, c
 |---|---|---|---|---|
 | **THP, `madvise` mode** | Align the mapping to 2 MiB, `madvise(p, n, MADV_HUGEPAGE)` | Fewer TLB entries for the ring ([09](09-cache-friendly-allocation.md#tlb-reach)) | "larger clear-page copy-page in page faults"; RSS grows in 2 MiB steps | Silent fallback to 4 KiB. Read `thp_fault_fallback` in `/proc/vmstat` and `AnonHugePages` in `/proc/<pid>/smaps` |
 | THP, synchronous | `madvise(p, n, MADV_COLLAPSE)` (Linux 6.1) after prefault | Collapse now, at a time you choose, not when khugepaged gets round to it | Blocks the caller; best effort | `EBUSY`/`ENOMEM`: check the return value |
-| **hugetlbfs** | `mmap(..., MAP_HUGETLB \| MAP_HUGE_2MB \| ...)` | Guaranteed huge pages from a reserved pool, never swapped | Needs `vm.nr_hugepages` set by an admin; length must be a multiple of the huge page size | `mmap` fails when the pool is empty. Fall back to THP and log it |
+| **hugetlbfs** | `mmap(..., MAP_HUGETLB \| MAP_HUGE_2MB \| ...)` | Guaranteed huge pages from a reserved pool, never swapped | Needs `vm.nr_hugepages` set by an admin; length must be a multiple of the huge page size | `mmap` fails when the pool is empty. It can also succeed and the page be refused at the fault: `mmap` only reserves in the pool, and a hugetlb cgroup limit is enforced at fault time with `SIGBUS` ([HugeTLB controller](https://docs.kernel.org/admin-guide/cgroup-v1/hugetlb.html)). Commit with `MADV_POPULATE_WRITE` before handing the range out; on either failure fall back to THP and report it |
 
 Sources: [THP admin guide](https://docs.kernel.org/admin-guide/mm/transhuge.html), [hugetlbpage](https://docs.kernel.org/admin-guide/mm/hugetlbpage.html), [mmap(2)](https://man7.org/linux/man-pages/man2/mmap.2.html).
 
 - THP `defrag` setting decides whether a fault **stalls** for compaction. `always`: "will stall on allocation failure and directly reclaim pages and compact memory". Latency-critical users prefault at startup or set `defer`.
 - "the mmap region has to be hugepage naturally aligned". An unaligned 2 MiB ring gets zero huge pages.
+- The library never hands out an uncommitted hugetlb range: `page_kind::explicit_huge` populates whatever `prefault` says, and the grant says so (`detail/vm.hpp`, `map_with`). A kernel before 5.14 has no populate that reports instead of signalling, so there the pool is not used.
 - THP and lazy commit pull in opposite directions: one touch commits 2 MiB. Offer THP only with prefault.
 
 ## Teaching the checkers about arenas

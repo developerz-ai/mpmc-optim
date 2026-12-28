@@ -35,6 +35,23 @@ target_link_libraries(c_api_mixed_throw PRIVATE mpmc::mpmc mpmc_warnings)
 c_api_test(c_api_mixed_test SOURCE mixed_main.c LABEL unit)
 target_link_libraries(c_api_mixed_test PRIVATE c_api_mixed_throw)
 
+if(CMAKE_USE_PTHREADS_INIT)
+  # Two parking implementations in one program, in both link orders. -O0: nothing is inlined, so
+  # every function that differs between the two is a symbol the linker could merge.
+  add_library(c_api_mixed_park STATIC mixed_park.cpp)
+  c_api_test(c_api_mixed_park_test SOURCE mixed_park_main.c LABEL unit) # the C library first
+  target_link_libraries(c_api_mixed_park_test PRIVATE c_api_mixed_park)
+  add_library(c_api_mixed_park_first OBJECT mixed_park.cpp)
+  c_api_test(c_api_mixed_park_first_test SOURCE mixed_park_main.c LABEL unit) # the C++ code first
+  target_sources(c_api_mixed_park_first_test PRIVATE $<TARGET_OBJECTS:c_api_mixed_park_first>)
+  set_tests_properties(c_api_mixed_park_test c_api_mixed_park_first_test PROPERTIES TIMEOUT 30)
+  foreach(unit IN ITEMS c_api_mixed_park c_api_mixed_park_first)
+    target_link_libraries(${unit} PRIVATE mpmc::mpmc mpmc_warnings)
+    target_compile_definitions(${unit} PRIVATE MPMC_PARK_PORTABLE)
+    target_compile_options(${unit} PRIVATE $<IF:$<BOOL:${MSVC}>,/Od,-O0>)
+  endforeach()
+endif()
+
 mpmc_add_test(c_api_cxx_test SOURCES cxx_test.cpp LABELS c_api unit)
 target_link_libraries(c_api_cxx_test PRIVATE mpmc::c)
 

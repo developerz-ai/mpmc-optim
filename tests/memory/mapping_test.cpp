@@ -180,6 +180,57 @@ TEST("mapping: explicit huge pages fall back to transparent ones and say so") {
   MPMC_CHECK(guarded.granted().guard);
 }
 
+// Ordinary memory standing in for the hugetlb pool, so that the pages can be refused after the
+// mapping was granted: what a cgroup with a hugetlb limit below the host's pool does.
+struct stand_in_pool {
+  static inline bool backs_its_pages = false;
+  static inline std::byte* handed_out = nullptr;
+  static std::byte* hugetlb(std::size_t size) noexcept {
+    handed_out = vm::map(size, 2 * mib, {}).base;
+    return handed_out;
+  }
+  static bool commit(std::byte*, std::size_t) noexcept { return backs_its_pages; }
+};
+
+TEST("mapping: huge pages refused after the mapping was granted fall back and say so") {
+  const bool thp = vm::transparent_huge_size() == 2 * mib;
+  const std::size_t before = address_space_pages();
+  for (const prefault_kind prefault : {prefault_kind::none, prefault_kind::populate}) {
+    stand_in_pool::backs_its_pages = false;
+    stand_in_pool::handed_out = nullptr;
+    const vm::region r = vm::map_with<stand_in_pool>(
+        3 * mib, 1, {.pages = page_kind::explicit_huge, .prefault = prefault});
+    MPMC_CHECK(stand_in_pool::handed_out != nullptr);
+    if (!MPMC_CHECK(r.base != nullptr)) return;
+    MPMC_CHECK(r.granted.pages == (thp ? page_kind::transparent_huge : page_kind::base));
+    MPMC_CHECK(r.granted.prefault == prefault);
+    MPMC_CHECK_EQ(r.size, 4 * mib);
+    const std::size_t resident = resident_pages(r.base, r.size);
+    MPMC_CHECK_EQ(resident, prefault == prefault_kind::populate ? r.size / vm::page_size() : 0U);
+    r.base[r.size - 1] = std::byte{1};
+    vm::unmap(r);
+  }
+  // The refused range went back too.
+  if (!under_valgrind()) MPMC_CHECK_EQ(address_space_pages(), before);
+}
+
+TEST("mapping: huge pages from the pool are committed at once, asked for or not") {
+  stand_in_pool::backs_its_pages = true;
+  const vm::region r = vm::map_with<stand_in_pool>(2 * mib, 1, {.pages = page_kind::explicit_huge});
+  if (!MPMC_CHECK(r.base != nullptr)) return;
+  MPMC_CHECK_EQ(r.base, stand_in_pool::handed_out);
+  MPMC_CHECK(r.granted.pages == page_kind::explicit_huge);
+  MPMC_CHECK(r.granted.prefault == prefault_kind::populate);
+  vm::unmap(r);
+
+  stand_in_pool::handed_out = nullptr;
+  const vm::region guarded =
+      vm::map_with<stand_in_pool>(2 * mib, 1, {.pages = page_kind::explicit_huge, .guard = true});
+  MPMC_CHECK(stand_in_pool::handed_out == nullptr);  // never asked: guards and the pool do not mix
+  MPMC_CHECK(guarded.granted.pages != page_kind::explicit_huge);
+  vm::unmap(guarded);
+}
+
 TEST("mapping: interleave is set where the kernel has it and claimed only across two nodes") {
   mapping m(8 * mib, {.numa = numa_kind::interleave});
   const auto policy = proc_entry("/proc/self/numa_maps", m.data());

@@ -71,6 +71,14 @@ Pitfalls:
 
 Rule: the core calls the OS primitive directly on a 32-bit word it owns ([`detail/park.hpp`](../../include/mpmc/detail/park.hpp)): futex on Linux, `WaitOnAddress` on Windows, `os_sync_wait_on_address` on Apple systems that have it, else a striped mutex and condition variable (also selectable with `MPMC_PARK_PORTABLE`). `std::atomic::wait` is not used: no timeout.
 
+| Property of `park.hpp` | Rule | Why |
+|---|---|---|
+| One inline namespace per implementation (`park_futex`, `park_wait_on_address`, `park_os_sync`, `park_portable`) | `native_backend` is `backend_over<park_implementation>`, so the implementation is in the name of the backend, the eventcount and every queue type | Two translation units of one program may be built for different implementations: a library for an older Apple system, one unit with `MPMC_PARK_PORTABLE`. With one name the linker keeps one `park_on` and one `unpark_on`, and one unit's sleepers are woken with the other unit's primitive: asleep for ever. With the names apart each unit parks its own queues, and a queue passed between such units does not link |
+| Portable buckets: 64 pairs of mutex and condition variable, picked by a hash of the word's address | Built on first use in static storage, never destroyed, no allocation | A thread may still sleep after `main` returns: detached, or joined by the destructor of a static object. A destructor of the buckets would run before that and take the mutex from under the sleeper |
+| A bucket is shared by many words | `unpark_on` wakes the whole bucket | A count cannot be aimed at one word; the extra wakes are spurious wakes, which the contract allows |
+
+Checks: `c_api_mixed_park_test` and `c_api_mixed_park_first_test` (the C library on futex and a C++ unit on portable parking in one program, both link orders, `-O0`), `mpmc_unit_exit_static_portable`, `mpmc_unit_exit_detached_portable`. No system in CI uses portable parking by default, so `mpmc_unit_wait_portable` and `stress_matrix_shared_portable` build the waiting tests and the parking queues of the stress matrix with `MPMC_PARK_PORTABLE`.
+
 ## Eventcount
 
 A condition variable for mutex-free code: the queue stays non-blocking; the eventcount adds the sleep ([Vyukov](https://www.1024cores.net/home/lock-free-algorithms/eventcounts), [folly `EventCount`](https://github.com/facebook/folly/blob/main/folly/synchronization/EventCount.h)). Shipped: [`detail/eventcount.hpp`](../../include/mpmc/detail/eventcount.hpp); the loop around it: [`detail/waiting.hpp`](../../include/mpmc/detail/waiting.hpp). Two per parking queue: `not_empty` (consumers sleep) and `not_full` (producers sleep).
@@ -109,7 +117,7 @@ Rule: a thread that slept in this call and returns anything but a timeout calls 
 
 ### Which clock
 
-Linux and Apple: a library `park_clock` that reads the system clock behind `steady_clock` (`CLOCK_MONOTONIC`; `CLOCK_MONOTONIC_RAW` on Apple). Not `steady_clock::now()`: it is a function of the C++ runtime library, which the C library ([27-c-abi.md](27-c-abi.md)) links without. On Linux it is also the clock `FUTEX_WAIT_BITSET` measures absolute timeouts on, so a retry after `EINTR` reuses the deadline unchanged. Elsewhere `park_clock` is `steady_clock`. A test pins that both clocks agree. A `steady_clock` deadline converts exactly; any other clock is converted once, on entry, to the time left.
+Linux and Apple: a library `park_clock` that reads the system clock behind `steady_clock` (`CLOCK_MONOTONIC`; `CLOCK_MONOTONIC_RAW` on Apple). Not `steady_clock::now()`: it is a function of the C++ runtime library, which the C library ([27-c-abi.md](27-c-abi.md)) links without. On Linux it is also the clock `FUTEX_WAIT_BITSET` measures absolute timeouts on, so a retry after `EINTR` reuses the deadline unchanged. Elsewhere `park_clock` is `steady_clock`. A test pins that both clocks agree. A `steady_clock` deadline converts exactly; any other clock is converted once, on entry, to the time left. Conversions round up and never down, whole seconds and the remainder apart: a tick count times the ratio of two periods overflows long before the time does (today in 90 kHz ticks, as nanoseconds). Onto a floating-point scale nothing is rounded up: `chrono::ceil` would add a whole tick.
 
 | Bug | Cause | Check |
 |---|---|---|

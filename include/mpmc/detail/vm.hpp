@@ -6,14 +6,14 @@
 // them before `map` returns.
 #pragma once
 
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
-#include <limits>
 #include <new>
 
 #include "raise.hpp"
+#include "vm_region.hpp"
+#include "vm_windows.hpp"
 
 // MPMC_VM_PORTABLE selects the heap fallback on any platform. Set it for every translation unit or
 // for none.
@@ -26,96 +26,14 @@
 #if defined(__linux__)
 #include <sys/syscall.h>
 #endif
-#elif !defined(MPMC_VM_PORTABLE) && defined(_WIN32)
-// <windows.h> would hand every includer its macros. These two are the documented signatures
-// (memoryapi.h, kernel32).
-extern "C" {
-#if defined(_WIN64)
-__declspec(dllimport) void* __stdcall VirtualAlloc(void* address, unsigned __int64 size,
-                                                   unsigned long type, unsigned long protect);
-__declspec(dllimport) int __stdcall VirtualFree(void* address, unsigned __int64 size,
-                                                unsigned long type);
-#else
-__declspec(dllimport) void* __stdcall VirtualAlloc(void* address, unsigned long size,
-                                                   unsigned long type, unsigned long protect);
-__declspec(dllimport) int __stdcall VirtualFree(void* address, unsigned long size,
-                                                unsigned long type);
-#endif
-}
-#else
+#elif defined(MPMC_VM_PORTABLE) || !defined(_WIN32)
 #include <cstring>
 #endif
 
 namespace mpmc::inline v1 {
-namespace memory {
-
-enum class page_kind : std::uint8_t {
-  base,
-  transparent_huge,  // 2 MiB aligned and advised, where the kernel's huge page is 2 MiB. It still
-                     // decides fault by fault
-  explicit_huge,     // from the reserved hugetlb pool, else transparent_huge
-};
-enum class prefault_kind : std::uint8_t {
-  none,      // first touch commits, and places the page on the toucher's NUMA node
-  populate,  // every page is committed before the mapping is handed out, or the mapping fails
-};
-enum class numa_kind : std::uint8_t {
-  local,       // the node of the thread that first touches each page
-  interleave,  // round robin over the nodes this process may use
-};
-
-// A request, and in `mapping::granted()` the answer. Structural, so it can be a template argument.
-struct map_options {
-  page_kind pages = page_kind::base;
-  prefault_kind prefault = prefault_kind::none;
-  numa_kind numa = numa_kind::local;
-  bool guard = false;  // one inaccessible page on each side: an overrun faults at once
-
-  friend bool operator==(const map_options&, const map_options&) = default;
-};
-
-}  // namespace memory
-
 namespace detail {
 
 namespace vm {
-
-// The PMD size of x86-64 and of AArch64 with 4 KiB pages. Elsewhere the advice has no effect and
-// MAP_HUGE_2MB fails, so the grant says `base`.
-inline constexpr std::size_t huge_size = std::size_t{1} << 21;
-
-struct region {
-  std::byte* base = nullptr;
-  std::size_t size = 0;       // usable bytes
-  std::size_t guard = 0;      // inaccessible bytes on each side
-  std::size_t alignment = 0;  // of base
-  memory::map_options granted{};
-};
-
-[[nodiscard]] inline std::size_t page_size() noexcept;
-
-// The part of a region that follows from the request alone, which is what lets a stateless
-// allocator rebuild it in deallocate. size == 0: the request is not representable.
-[[nodiscard]] inline region plan(std::size_t bytes, std::size_t alignment,
-                                 memory::map_options want) noexcept {
-  if (!std::has_single_bit(alignment)) return {};
-  const std::size_t page = page_size();
-  const bool huge = want.pages != memory::page_kind::base;
-  const std::size_t unit = huge ? huge_size : page;
-  if (alignment < unit) alignment = unit;  // a huge page needs a naturally aligned range
-  if (bytes == 0) bytes = 1;
-  const std::size_t guard = want.guard ? page : 0;
-  // Leaves room for the alignment slack and both guards on top of the rounded size.
-  constexpr std::size_t limit = std::numeric_limits<std::size_t>::max() / 4;
-  if (bytes > limit || alignment > limit) return {};
-  return {.size = (bytes + unit - 1) & ~(unit - 1), .guard = guard, .alignment = alignment};
-}
-
-// Commits every page by writing to it. The fallback where the kernel cannot populate: running out
-// of memory here is a signal or the OOM killer, not an error.
-inline void touch(std::byte* base, std::size_t size, std::size_t step) noexcept {
-  for (std::size_t at = 0; at < size; at += step) base[at] = std::byte{0};
-}
 
 #if !defined(MPMC_VM_PORTABLE) && !defined(_WIN32) && __has_include(<sys/mman.h>)
 
@@ -153,18 +71,26 @@ inline void unmap(const region& r) noexcept {
 #endif
 }
 
-// False when the kernel refused the memory.
-[[nodiscard]] inline bool populate(std::byte* base, std::size_t size, std::size_t page) noexcept {
+// Commits every page without touching it. 0, or the errno: EINVAL from a kernel before 5.14,
+// anything else means the kernel refused the memory.
+[[nodiscard]] inline int populate_now([[maybe_unused]] std::byte* base,
+                                      [[maybe_unused]] std::size_t size) noexcept {
 #if defined(MADV_POPULATE_WRITE)
   int error = 0;
   do {
     error = ::madvise(base, size, MADV_POPULATE_WRITE) == 0 ? 0 : errno;
   } while (error == EAGAIN || error == EINTR);
-  if (error == 0) return true;
-  if (error != EINVAL) return false;  // EINVAL: a kernel before 5.14
+  return error;
+#else
+  return EINVAL;
 #endif
-  touch(base, size, page);
-  return true;
+}
+
+// False when the kernel refused the memory.
+[[nodiscard]] inline bool populate(std::byte* base, std::size_t size, std::size_t page) noexcept {
+  const int error = populate_now(base, size);
+  if (error == EINVAL) touch(base, size, page);
+  return error == 0 || error == EINVAL;
 }
 
 #if defined(__linux__) && defined(MAP_HUGETLB)
@@ -201,9 +127,27 @@ inline constexpr bool has_hugetlb = false;
 #endif
 }
 
+// The two requests of the hugetlb path. A test substitutes them to refuse the pages after the
+// mapping was granted, which otherwise takes a cgroup with a hugetlb limit.
+struct kernel {
+  [[nodiscard]] static std::byte* hugetlb(std::size_t size) noexcept { return map_hugetlb(size); }
+  // No touch fallback: touching a hugetlb page that cannot be backed is a SIGBUS.
+  [[nodiscard]] static bool commit(std::byte* base, std::size_t size) noexcept {
+    return populate_now(base, size) == 0;
+  }
+};
+
+// Before any page exists, so that they are placed by the policy.
+inline void place(region& r, memory::map_options want) noexcept {
+  if (want.numa == memory::numa_kind::interleave && interleave(r.base, r.size) >= 2) {
+    r.granted.numa = memory::numa_kind::interleave;
+  }
+}
+
 // Null base on failure, with nothing left mapped.
-[[nodiscard]] inline region map(std::size_t bytes, std::size_t alignment,
-                                memory::map_options want) noexcept {
+template <class Os>
+[[nodiscard]] region map_with(std::size_t bytes, std::size_t alignment,
+                              memory::map_options want) noexcept {
   using enum memory::page_kind;
   region r = plan(bytes, alignment, want);
   if (r.size == 0) return {};
@@ -212,42 +156,50 @@ inline constexpr bool has_hugetlb = false;
   // Not with guards: the hugetlb range would have to replace part of a reservation with MAP_FIXED,
   // and a failure there can leave a hole another thread maps into.
   if (want.pages == explicit_huge && !want.guard && r.alignment == huge_size) {
-    r.base = map_hugetlb(r.size);
-    if (r.base != nullptr) r.granted.pages = explicit_huge;
-  }
-
-  if (r.base == nullptr) {
-    // mmap aligns to a page, so this much slack always holds an aligned range.
-    const std::size_t reserved = r.size + 2 * r.guard + (r.alignment - page);
-    void* p = ::mmap(nullptr, reserved, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
-    if (p == MAP_FAILED) return {};
-    auto* const start = static_cast<std::byte*>(p);
-    // reinterpret_cast: address arithmetic only; the pointer is rebuilt from `start`.
-    const auto address = reinterpret_cast<std::uintptr_t>(start);
-    const std::size_t head = (0 - (address + r.guard)) & (r.alignment - 1);
-    const std::size_t tail = reserved - head - r.size - 2 * r.guard;
-    r.base = start + head + r.guard;
-    // A trim that fails leaks address space, never memory: the slack is inaccessible.
-    if (head != 0) (void)::munmap(start, head);
-    if (tail != 0) (void)::munmap(r.base + r.size + r.guard, tail);
-    // The commit charge. Strict overcommit refuses here, not at first touch.
-    if (::mprotect(r.base, r.size, PROT_READ | PROT_WRITE) != 0) {
+    r.base = Os::hugetlb(r.size);
+    if (r.base != nullptr) {
+      place(r, want);
+      // mmap only reserves in the pool. The pages can still be refused at the fault, by a cgroup
+      // limit for one, and that is a SIGBUS: so they are committed here, asked for or not, and a
+      // refusal falls back like an empty pool does.
+      if (Os::commit(r.base, r.size)) {
+        r.granted.pages = explicit_huge;
+        r.granted.prefault = memory::prefault_kind::populate;
+        return r;
+      }
       unmap(r);
-      return {};
+      r.base = nullptr;
+      r.granted = {};
     }
-    r.granted.guard = want.guard;
-#if defined(MADV_HUGEPAGE)
-    if (want.pages != base && transparent_huge_size() == huge_size &&
-        ::madvise(r.base, r.size, MADV_HUGEPAGE) == 0) {
-      r.granted.pages = transparent_huge;
-    }
-#endif
   }
 
-  // Before any page exists, so that populate places them by the policy.
-  if (want.numa == memory::numa_kind::interleave && interleave(r.base, r.size) >= 2) {
-    r.granted.numa = memory::numa_kind::interleave;
+  // mmap aligns to a page, so this much slack always holds an aligned range.
+  const std::size_t reserved = r.size + 2 * r.guard + (r.alignment - page);
+  void* p = ::mmap(nullptr, reserved, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  if (p == MAP_FAILED) return {};
+  auto* const start = static_cast<std::byte*>(p);
+  // reinterpret_cast: address arithmetic only; the pointer is rebuilt from `start`.
+  const auto address = reinterpret_cast<std::uintptr_t>(start);
+  const std::size_t head = (0 - (address + r.guard)) & (r.alignment - 1);
+  const std::size_t tail = reserved - head - r.size - 2 * r.guard;
+  r.base = start + head + r.guard;
+  // A trim that fails leaks address space, never memory: the slack is inaccessible.
+  if (head != 0) (void)::munmap(start, head);
+  if (tail != 0) (void)::munmap(r.base + r.size + r.guard, tail);
+  // The commit charge. Strict overcommit refuses here, not at first touch.
+  if (::mprotect(r.base, r.size, PROT_READ | PROT_WRITE) != 0) {
+    unmap(r);
+    return {};
   }
+  r.granted.guard = want.guard;
+#if defined(MADV_HUGEPAGE)
+  if (want.pages != base && transparent_huge_size() == huge_size &&
+      ::madvise(r.base, r.size, MADV_HUGEPAGE) == 0) {
+    r.granted.pages = transparent_huge;
+  }
+#endif
+
+  place(r, want);
   if (want.prefault == memory::prefault_kind::populate) {
     if (!populate(r.base, r.size, page)) {
       unmap(r);
@@ -258,69 +210,11 @@ inline constexpr bool has_hugetlb = false;
   return r;
 }
 
-#elif !defined(MPMC_VM_PORTABLE) && defined(_WIN32)
-
-// Every Windows architecture has 4 KiB pages; addresses are handed out in 64 KiB steps.
-inline std::size_t page_size() noexcept { return 4096; }
-
-inline constexpr unsigned long mem_commit = 0x1000;
-inline constexpr unsigned long mem_reserve = 0x2000;
-inline constexpr unsigned long mem_release = 0x8000;
-inline constexpr unsigned long page_noaccess = 0x01;
-inline constexpr unsigned long page_readwrite = 0x04;
-
-// Reservations start on a multiple of this, whatever address is asked for.
-inline constexpr std::size_t granularity = std::size_t{1} << 16;
-
-// Bytes from the start of the reservation to the base: room for the guard, and a base that is
-// aligned although the reservation is only granular.
-[[nodiscard]] constexpr std::size_t head(const region& r) noexcept {
-  if (r.alignment > granularity) return r.guard != 0 ? granularity : 0;
-  return (r.guard + r.alignment - 1) & ~(r.alignment - 1);
+inline region map(std::size_t bytes, std::size_t alignment, memory::map_options want) noexcept {
+  return map_with<kernel>(bytes, alignment, want);
 }
 
-inline void unmap(const region& r) noexcept {
-  (void)::VirtualFree(r.base - head(r), 0, mem_release);
-}
-
-// Base pages, local placement.
-[[nodiscard]] inline region map(std::size_t bytes, std::size_t alignment,
-                                memory::map_options want) noexcept {
-  region r = plan(bytes, alignment, want);
-  if (r.size == 0) return {};
-  const std::size_t span = head(r) + r.size + r.guard;
-  std::byte* start = nullptr;
-  if (r.alignment <= granularity) {
-    start = static_cast<std::byte*>(::VirtualAlloc(nullptr, span, mem_reserve, page_noaccess));
-  }
-  // Past the granularity the aligned range is found inside a larger reservation, which is given
-  // back, and then reserved by address: a reservation cannot be trimmed, and it is released by
-  // its first byte. Another thread can take the address in between: try again.
-  for (int attempt = 0; start == nullptr && r.alignment > granularity && attempt < 16; ++attempt) {
-    void* const p = ::VirtualAlloc(nullptr, span + r.alignment, mem_reserve, page_noaccess);
-    if (p == nullptr) return {};
-    auto* const found = static_cast<std::byte*>(p);
-    // reinterpret_cast: address arithmetic only; the pointer is rebuilt from `found`.
-    const auto address = reinterpret_cast<std::uintptr_t>(found);
-    const std::size_t skip = (0 - (address + head(r))) & (r.alignment - 1);
-    (void)::VirtualFree(p, 0, mem_release);
-    start = static_cast<std::byte*>(::VirtualAlloc(found + skip, span, mem_reserve, page_noaccess));
-  }
-  if (start == nullptr) return {};
-  r.base = start + head(r);
-  if (::VirtualAlloc(r.base, r.size, mem_commit, page_readwrite) == nullptr) {
-    unmap(r);
-    return {};
-  }
-  r.granted.guard = want.guard;
-  if (want.prefault == memory::prefault_kind::populate) {
-    touch(r.base, r.size, page_size());
-    r.granted.prefault = memory::prefault_kind::populate;
-  }
-  return r;
-}
-
-#else
+#elif defined(MPMC_VM_PORTABLE) || !defined(_WIN32)
 
 inline std::size_t page_size() noexcept { return 4096; }
 

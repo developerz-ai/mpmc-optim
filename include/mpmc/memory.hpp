@@ -70,8 +70,9 @@ using lazy_memory = allocator<memory::mapped_allocator<std::byte>>;
 using prefaulted_memory =
     allocator<memory::mapped_allocator<std::byte, {.prefault = memory::prefault_kind::populate}>>;
 
-// 2 MiB pages from the hugetlb pool, else transparent huge pages, else base pages. Prefaulted: one
-// touch of a huge page commits 2 MiB, so laziness would buy nothing.
+// 2 MiB pages from the hugetlb pool. Where the pool is empty, or grants the mapping and then
+// refuses its pages (a container with a lower hugetlb limit), transparent huge pages, else base
+// pages. Prefaulted: one touch of a huge page commits 2 MiB, so laziness would buy nothing.
 using huge_pages =
     allocator<memory::mapped_allocator<std::byte, {.pages = memory::page_kind::explicit_huge,
                                                    .prefault = memory::prefault_kind::populate}>>;

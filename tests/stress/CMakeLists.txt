@@ -15,3 +15,8 @@ endif()
 foreach(name IN ITEMS matrix_shared matrix_roles matrix_native linearizability progress)
   mpmc_add_test(stress_${name} SOURCES ${name}_test.cpp LABELS stress TIMEOUT 1800 PROCESSORS 4)
 endforeach()
+
+# The parking queues of the matrix once more on portable parking, which no preset's system uses.
+mpmc_add_test(stress_matrix_shared_portable SOURCES matrix_shared_test.cpp LABELS stress
+              TIMEOUT 1800 PROCESSORS 4 ARGS park)
+target_compile_definitions(stress_matrix_shared_portable PRIVATE MPMC_PARK_PORTABLE)
