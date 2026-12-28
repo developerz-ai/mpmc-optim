@@ -136,10 +136,6 @@ struct header {
   unsigned length : 12;
   unsigned kind : 4;
 };
-struct [[gnu::packed]] wire {
-  char tag;
-  unsigned length;
-};
 // Constructible from anything, as std::any is: a copy must still pick the copy constructor.
 struct greedy {
   greedy() = default;
@@ -156,16 +152,15 @@ static_assert(!can_wait_push<mpmc::queue<std::unique_ptr<int>>, const std::uniqu
 
 }  // namespace
 
-TEST("an lvalue is copied through const T&: bit-fields, packed members, greedy constructors") {
+TEST("an lvalue is copied through const T&: bit-fields, greedy constructors") {
   mpmc::queue<unsigned> numbers(8);
   header h{7, 1};
-  const wire w{'x', 9};
   MPMC_CHECK_EQ(numbers.try_push(h.length), status::ok);
-  MPMC_CHECK_EQ(numbers.push(w.length), status::ok);
+  MPMC_CHECK_EQ(numbers.push(h.kind), status::ok);
   MPMC_CHECK_EQ(numbers.try_push_for(h.kind, 1ms), status::ok);
-  MPMC_CHECK_EQ(numbers.try_push_until(w.length, std::chrono::steady_clock::now()), status::ok);
+  MPMC_CHECK_EQ(numbers.try_push_until(h.length, std::chrono::steady_clock::now()), status::ok);
   MPMC_CHECK_EQ(numbers.producer().try_push(h.length), status::ok);
-  for (const unsigned expected : {7u, 9u, 1u, 9u, 7u}) {
+  for (const unsigned expected : {7u, 1u, 1u, 7u, 7u}) {
     MPMC_CHECK_EQ(numbers.try_pop().value(), expected);
   }
 

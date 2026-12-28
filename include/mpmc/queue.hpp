@@ -40,12 +40,12 @@ namespace detail {
 template <class Self>
 concept mutable_self = !std::is_const_v<std::remove_reference_t<Self>>;
 
-// How a push takes its argument. An lvalue of T is copied through const T&, which also binds a
-// bit-field or a packed member. A T rvalue, a braced initialiser, and anything else that is not a
-// class rvalue (a number, a literal, an lvalue of another type) bind to T&&: converting those at
-// the call moves nothing away, and the caller sees the narrowing warning. An rvalue of another
-// class would be moved into a temporary T and lost with it on `full`, so it is forwarded and
-// converted in the slot, once the slot is claimed.
+// How a push takes its argument. An lvalue of T is copied through const T&, which also takes a
+// bit-field. A T rvalue, a braced initialiser, and anything else that is not a class rvalue (a
+// number, a literal, an lvalue of another type) bind to T&&: converting those at the call moves
+// nothing away, and the caller sees the narrowing warning. An rvalue of another class would be
+// moved into a temporary T and lost with it on `full`, so it is forwarded and converted in the
+// slot, once the slot is claimed.
 template <class U, class T>
 concept foreign_rvalue = !std::is_reference_v<U> && (std::is_class_v<U> || std::is_union_v<U>) &&
                          !std::same_as<std::remove_cv_t<U>, T> && std::convertible_to<U, T>;
