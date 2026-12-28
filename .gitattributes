@@ -1,0 +1,5 @@
+* text=auto eol=lf
+# `git archive`, and so every GitHub source tarball, writes the version tag into this file.
+cmake/archive-version.txt export-subst
+# Fuzz inputs are bytes, even when they look like text.
+tests/fuzz/corpus/** -text

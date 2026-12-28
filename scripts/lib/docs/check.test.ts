@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { scratchGit } from '../scratch-git';
 import { checkDocs } from './check';
 
 describe('checkDocs', () => {
@@ -10,7 +11,7 @@ describe('checkDocs', () => {
   beforeEach(() => {
     root = join(mkdtempSync(join(tmpdir(), 'check-docs-')), 'repo');
     mkdirSync(root);
-    Bun.spawnSync(['git', 'init', '-q'], { cwd: root });
+    scratchGit(root)('init', '-q');
   });
 
   afterEach(() => rmSync(dirname(root), { recursive: true, force: true }));

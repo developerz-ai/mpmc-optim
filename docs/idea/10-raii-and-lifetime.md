@@ -9,7 +9,7 @@ As of 2026-11.
 | Resource | Owner | Releases | Copy / move |
 |---|---|---|---|
 | Ring memory | Queue | Destructor: drain, then deallocate | Neither. Other threads hold its address |
-| Mapping (`mmap`) | `vm_arena`-style class ([08](08-arenas-and-allocators.md#a-growable-virtual-memory-arena)) | `munmap` | Move only |
+| Mapping (`mmap`) | `memory::mapping` ([08](08-arenas-and-allocators.md#allocator-aware-api)) | `munmap` | Move only |
 | Element in a slot | The slot protocol, by sequence | `pop`, or the queue destructor (I6) | n/a |
 | Handle | The thread that made it | Destructor unregisters | Move only; never shared between threads |
 | Claimed slot | Claim guard, for the duration of one push or pop | Commit, or the failure path below | Neither |
@@ -27,24 +27,29 @@ As of 2026-11.
 
 | Tool | Does | Use for |
 |---|---|---|
-| `union { T value; }` member | Storage with correct size and alignment, no automatic construction or destruction | Slot storage. Preferred over `std::byte[]`: no `reinterpret_cast`, no `std::launder` |
+| `alignas(T) std::byte[sizeof(T)]` | Storage for one `T`, no automatic construction or destruction | Shipped slot cell (`native_cell`, [`detail/backend.hpp`](../../include/mpmc/detail/backend.hpp)): the slot stays an implicit-lifetime type for any `T` |
+| `union { T value; }` member | Same, without `launder` | Where the enclosing type need not be implicit-lifetime |
 | `std::construct_at(p, args...)` | Starts a `T` lifetime | Push |
 | `std::destroy_at(p)` | Ends it | Pop, drain |
-| `std::launder(p)` | Gets a usable pointer to an object created in storage you only hold as another type | Needed with `alignas(T) std::byte storage[sizeof(T)]` (rigtorp/MPMCQueue does exactly this); not needed with the union |
+| `std::launder(p)` | Gets a usable pointer to an object created in storage you only hold as another type | Needed with the byte array (rigtorp/MPMCQueue does the same); not with the union |
 | Implicit-lifetime types ([P0593R6](https://wg21.link/p0593r6)) | `malloc`, `memcpy`, `memmove` and byte-array creation start their lifetime implicitly | Trivial payloads, sequence words stored as plain integers |
 | `std::start_lifetime_as_array<T>(p, n)` ([P2590R2](https://wg21.link/p2590r2)) | Starts lifetimes over existing bytes, keeping the bytes | Mapped or zero-filled memory |
 
 ### Objects in zero-filled or mapped memory
 
-The lazy ring ([08](08-arenas-and-allocators.md#lazy-allocation)) must not write every sequence word at construction. Checked here:
+The lazy ring ([08](08-arenas-and-allocators.md#lazy-allocation)) must not write every sequence word at construction. Facts, checked on GCC 16 and Clang 22:
 
 | Fact | Evidence |
 |---|---|
-| `std::atomic<std::uint64_t>` is **not** implicit-lifetime | `std::is_implicit_lifetime_v` is false on GCC 16 and Clang 22 (its default constructor is not trivial since C++20) |
+| `std::atomic<std::uint64_t>` is **not** implicit-lifetime | `std::is_implicit_lifetime_v` is false (its default constructor is not trivial since C++20) |
 | `std::uint64_t` is | same check, true |
 | `std::start_lifetime_as` is in libstdc++ 16, absent from libc++ 22 | `__cpp_lib_start_lifetime_as` |
 
-So for untouched zero pages: store sequences as `std::uint64_t`, start their lifetime with `start_lifetime_as_array` where available, and access them only through `std::atomic_ref`. Every access must go through `atomic_ref`, and the storage must satisfy `atomic_ref<T>::required_alignment`. The portable fallback `std::memmove(p, p, n)` is formally correct but at `-O0` it reads and writes every page: it defeats laziness. Whether to pay that or require libstdc++ 16 is an open question.
+Shipped ([`detail/backend.hpp`](../../include/mpmc/detail/backend.hpp), [`detail/storage.hpp`](../../include/mpmc/detail/storage.hpp)):
+
+- `native_atomic<V>` holds a plain `V` and accesses it only through `std::atomic_ref` (`__atomic` builtins on libc++ before 19). The slot is trivially default constructible, so zero bytes are a slot.
+- With `allocates_zeroed` memory the ring writes nothing, and calls `std::start_lifetime_as_array` where the library has it. Where it does not, the pointer is used as it is: it works on the supported compilers but the standard does not spell out that lifetime.
+- Otherwise the slots are value-constructed.
 
 ### Trivial relocation: not in C++26
 
@@ -56,86 +61,15 @@ So for untouched zero pages: store sequences as `std::uint64_t`, start their lif
 
 ## When the constructor throws after the claim
 
-In a ticket-based ring a claimed ticket cannot be handed back: consumers will wait on that slot forever.
+In a ticket-based ring a claimed ticket cannot be handed back: consumers would wait on that slot forever. So nothing that runs between claim and publish may throw, and the compiler enforces it:
 
-| Option | Cost | Verdict |
-|---|---|---|
-| In-place `emplace` only when `std::is_nothrow_constructible_v<T, Args...>` | None | Default fast path |
-| Otherwise build a temporary **before** claiming, then nothrow-move it in | One move | Default slow path |
-| Require `std::is_nothrow_move_constructible_v<T>` and `is_nothrow_destructible_v<T>` for the queue | Rejects a few types at compile time | Yes: pop and drain rely on it |
-| Publish a tombstone that consumers skip | A branch on every pop | Only if a use case demands throwing in-place construction |
-| `noexcept` and let it terminate | Surprise | No |
+| Rule | Where |
+|---|---|
+| `element<T>`: nothrow move constructible and destructible | [`concepts.hpp`](../../include/mpmc/concepts.hpp) |
+| `try_emplace`, copy push and iterator push only for nothrow construction | [`queue.hpp`](../../include/mpmc/queue.hpp). For a throwing type, build it outside, then `try_push(std::move(obj))` |
+| `try_consume` callbacks are nothrow | `sink<F, T>` |
 
-Pop side: return by value through a nothrow move, or call a user function on `T&` in the slot and destroy afterwards. The second form supports non-movable types and must mark the slot free even if the function throws: a guard destroys the element and publishes the sequence.
-
-```cpp
-// check: run
-#include <cstddef>
-#include <memory>
-#include <stdexcept>
-#include <type_traits>
-#include <utility>
-
-template <class T>
-class slot_storage {
-public:
-    slot_storage() noexcept {}
-    ~slot_storage() {}  // owner destroys the element; the slot does not know if one is live
-    template <class... Args>
-    void construct(Args&&... args) noexcept(std::is_nothrow_constructible_v<T, Args...>) {
-        std::construct_at(std::addressof(value_), std::forward<Args>(args)...);
-    }
-    T& get() noexcept { return value_; }
-    void destroy() noexcept { std::destroy_at(std::addressof(value_)); }
-private:
-    union { T value_; };
-};
-
-struct tiny_ring {  // single-threaded stand-in: shows lifetime, not the concurrent protocol
-    static constexpr std::size_t capacity = 4;
-    slot_storage<struct tracked> *slots;
-    std::size_t tail = 0, head = 0;
-};
-
-struct tracked {
-    static inline int live = 0;
-    explicit tracked(int v) : value(v) {
-        if (v < 0) throw std::invalid_argument("negative");
-        ++live;
-    }
-    tracked(tracked&& o) noexcept : value(o.value) { ++live; }
-    ~tracked() { --live; }
-    int value;
-};
-
-template <class... Args>
-bool emplace(tiny_ring& r, Args&&... args) {
-    static_assert(std::is_nothrow_move_constructible_v<tracked>);
-    if (r.tail - r.head == tiny_ring::capacity) return false;
-    if constexpr (std::is_nothrow_constructible_v<tracked, Args...>) {
-        r.slots[r.tail++ % tiny_ring::capacity].construct(std::forward<Args>(args)...);
-    } else {
-        tracked tmp(std::forward<Args>(args)...);  // may throw: nothing is claimed yet
-        r.slots[r.tail++ % tiny_ring::capacity].construct(std::move(tmp));
-    }
-    return true;
-}
-
-int main() {
-    slot_storage<tracked> storage[tiny_ring::capacity];
-    tiny_ring ring{storage};
-    bool threw = false;
-    emplace(ring, 1);
-    try {
-        emplace(ring, -1);
-    } catch (const std::invalid_argument&) {
-        threw = true;
-    }
-    if (!threw || ring.tail != 1 || tracked::live != 1) return 1;  // no ticket lost, no leak
-    while (ring.head != ring.tail) storage[ring.head++ % tiny_ring::capacity].destroy();  // I6
-    return tracked::live == 0 ? 0 : 2;
-}
-```
+No tombstone slot state and no hidden temporary. Pop side: the value is moved into the result, or `f(T&&)` runs on it in the slot; the ring destroys it, then stores the sequence.
 
 ## Close, drain, destroy
 
@@ -152,14 +86,14 @@ A queue cannot protect itself against its own destruction. The caller must guara
 | Race | Mechanism | Rule |
 |---|---|---|
 | Last-touch | A consumer receives the final item and destroys the queue while the producer's `push` is still running its post-publish steps (wake, stats) on freed memory | Destroy only after join, never on "I got the last message" |
-| Sleeping waiter | Thread parked on a queue that is destroyed | `close()` wakes all; destructor asserts zero waiters in debug |
-| Handle outlives queue | Handle destructor touches freed memory | Debug count of live handles, asserted in the queue destructor |
-| Drain skips or double-destroys | Destructor walks by `size_approx()` (I7 forbids this) | Walk by each slot's sequence state |
+| Sleeping waiter | Thread parked on a queue that is destroyed | `close()`, join, then destroy |
+| Handle outlives queue | Handle destructor touches freed memory | `policy::checked` counts live handles and aborts in the queue destructor |
+| Drain skips or double-destroys | Destructor walks by `size_approx()` (I7 forbids this) | `ring` walks the slot sequences from the head; `spsc_ring` walks head to tail, exact when quiescent |
 | `shared_ptr<queue>` as a fix | Solves memory lifetime, hides the protocol error, adds a contended refcount | Use it at the edges only, never per operation |
 
 ## Scope guards and tagging
 
-- `std::experimental::scope_exit` and `unique_resource` (Library Fundamentals TS v3) ship in libstdc++ (`<experimental/scope>`, compiles on GCC 16) and are absent from libc++ 22. Not in C++23 or C++26. The library carries its own small guard.
+- `std::experimental::scope_exit` and `unique_resource` (Library Fundamentals TS v3) ship in libstdc++ (`<experimental/scope>`, compiles on GCC 16) and are absent from libc++ 22. Not in C++23 or C++26. A library that needs one carries its own.
 - Guards must be `[[nodiscard]]`, non-copyable, and their function must not throw.
 
 ```cpp

@@ -1,0 +1,9 @@
+prefix=${pcfiledir}/@pc_prefix@
+includedir=@pc_includedir@
+
+Name: mpmc
+Description: @PROJECT_DESCRIPTION@. Needs -std=c++23
+URL: @PROJECT_HOMEPAGE_URL@
+Version: @PROJECT_VERSION@
+Cflags: -I${includedir}
+Libs: @pc_libs@

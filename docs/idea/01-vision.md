@@ -2,7 +2,7 @@
 
 **The fastest MPMC queue you can prove correct, plus the notes that let anyone rebuild it.** C++23, header-only core, every memory ordering justified, every performance claim reproducible.
 
-Status: design stage. No library code yet. Every number here is a target.
+Status: the bounded queue is implemented (v0.1.0, [22-roadmap.md](22-roadmap.md)). Every number here is a target: nothing is benchmarked yet.
 
 ## Problem
 

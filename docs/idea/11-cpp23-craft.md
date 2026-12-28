@@ -17,7 +17,7 @@ As of 2026-11. Toolchain facts below were checked on GCC 16 and Clang 22.
 | **`constexpr` tests** | Index math, remap, capacity rounding | Anything with atomics in C++23 | UB in a constant expression is a compile error, which is the point | `static_assert` next to the function |
 | **`[[assume(expr)]]`** | A proven invariant the optimiser cannot see, with a measured win | Anything derived from user input or another thread | False assumption is UB that deletes your checks | Same expression as a debug assert first |
 | **`std::unreachable()`** | After an exhaustive switch | "Should not happen" | UB when reached | Debug builds trap instead |
-| **`std::expected<T, E>`** | Construction and configuration errors | Push and pop results: a `bool` or small enum is cheaper | Ignored result | `[[nodiscard]]` on the function |
+| **`std::expected<T, E>`** | A value or a reason: `pop_result<T>` ([04-api.md](04-api.md)) | Where there is no value: push returns the `status` enum | Ignored result | `[[nodiscard]]` on the function or type |
 | **`std::span`** | Batch push/pop, adopting caller storage | Owning anything | Dangling | Never store a span beyond the call |
 | **Traits pick fast paths** | `is_trivially_copyable` to `memcpy` batches; `is_trivially_destructible` to skip drain; `is_nothrow_*` to emplace in place | Guessing ("it is probably trivial") | Wrong trait: `is_trivial` is not `is_trivially_copyable` | `static_assert` per benchmark payload |
 | **`noexcept`** | Push, pop, destructors, moves. Conditional `noexcept(...)` on templates | A function that can throw: it becomes `std::terminate` | Unconditional `noexcept` on a template that calls user code | `static_assert(noexcept(q.try_push(x)))` |
@@ -81,6 +81,17 @@ static_assert(queue<int>::memcpy_batches && !queue<int>::drain_needed);
 int main() {}
 ```
 
+## Test seams: backend and orderings
+
+Algorithms name atomics, payload cells and parking only through `Cfg::backend`, and orderings only through `Cfg::orders`. So the model checker, the fault injector and the ordering mutants run the **shipped** code, never edited or macro-patched.
+
+| Seam | Policy (not public) | Default | A backend or orders supplies |
+|---|---|---|---|
+| Backend ([`detail/backend.hpp`](../../include/mpmc/detail/backend.hpp)) | `detail::use_backend<B>` | `native_backend` | `atomic<V>`, `cell<T>`, `relax`, `now`, `park`, `unpark` |
+| Orderings ([`detail/orders.hpp`](../../include/mpmc/detail/orders.hpp)) | `detail::use_orders<O>` | `ring_orders<CanBlock>` | the `memory_order` constants |
+
+The eventcount takes its own orders struct as a template parameter. Who plugs in what: [17-testing-and-verification.md](17-testing-and-verification.md).
+
 ## Compile-time tests and assumptions
 
 ```cpp
@@ -119,15 +130,17 @@ int main() { return lap_of(4096, 1024) == 4 ? 0 : 1; }
 
 ## Asserts and contracts
 
-| Level | Macro (proposed) | On in | For |
-|---|---|---|---|
-| Precondition at the API boundary | `MPMC_EXPECTS` | Debug and hardened release | Capacity, alignment, handle ownership |
-| Internal invariant | `MPMC_ASSERT` | Debug | Sequence state, lifetime state |
-| Expensive audit | `MPMC_AUDIT` | Opt-in | Whole-ring walks |
+No assert macros. What the library does instead:
+
+| Check | Mechanism |
+|---|---|
+| Invariants of ticket math, remap, layout | `static_assert` beside the function |
+| Bad capacity, bad allocation | Constructor throws, or aborts without exceptions |
+| Misuse that is otherwise UB (roles, handles, re-entry) | `policy::checked` ([04](04-api.md)): in the type, not under `NDEBUG` |
 
 - An assert MUST NOT change layout or behaviour: a member that exists only under `!NDEBUG` in a header-only library is an ODR violation between TUs built differently.
 - An assert MUST NOT read a slot outside its window (I4), even to "just check".
-- **Contracts** ([P2900](https://wg21.link/p2900)) are in the C++26 draft: `pre`, `post`, `contract_assert`. Technical work on C++26 finished in 2026-03 and the committee voted to keep contracts again in 2026-11 ([Sutter trip reports](https://herbsutter.com/category/c/)); ISO publication is pending. GCC 16 accepts them with `-fcontracts`; Clang 22 has no such flag. Use the macros now, map them to contracts later.
+- **Contracts** ([P2900](https://wg21.link/p2900)) are in the C++26 draft: `pre`, `post`, `contract_assert`. Technical work on C++26 finished in 2026-03 and the committee voted to keep contracts again in 2026-11 ([Sutter trip reports](https://herbsutter.com/category/c/)); ISO publication is pending. GCC 16 accepts them with `-fcontracts`; Clang 22 has no such flag. Revisit when both compilers ship them.
 
 ## Headers, ABI, build cost
 
@@ -150,7 +163,7 @@ int main() { return lap_of(4096, 1024) == 4 ? 0 : 1; }
 | Non-blocking operations | `try_push`, `try_pop`: return at once |
 | Blocking operations | `push`, `pop`: may wait ([07](07-waiting.md)) |
 | Hints | `_approx` suffix (I7) |
-| Results | `bool` or a small enum (`ok`, `full`, `empty`, `closed`), always `[[nodiscard]]` |
+| Results | `status` (`ok`, `full`, `empty`, `closed`) or `expected<T, status>`, `[[nodiscard]]` |
 | Exceptions | Construction only (`bad_alloc`, invalid capacity). Never from push or pop |
 | Words | Vocabulary from [01-vision.md](01-vision.md). "Lock-free" only with a proof |
 

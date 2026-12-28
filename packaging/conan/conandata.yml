@@ -1,0 +1,4 @@
+sources:
+  "@MPMC_VERSION@":
+    url: "@MPMC_SOURCE_URL@"
+    sha256: "@MPMC_SOURCE_SHA256@"

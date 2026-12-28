@@ -1,0 +1,53 @@
+# Checks that find bugs, plus naming. Layout belongs to clang-format, orderings to the model checker.
+# Runs through the `tidy` preset. A disabled check needs a reason here. clang-analyzer-* is left out:
+# it doubles the time per file (17 s against 9 s) for bugs that ASan and Memcheck find in the tests.
+Checks: >
+  -*,
+  bugprone-*,
+  performance-*,
+  portability-*,
+  cppcoreguidelines-slicing,
+  misc-definitions-in-headers,
+  misc-redundant-expression,
+  misc-static-assert,
+  modernize-use-equals-delete,
+  modernize-use-nullptr,
+  modernize-use-override,
+  modernize-use-using,
+  readability-duplicate-include,
+  readability-identifier-naming,
+  readability-inconsistent-declaration-parameter-name,
+  readability-misleading-indentation,
+  -bugprone-casting-through-void,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-throwing-static-initialization,
+  -bugprone-unchecked-optional-access,
+  -performance-inefficient-vector-operation,
+  -portability-avoid-pragma-once
+#   casting-through-void: static_cast through void* is how raw storage becomes a typed pointer
+#   easily-swappable-parameters: ticket arithmetic takes neighbouring words by nature
+#   throwing-static-initialization: every TEST registers itself that way
+#   unchecked-optional-access: does not see that MPMC_CHECK tested the value
+#   inefficient-vector-operation: the library has no vector, and test loops do not need reserve
+#   avoid-pragma-once: house style, and every supported compiler has it
+WarningsAsErrors: '*'
+HeaderFilterRegex: '(include/mpmc|src|tests|bench|examples)/'
+FormatStyle: file
+CheckOptions:
+  bugprone-exception-escape.CheckMain: false
+  modernize-use-using.IgnoreExternC: true
+  readability-identifier-naming.NamespaceCase: lower_case
+  readability-identifier-naming.ClassCase: lower_case
+  readability-identifier-naming.StructCase: lower_case
+  readability-identifier-naming.EnumCase: lower_case
+  readability-identifier-naming.EnumConstantCase: lower_case
+  readability-identifier-naming.FunctionCase: lower_case
+  readability-identifier-naming.VariableCase: lower_case
+  readability-identifier-naming.ParameterCase: lower_case
+  readability-identifier-naming.TemplateParameterCase: CamelCase
+  readability-identifier-naming.PrivateMemberCase: lower_case
+  readability-identifier-naming.PrivateMemberSuffix: _
+  readability-identifier-naming.MacroDefinitionCase: UPPER_CASE
+  # A trailing underscore marks a private helper.
+  readability-identifier-naming.MethodIgnoredRegexp: '.*_'
+  readability-identifier-naming.MacroDefinitionIgnoredRegexp: '.*_'

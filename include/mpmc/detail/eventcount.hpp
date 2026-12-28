@@ -1,0 +1,89 @@
+// Eventcount: lets a thread sleep until a non-blocking operation may succeed. The waiter count and
+// the epoch are separate words, so a notify that finds nobody waiting is one load.
+//
+//   waiter:    key = prepare();  recheck the queue;  success: cancel()   failure: wait(key)
+//   notifier:  publish to the queue;  notify(n)
+//
+// No lost wakeup. Four seq_cst operations form a store-load (Dekker) pair with one total order S:
+// the notifier's publish P (Cfg::orders: push_publish, pop_release, close_publish), then its load
+// N of the waiter count; the waiter's increment A, then its recheck R (the ring's own try
+// operation, whose loads are the Cfg::orders observes).
+//   N before A: P < N < A < R, so R sees the publish and the waiter does not sleep.
+//   A before N: N counts the waiter, so the notifier bumps the epoch and wakes. A key read before
+//     the bump: the kernel compares epoch and key under its queue lock, so the waiter refuses to
+//     sleep or is asleep in time for the wake. A key read after it: that acquire read of the
+//     release bump orders P before R, so R sees the publish. The epoch needs no seq_cst.
+// The count goes down relaxed: late costs a notifier a spare wake; early is impossible, a waiter
+// decrements after its own increment.
+// A timeout racing a wake: wait() may report the deadline and still have taken the wake, without
+// the ordering a wake gives. Its caller therefore passes a wake on: see waiting.hpp.
+// A waiter that sleeps through exactly 2^32 notifies between its key and its sleep misses them.
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+
+#include "config.hpp"
+#include "park.hpp"
+
+namespace mpmc::inline v1::detail {
+
+struct eventcount_orders {
+  // The waiter's half of the Dekker pair: announce, then the caller rechecks.
+  static constexpr std::memory_order announce = std::memory_order_seq_cst;
+  // The notifier's half: the caller published, then this load looks for waiters.
+  static constexpr std::memory_order look = std::memory_order_seq_cst;
+  static constexpr std::memory_order leave = std::memory_order_relaxed;
+  static constexpr std::memory_order epoch_bump =
+      std::memory_order_release;  // pairs with epoch_read
+  static constexpr std::memory_order epoch_read =
+      std::memory_order_acquire;  // pairs with epoch_bump
+};
+
+template <class Backend, class Orders = eventcount_orders>
+class alignas(destructive_size) eventcount {
+ public:
+  using key = std::uint32_t;
+
+  eventcount() = default;
+  eventcount(const eventcount&) = delete;
+  eventcount& operator=(const eventcount&) = delete;
+
+  // Registers the caller as a waiter. Follow with a recheck, then cancel() or wait().
+  [[nodiscard]] key prepare() noexcept {
+    waiters_.fetch_add(1, Orders::announce);
+    return epoch_.load(Orders::epoch_read);
+  }
+
+  void cancel() noexcept { waiters_.fetch_sub(1, Orders::leave); }
+
+  // Sleeps until a notify that came after prepare(). False: the deadline passed first. Either way
+  // the caller is no longer registered.
+  bool wait(key k, const park_deadline* deadline = nullptr) noexcept {
+    bool in_time = true;
+    while (in_time && epoch_.load(Orders::epoch_read) == k) {
+      in_time = Backend::park(epoch_, k, deadline);
+    }
+    waiters_.fetch_sub(1, Orders::leave);
+    return in_time;
+  }
+
+  // Wakes up to n waiters. Call after a seq_cst publish.
+  void notify(std::uint32_t n) noexcept {
+    if (waiters_.load(Orders::look) != 0) [[unlikely]]
+      wake(n);
+  }
+  void notify_all() noexcept { notify(~std::uint32_t{0}); }
+
+ private:
+  MPMC_COLD void wake(std::uint32_t n) noexcept {
+    epoch_.fetch_add(1, Orders::epoch_bump);  // wraps: only inequality with a key matters
+    Backend::unpark(epoch_, n);
+  }
+
+  using word = typename Backend::template atomic<std::uint32_t>;
+  word epoch_{};  // the word waiters sleep on
+  word waiters_{};
+};
+
+}  // namespace mpmc::inline v1::detail

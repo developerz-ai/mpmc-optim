@@ -1,35 +1,250 @@
 name: ci
 
+# Every job runs stages of bin/check. scripts/lib/workflows.test.ts proves that together the pull
+# request jobs run the whole default gate, and that ci-ok waits for every job.
 on:
+  pull_request:
   push:
     branches: [main]
-  pull_request:
+  schedule:
+    - cron: '23 4 * * 1' # weekly: new runner images and long runs, not new commits
   workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  # A newer push to a pull request cancels the older run. Every other run is alone in its group, so
+  # no commit on main is left without a verdict.
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  MPMC_CXX: clang++-22 g++-15
+
 jobs:
-  verify:
-    strategy:
-      fail-fast: false
-      matrix:
-        # Arm is not optional: x86 hides missing acquire/release.
-        os: [ubuntu-26.04, ubuntu-26.04-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    env:
-      MPMC_CXX: clang++-22 g++-15
+  changes:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+      platforms: ${{ steps.diff.outputs.platforms }}
+      packages: ${{ steps.diff.outputs.packages }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2 # a pull request checks out the merge commit: HEAD^1 is its base
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
-      - run: bun install --frozen-lockfile
-      - run: bin/check
+      - id: diff
+        if: github.event_name == 'pull_request'
+        run: bun scripts/changes.ts --base 'HEAD^1' >> "$GITHUB_OUTPUT"
+
+  # Always: a docs change can break a link, a snippet or the workflow rules.
+  repo:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: repo
+            os: ubuntu-26.04
+            stages: biome,tsc,scripts,docs,length,workflows,format,snippets
+          - { name: snippets-arm64, os: ubuntu-26.04-arm, stages: snippets }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install actionlint
+        if: contains(matrix.stages, 'workflows')
+        env:
+          VERSION: 1.7.12
+          SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          cd "$RUNNER_TEMP"
+          file="actionlint_${VERSION}_linux_amd64.tar.gz"
+          curl -fsSLO "https://github.com/rhysd/actionlint/releases/download/v$VERSION/$file"
+          echo "$SHA256  $file" | sha256sum --check
+          tar -xzf "$file" actionlint
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/check
+        with:
+          name: ${{ matrix.name }}
+          stages: ${{ matrix.stages }}
+
+  # Skipped only when the detector ran and said that no C++ result can change.
+  gate:
+    name: ${{ matrix.name }}
+    needs: changes
+    if: >-
+      !cancelled() && (
+        github.event_name != 'pull_request' ||
+        needs.changes.result != 'success' ||
+        needs.changes.outputs.code != 'false'
+      )
+    strategy:
+      fail-fast: false
+      matrix:
+        # GCC 14 and Clang 20 are the oldest supported compilers, GCC 15 and Clang 22 the newest here.
+        # Arm is not optional, and runs the optimised build: x86 hides a missing acquire or release.
+        # The model checker is there once too: it switches fibers with assembly for each architecture.
+        include:
+          - { name: dev-gcc-14, os: ubuntu-26.04, stages: dev, compiler: g++-14 }
+          - { name: dev-clang-22, os: ubuntu-26.04, stages: dev, compiler: clang++-22 }
+          - { name: release-gcc-15, os: ubuntu-26.04, stages: release, compiler: g++-15 }
+          - { name: arm64-gcc-14, os: ubuntu-26.04-arm, stages: 'dev,release', compiler: g++-14 }
+          - { name: arm64-clang-20, os: ubuntu-26.04-arm, stages: 'dev,release,model', compiler: clang++-20 }
+          - { name: asan-ubsan, os: ubuntu-26.04, stages: asan-ubsan }
+          - { name: tsan, os: ubuntu-26.04, stages: tsan }
+          - { name: model, os: ubuntu-26.04, stages: 'model,mutation' }
+          - { name: tidy, os: ubuntu-26.04, stages: 'tidy,tidy-tests' }
+          - { name: rehearsal, os: ubuntu-26.04, stages: rehearsal }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/check
+        with:
+          name: ${{ matrix.name }}
+          stages: ${{ matrix.stages }}
+          compiler: ${{ matrix.compiler }}
+
+  # main, tags and weekly. Also a pull request that touches platform code, the build or CI itself,
+  # so a port is proved before it merges.
+  platforms:
+    name: ${{ matrix.name }}
+    needs: changes
+    if: >-
+      !cancelled() && (
+        github.event_name != 'pull_request' ||
+        needs.changes.result != 'success' ||
+        needs.changes.outputs.platforms != 'false'
+      )
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-arm64
+            os: macos-26
+            stages: dev,release,rehearsal
+            compiler: clang++
+          - name: libc++
+            os: ubuntu-26.04
+            stages: libcxx
+            apt: libc++-22-dev libc++abi-22-dev
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      MPMC_CXX: ${{ matrix.compiler || 'clang++-22 g++-15' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/check
+        with:
+          name: ${{ matrix.name }}
+          stages: ${{ matrix.stages }}
+          compiler: ${{ matrix.compiler }}
+          apt: ${{ matrix.apt }}
+
+  # vcpkg and Conan install the release this tree would make. A pull request runs it when it touches
+  # the packaging, the install rules or the release code.
+  packages:
+    needs: changes
+    if: >-
+      !cancelled() && (
+        github.event_name != 'pull_request' ||
+        needs.changes.result != 'success' ||
+        needs.changes.outputs.packages != 'false'
+      )
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: pipx install conan==2.35.0 # vcpkg is on the image
+      - uses: ./.github/actions/check
+        with:
+          name: packages
+          stages: packages
+
+  # MSVC has not built the library yet, so this job reports and ci-ok does not grade it. The first
+  # green run on main: drop continue-on-error, grade it like the others, and only then add a
+  # Windows archive to the release (PLATFORMS in scripts/lib/release/assets.ts).
+  windows:
+    needs: changes
+    if: >-
+      !cancelled() && (
+        github.event_name != 'pull_request' ||
+        needs.changes.result != 'success' ||
+        needs.changes.outputs.platforms != 'false'
+      )
+    runs-on: windows-2025
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cmake -S . -B build
+      - run: cmake --build build --config Release --parallel
+      # The other labels drive a Unix compiler or the checker's Linux fibers.
+      - run: ctest --test-dir build -C Release -L "^(unit|stress|fuzz)$" --output-on-failure --no-tests=error
+
+  # Not on pull requests: minutes per run, and rarely red when the gate is green.
+  long:
+    name: ${{ matrix.name }}
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: valgrind, os: ubuntu-26.04, stages: valgrind, apt: valgrind }
+          - { name: long-stress-x64, os: ubuntu-26.04, stages: long-stress }
+          - { name: long-stress-arm64, os: ubuntu-26.04-arm, stages: long-stress }
+          - { name: tsan-arm64, os: ubuntu-26.04-arm, stages: tsan }
+          - { name: fuzz, os: ubuntu-26.04, stages: fuzz }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      MPMC_STRESS_SCALE: '20'
+      MPMC_FUZZ_SECONDS: '900'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/check
+        with:
+          name: ${{ matrix.name }}
+          stages: ${{ matrix.stages }}
+          apt: ${{ matrix.apt }}
+
+  # The one required check. It must report on every run: a skipped aggregator would pass. A job may
+  # be skipped only for the reason written here.
+  ci-ok:
+    if: always()
+    needs: [changes, repo, gate, platforms, packages, windows, long]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 2
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          jq '.[] |= .result' <<< "$NEEDS"
+          jq -e --argjson pr "$([ "$EVENT" = pull_request ] && echo true || echo false)" '
+            def passed(skippable): .result == "success" or (skippable and .result == "skipped");
+            .changes.outputs as $changed
+            | (.changes | passed(false))
+              and (.repo | passed(false))
+              and (.gate | passed($pr and $changed.code == "false"))
+              and (.platforms | passed($pr and $changed.platforms == "false"))
+              and (.packages | passed($pr and $changed.packages == "false"))
+              and (.long | passed($pr))' <<< "$NEEDS"

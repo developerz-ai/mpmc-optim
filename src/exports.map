@@ -1,0 +1,5 @@
+/* The shared library exports the C functions and nothing else. */
+{
+  global: mpmc_*;
+  local: *;
+};

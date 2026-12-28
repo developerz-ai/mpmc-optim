@@ -1,11 +1,14 @@
 #!/usr/bin/env bun
-/** Cut a release: check main is clean, synced and green, then push the next vX.Y.Z tag. Takes patch, minor or major. Supports --dry-run. */
+/** Cut a release: check main is clean, synced and green, then push the next vX.Y.Z tag. Takes patch, minor or major. --dry-run lists the assets instead. */
+import { parseFlags } from './lib/args';
 import { REPO_ROOT } from './lib/paths';
+import { CHECKSUMS, releaseAssets } from './lib/release/assets';
 import { runScript } from './lib/report';
 import { run } from './lib/run';
 import { ScriptError } from './lib/script-error';
 import { nextTag, parseBump } from './lib/version';
 
+const USAGE = 'bun scripts/release.ts patch --dry-run';
 const exec = (...command: string[]) => run(command, { cwd: REPO_ROOT }).trim();
 
 function requireReady(): string {
@@ -32,16 +35,28 @@ function requireReady(): string {
   return head;
 }
 
+/** What the next release is made of. Printed before the readiness checks, so any branch can ask. */
+function describe(tag: string): void {
+  console.log(`${tag} publishes:`);
+  for (const { name, what } of releaseAssets(REPO_ROOT, tag.slice(1))) {
+    console.log(`  ${name}  ${what}`);
+  }
+  console.log(`  ${CHECKSUMS}  covers all of them. Its attestation names the workflow run`);
+}
+
 await runScript((argv) => {
-  const bump = parseBump(argv.find((arg) => !arg.startsWith('--')));
+  const { values, positionals } = parseFlags(argv, { 'dry-run': { type: 'boolean' } }, USAGE);
+  const bump = parseBump(positionals[0]);
+  const next = () => nextTag(exec('git', 'tag', '--list').split('\n'), bump);
+  if (values['dry-run']) describe(next());
   const head = requireReady();
-  const tag = nextTag(exec('git', 'tag', '--list').split('\n'), bump);
-  if (argv.includes('--dry-run')) {
-    console.log(`would tag ${head.slice(0, 9)} as ${tag}`);
+  const tag = next();
+  if (values['dry-run']) {
+    console.log(`ready: would tag ${head.slice(0, 9)} as ${tag}`);
     return 0;
   }
   exec('git', 'tag', '--annotate', tag, '--message', tag, head);
   exec('git', 'push', 'origin', tag);
-  console.log(`pushed ${tag}. release.yml reruns the gate and publishes it: gh run watch`);
+  console.log(`pushed ${tag}. release.yml reruns the gate, publishes and tries it: gh run watch`);
   return 0;
 });

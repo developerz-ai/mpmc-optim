@@ -1,0 +1,252 @@
+// Checks the checks: every ordering of the library is weakened one step, and a few steps of the
+// algorithms are left out. A small set of programs must fail on each. A mutant that survives means
+// an ordering stronger than it needs to be, or a missing test: neither passes silently.
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <set>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include "model/checker/checker.hpp"
+#include "model/mutants.hpp"
+#include "model/queue_programs.hpp"
+#include "model/ring_programs.hpp"
+#include "model/rival_programs.hpp"
+#include "support/check.hpp"
+
+namespace {
+
+using namespace mc_test;
+
+// Runs programs until one fails, and remembers which one did.
+class hunt {
+  std::string caught_by_;
+  std::uint64_t executions_ = 0;
+
+ public:
+  template <class Body>
+  void with(const char* program, const Body& body) {
+    if (caught()) return;
+    const mc::result r = mc::check(body);
+    executions_ += r.executions;
+    if (r.ok()) return;
+    caught_by_ = std::string(mc::to_string(r.why)) + " in \"" + program + "\"";
+    // Anything else is a broken harness, not a caught mutant.
+    MPMC_CHECK(r.why != mc::failure::misuse && r.why != mc::failure::nondeterministic);
+  }
+  [[nodiscard]] bool caught() const { return !caught_by_.empty(); }
+  // For a mutant: false, and a failed test, when it survived.
+  bool must_be_caught(const std::string& mutant) const {
+    std::printf("  %-36s %s, %llu executions\n", mutant.c_str(),
+                caught() ? caught_by_.c_str() : "SURVIVED",
+                static_cast<unsigned long long>(executions_));
+    return MPMC_CHECK(caught());
+  }
+  // For a mutant that is as good as the original. When a program catches it after all, the reason is
+  // out of date.
+  void must_survive(const std::string& mutant, const char* reason) const {
+    std::printf("  %-36s not caught, stronger than needed: %s\n", mutant.c_str(), reason);
+    if (!MPMC_CHECK(!caught())) std::printf("  %s\n", caught_by_.c_str());
+  }
+  void must_find_nothing(const std::string& what) const {
+    std::printf("  %-36s %s, %llu executions\n", what.c_str(),
+                caught() ? caught_by_.c_str() : "passes",
+                static_cast<unsigned long long>(executions_));
+    MPMC_CHECK(!caught());
+  }
+};
+
+template <class Cfg>
+void run_ring_programs(hunt& h) {
+  using ring = typename parts<Cfg>::ring_type;
+  constexpr closing closer = Cfg::single_producer ? closing::by_producer : closing::by_a_thread;
+  h.with("two laps", ring_program<ring>({1, {2}, {2}}));
+  h.with("bulk", ring_program<ring>({2, {2}, {2}, closing::never, 2, 2}));
+  h.with("close", ring_program<ring>({1, {1}, {2}, closer}));
+  h.with("is_closed", closed_flag_program<ring>());
+}
+template <class Cfg>
+void run_waiting_programs(hunt& h) {
+  h.with("one consumer sleeps", one_consumer_sleeps<Cfg>(1, 1));
+  h.with("one producer sleeps", one_producer_sleeps<Cfg>());
+  h.with("producer closes", producer_closes<Cfg>());
+  if constexpr (!Cfg::single_producer) {
+    h.with("close wakes a producer", close_wakes_producers<Cfg>(1));
+    h.with("close with a push in flight", close_with_push_in_flight<Cfg>());
+  }
+}
+template <class Cfg>
+void run_programs(hunt& h) {
+  run_ring_programs<Cfg>(h);
+  if constexpr (Cfg::parks) run_waiting_programs<Cfg>(h);
+}
+
+template <class Wait, template <bool> class Orders, class... Roles>
+using mutated = model_config<Wait, detail::use_orders<Orders>, Roles...>;
+
+// Weakens each member in turn, for the ring that `Roles` select.
+template <class Wait, class... Roles>
+void weaken_each_ring_order() {
+  constexpr bool parks = std::same_as<Wait, policy::park>;
+  const auto one = [&]<std::size_t I>(std::integral_constant<std::size_t, I>) {
+    constexpr auto member = static_cast<ring_member>(I);
+    using mutant = weakened_ring<member>;
+    // spsc_ring has one producer and so no guess of the tail.
+    if (sizeof...(Roles) != 0 && member == ring_member::tail_guess) return;
+    if constexpr (mutant::template changes_something<parks>) {
+      hunt h;
+      run_programs<mutated<Wait, mutant::template orders, Roles...>>(h);
+      const std::string name(ring_member_names[I]);
+      if (parks && sizeof...(Roles) != 0 && member == ring_member::close_observe) {
+        h.must_survive(
+            name,
+            "only is_closed() uses it, and the recheck before a sleep reads the tail with "
+            "pop_observe. Acquire is enough, relaxed is not: see the queue without parking");
+        return;
+      }
+      h.must_be_caught(name);
+    }
+  };
+  [&]<std::size_t... I>(std::index_sequence<I...>) {
+    (one(std::integral_constant<std::size_t, I>{}), ...);
+  }(std::make_index_sequence<ring_member_names.size()>{});
+}
+
+template <template <class> class Eventcount>
+using broken_eventcount = mutated<policy::park, with_eventcount<Eventcount>::template orders>;
+template <class Backend>
+using unbroken = detail::eventcount<Backend>;
+
+TEST("the programs pass on the shipped library") {
+  const auto shipped = []<class Cfg>(std::type_identity<Cfg>, const char* name) {
+    hunt h;
+    run_programs<Cfg>(h);
+    h.must_find_nothing(name);
+  };
+  shipped(std::type_identity<model_config<policy::no_wait>>{}, "ring");
+  shipped(std::type_identity<model_config<policy::park>>{}, "ring, parking");
+  shipped(std::type_identity<
+              model_config<policy::no_wait, policy::single_producer, policy::single_consumer>>{},
+          "spsc_ring");
+  shipped(std::type_identity<
+              model_config<policy::park, policy::single_producer, policy::single_consumer>>{},
+          "spsc_ring, parking");
+  shipped(std::type_identity<broken_eventcount<unbroken>>{}, "ring, parking, through the seam");
+}
+
+TEST("ring: each ordering, one step weaker") { weaken_each_ring_order<policy::no_wait>(); }
+TEST("ring in a parking queue: each ordering, one step weaker") {
+  weaken_each_ring_order<policy::park>();
+}
+TEST("spsc_ring: each ordering, one step weaker") {
+  weaken_each_ring_order<policy::no_wait, policy::single_producer, policy::single_consumer>();
+}
+TEST("spsc_ring in a parking queue: each ordering, one step weaker") {
+  weaken_each_ring_order<policy::park, policy::single_producer, policy::single_consumer>();
+}
+
+TEST("eventcount: each ordering, one step weaker") {
+  const auto one = []<std::size_t I>(std::integral_constant<std::size_t, I>) {
+    constexpr auto member = static_cast<eventcount_member>(I);
+    if constexpr (weakened_eventcount<member>::changes_something) {
+      hunt h;
+      run_waiting_programs<broken_eventcount<weakened_epoch<member>::template eventcount>>(h);
+      h.must_be_caught(std::string(eventcount_member_names[I]));
+    }
+  };
+  [&]<std::size_t... I>(std::index_sequence<I...>) {
+    (one(std::integral_constant<std::size_t, I>{}), ...);
+  }(std::make_index_sequence<eventcount_member_names.size()>{});
+}
+
+TEST("waiting: without the recheck, the wake chain or the wake on close") {
+  hunt recheck;
+  run_waiting_programs<broken_eventcount<skips_recheck>>(recheck);
+  recheck.must_be_caught("sleeps without a recheck");
+
+  hunt silent;
+  run_waiting_programs<broken_eventcount<sleeps_through_close>>(silent);
+  silent.must_be_caught("close wakes nobody");
+
+  hunt consumers;
+  consumers.with("two consumers sleep", two_consumers_sleep<broken_eventcount<skips_chaining>>());
+  consumers.must_be_caught("consumers do not pass a wake on");
+  hunt three;
+  three.with("one publish wakes three",
+             one_publish_wakes_three<broken_eventcount<skips_chaining>>(false));
+  three.must_be_caught("the same with three consumers");
+  hunt producers;
+  producers.with("two producers sleep", two_producers_sleep<broken_eventcount<skips_chaining>>());
+  producers.must_be_caught("producers do not pass a wake on");
+  hunt closed;
+  closed.with("close wakes two consumers",
+              close_wakes_two_consumers<broken_eventcount<skips_chaining>>());
+  closed.must_be_caught("consumers do not pass `closed` on");
+}
+
+TEST("waiting: a timeout that does not pass on the wake it may have taken") {
+  using broken = broken_eventcount<timeout_eats_the_wake>;
+  hunt consumers;
+  consumers.with("timed pop, push", timeout_races_push<broken>());
+  consumers.must_be_caught("timeout eats the wake of a consumer");
+  hunt producers;
+  producers.with("timed push, pop", push_timeout_races_pop<broken>());
+  producers.must_be_caught("timeout eats the wake of a producer");
+}
+
+template <class Backend, class Wait>
+using on_backend = detail::make_config<detail::use_backend<Backend>, Wait,
+                                       policy::allocator<mc::allocator<std::byte>>>;
+
+TEST("ring: publish before construct, and closed without its edge") {
+  hunt construct;
+  run_ring_programs<on_backend<publishes_first, policy::no_wait>>(construct);
+  construct.must_be_caught("publishes before it constructs");
+
+  const auto pushes_into_closed = []<class Wait>(std::type_identity<Wait>, const char* name) {
+    using ring = detail::ring<item, on_backend<closed_without_edge, Wait>>;
+    hunt h;
+    h.with("push against close", ring_program<ring>({1, {1}, {}, closing::by_a_thread}));
+    h.must_be_caught(name);
+  };
+  pushes_into_closed(std::type_identity<policy::no_wait>{}, "closed push without close_observe");
+  pushes_into_closed(std::type_identity<policy::park>{}, "the same in a parking queue");
+}
+
+// A new ordering in a header must come with a mutant, and an ordering written out in an algorithm
+// would escape this suite. Reads the headers as text: C++23 cannot list the members of a struct.
+TEST("every ordering that the headers name has a mutant") {
+  std::set<std::string, std::less<>> known{
+      "handshake_store",
+      "handshake_load",  // ring_orders: only used to define the others
+      "detect",          // check_orders: relaxed already
+  };
+  known.insert(ring_member_names.begin(), ring_member_names.end());
+  known.insert(eventcount_member_names.begin(), eventcount_member_names.end());
+  std::set<std::string, std::less<>> found;
+  for (const auto& file : std::filesystem::recursive_directory_iterator(MPMC_INCLUDE_DIR)) {
+    if (file.path().extension() != ".hpp") continue;
+    std::ostringstream text;
+    text << std::ifstream(file.path()).rdbuf();
+    const std::string source = text.str();
+    constexpr std::string_view declaration = "static constexpr std::memory_order ";
+    for (std::size_t at = 0; (at = source.find(declaration, at)) != source.npos;) {
+      at += declaration.size();
+      found.insert(source.substr(at, source.find_first_of(" =;", at) - at));
+    }
+  }
+  for (const auto& name : found) {
+    if (!MPMC_CHECK(known.contains(name))) std::printf("  no mutant for %s\n", name.c_str());
+  }
+  for (const auto& name : known) {
+    if (!MPMC_CHECK(found.contains(name))) std::printf("  %s is gone\n", name.c_str());
+  }
+}
+
+}  // namespace

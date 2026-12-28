@@ -2,13 +2,13 @@
 
 **The unit of locality is the set of cores that share a last-level cache, not the socket and not the NUMA node.** Discover it at run time, shard on it only when one ring's counters are the measured bottleneck, and say what ordering the shards give up.
 
-Status: design. Latencies are cited from public measurements with their hardware. As of 2026-11.
+Status: notes; sharding is not built. Latencies are cited from public measurements with their hardware. As of 2026-11.
 
 Owned elsewhere: what a line transfer costs ([12-cpu-and-cache.md](12-cpu-and-cache.md)), first touch, page placement and huge pages ([09-cache-friendly-allocation.md](09-cache-friendly-allocation.md), [08-arenas-and-allocators.md](08-arenas-and-allocators.md)), pinning for benchmarks ([19-benchmarking.md](19-benchmarking.md)), algorithms ([03-algorithms.md](03-algorithms.md)).
 
 ## Rules
 
-- The core library MUST NOT pin threads, read sysfs, or call `mbind`. Topology is the caller's policy. The library offers a shard count and a shard-selection hook, nothing hidden ([01-vision.md](01-vision.md), goal 4).
+- The queue MUST NOT pin threads, read sysfs, or call `mbind`. Topology is the caller's policy. One opt-in exception: asking for `memory::numa_kind::interleave` on a mapping calls `mbind` ([08](08-arenas-and-allocators.md#allocator-aware-api)). The sharded queue and shard-count helper are not built ([22-roadmap.md](22-roadmap.md)); they will be opt-in too, nothing hidden ([01-vision.md](01-vision.md), goal 4).
 - Never size anything from `std::thread::hardware_concurrency()` alone. It ignores affinity masks and cgroup quotas.
 - Never hard-code a topology ("8 cores per CCX", "node 0 is socket 0"). Read it.
 - A sharded queue MUST document its ordering contract. It is not the same queue.

@@ -1,13 +1,19 @@
 ---
-description: Audit every atomic operation in a file for pairing, strength and tests
-argument-hint: <file>
+description: Audit every atomic operation in a header on paper - pairing, strength, proof. Changes nothing
+argument-hint: <header, default all of include/mpmc/detail>
 ---
 # /ordering-audit
 Target: $ARGUMENTS
 
-Build one table, one row per atomic operation:
+One row per atomic operation, read from the code and not from its comments:
 
-| line | object | op | order | pairs with | what breaks if weaker | test that fails |
+| line | object | operation | orders member and value | pairs with (line) | what breaks if weaker | mutant that dies |
 |---|---|---|---|---|---|---|
 
-Then list: operations with no pairing edge, orders stronger than needed, fences (TSan-blind), and rows with no failing test. Propose the smallest fix for each. Change nothing without being asked.
+Then list, each with its smallest fix:
+- operations with no partner, and members no operation uses;
+- orders stronger than the argument needs, and a store-load pattern with fewer than four `seq_cst` accesses;
+- members with no mutant in `tests/`;
+- rows that disagree with `docs/idea/05-memory-model.md` or `07-waiting.md`.
+
+Read only. To run the mutants use `/mutate`.

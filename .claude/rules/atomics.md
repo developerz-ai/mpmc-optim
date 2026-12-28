@@ -1,14 +1,14 @@
 ---
-paths: ["**/*.{cpp,hpp,h,cc}", "docs/idea/0[3567]-*.md"]
+paths: ["include/**/*.hpp", "tests/**/*.{cpp,hpp}", "bench/**/*.{cpp,hpp}"]
 ---
 # Atomics rules
-Detail: `docs/idea/05-memory-model.md`.
+Proofs: `docs/idea/05-memory-model.md`. Parking: `docs/idea/07-waiting.md`.
 
-- Explicit `memory_order` on every operation. No operator forms (`x++`, `x = v`, implicit load).
-- Comment the pairing edge on every acquire and release.
+- In `include/`, atomics, cells and parking come from `Cfg::backend`. The model checker cannot see a bare `std::atomic`. Only `detail/backend.hpp` and `detail/park.hpp` touch the machine.
+- In `include/`, an operation passes a named member of its orders struct, never a `std::memory_order_*` literal.
+- Ticket, lap and index arithmetic lives in `detail/ticket.hpp`. Compare tickets by signed difference, never with `<`.
+- No operator forms (`x++`, `x = v`, implicit load).
 - `compare_exchange`: pass both orders. `weak` in loops, `strong` otherwise.
-- `seq_cst` only for a store-load (Dekker) pattern, with the pattern named.
-- No `consume`. Avoid `atomic_thread_fence`: TSan cannot see it.
+- `seq_cst` only for a named store-load (Dekker) pattern, and then on all four accesses: one weaker access voids it.
+- No `consume`, no `atomic_thread_fence`.
 - Never mix atomic and plain access to one object outside its exclusive window.
-- Assert `is_always_lock_free` for every atomic on the hot path.
-- Comparing tickets: subtract, then compare as signed.

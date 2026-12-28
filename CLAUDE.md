@@ -1,55 +1,80 @@
 # mpmc-optim
 
-Optimised C++23 multi-producer multi-consumer queue, and the engineering notes to build one. **Stage: docs only. Do not scaffold library code until asked.**
+Header-only C++23 bounded MPMC queue (`include/mpmc`, CMake target `mpmc::mpmc`, `namespace mpmc::inline v1`), a C ABI over it, and the notes that justify both. Correct on Arm and x86-64 first, proved by checkers; then fast. No runtime dependency. v0.x: the API may still break, on purpose and named in the PR.
 
 ## Response rules
 - Lead with the answer. Terse. Paths and commands exact.
-- Disagree when the docs or the user are wrong; give the correction and the source.
-- Report what was checked and what was not.
-
-## Finding code: ulsp
-
-Ask the `ulsp` MCP server before a grep and read loop: `explore` for where something is and how it works, `relations` for who calls it. Before you change a symbol run `impact`, and fix the cause its callers share. Grep stays right for strings, comments and config.
-
-## Commands
-```bash
-bin/setup                 # check tools, run the gate
-bin/check                 # the gate CI runs: script tests, docs rules, compile doc snippets
-bun scripts/help.ts       # list every script
-bun scripts/check-docs.ts      # links, anchors, index coverage, fences, secrets
-bun scripts/check-snippets.ts  # compile (and run) C++ in docs; accepts file paths
-bun scripts/release.ts patch --dry-run   # cut a release: patch, minor or major
-```
-Run `bin/check` before every commit. The newest `vX.Y.Z` git tag is the version: no version file. Cut a release only when the user asks.
+- Disagree when the docs, the code or the user are wrong: give the correction and the source.
+- Say what was checked and what was not. "No failure found" is not "correct".
 
 ## Where things live
-- `docs/idea/README.md`: the map. One topic per file, one owning doc per fact.
-- `docs/idea/01-vision.md`: goals, invariants I1-I7, **vocabulary. Use those words.**
-- `docs/idea/22-roadmap.md`: phases and exit checks.
-- `docs/idea/23-open-questions.md`: undecided choices. Never silently settle one.
-- `.claude/rules/`: path-scoped C++ rules. `.claude/agents/`: specialists. `.claude/commands/`: workflows.
-- `scripts/`: Bun TypeScript, no dependencies. `scripts/lib/`: reusable, tested.
 
-## Doc rules
-- Lead with the rule. Fragments and tables over paragraphs. One topic per file, under 400 lines.
-- Cite the source (paper, standard section, repo, talk) for every non-obvious claim. Date what can go stale (`As of 2026-11`).
-- No invented numbers. Cite it, measure it, or label it a target or hypothesis.
-- Every doc has a row in `docs/idea/README.md`.
-- C++ snippets that should compile carry a marker on the first line of the block:
-  `// check: compile` (syntax and types, GCC and Clang) or `// check: run` (has `main`, must exit 0).
-  No marker means illustrative fragment. Prefer a marker.
+| Path | Holds |
+|---|---|
+| `include/mpmc/` | Public headers. API contract: `docs/idea/04-api.md` |
+| `include/mpmc/detail/` | Rings, eventcount, parking, storage. Not public |
+| `include/mpmc/mpmc.h`, `src/` | The C ABI. A thin wrapper: queue logic never goes here |
+| `tests/support` | The whole test harness: `check.hpp`, `main.cpp` |
+| `scripts/` | Bun TypeScript tooling, no runtime dependencies. `bun scripts/help.ts` lists it |
+| `docs/idea/README.md` | The map of design docs: one topic per file, one owning doc per fact |
+| `docs/idea/01-vision.md` | Goals, invariants I1-I7, vocabulary. Use those words |
+| `docs/idea/23-open-questions.md` | Undecided. Never settle one silently |
+| `.claude/`, `.dz/` | Agents, commands, rules by path; the maintainer bot |
+
+| A claim about | Is proved by |
+|---|---|
+| API, bounds, wrap, element lifetime | `tests/unit`, `tests/fuzz` |
+| Misuse that must not compile | `tests/compile-fail` |
+| Orderings, close, lost wakeups | `tests/model`: explores weak-memory executions |
+| The checks themselves | label `mutation`: each weakened ordering must be caught |
+| Loss, duplication, order under load | `tests/stress`, also under `tsan` and `asan-ubsan` |
+| Mapped memory, page faults | `tests/memory` |
+| C ABI: layout, symbols, other languages | `tests/c_api` |
+| Install, `find_package`, FetchContent | `tests/consumer`. Release assets: `bin/check --only rehearsal` |
+| Speed | `bench`, read with `docs/idea/19-benchmarking.md` |
+
+Code questions: ask the `ulsp` MCP server (`explore`) before a grep and read loop, and `impact` before you change a symbol.
+
+## The loop
+
+| When | Run | Covers |
+|---|---|---|
+| After each edit | `bin/check --files <paths>` | Only those files: format, lint, header compiles alone, docs rules |
+| A slice compiles | `bun scripts/test.ts dev <label or name>`, then `tsan` for anything threaded | One preset, matching tests. `--changed` picks the labels |
+| Once, before a commit, in the background | `bin/check` | The gate CI runs: all of the above, sanitizers, stress, model checker, mutants, clang-tidy, release rehearsal |
+| Storage, parking or a release | `bin/check --full` | Adds libc++, Valgrind, fuzzing, package installs, tidy on the tests, 10 times longer stress |
+
+One stage failed: `bin/check --only <stage>` reruns it, `bin/check --list` names them. A skipped stage is not a pass: `bun scripts/doctor.ts` says what is missing.
+
+Agents in one checkout: touch only the files in your brief, no git, build in `build/agent-<name>/`, name files instead of `--changed`, `-j2`. The coordinator owns git and the full gate.
 
 ## Preventive rules (these bite before any symptom appears)
-- **No bare atomic operation.** Always pass a `memory_order` and comment the edge it creates: x86 hides missing acquire/release, Arm does not. Detail: `docs/idea/05-memory-model.md`.
-- **"Lock-free" is a proof obligation.** Without a progress proof, write "mutex-free".
-- **Tickets are 64-bit.** A 32-bit counter wraps in 43 s at 100M ops/s, and wrap is an ABA bug.
-- **Never read a slot before its sequence says so**, including "harmless" prefetch-and-inspect. That is a data race, so UB.
-- **SIMD loads are not atomic loads.** The C++ memory model has no racing vector load; scan only with the rules in `docs/idea/14-simd.md`.
-- **TSan does not understand `atomic_thread_fence`.** Fence-based code gets false results. Valgrind's Helgrind and DRD do not understand C++ atomics either.
-- **Do not hard-code 64, and do not trust `std::hardware_destructive_interference_size`.** It is 64 on x86-64, which misses adjacent-line prefetch. Use one library-owned spacing constant: `docs/idea/09-cache-friendly-allocation.md`.
-- **No benchmark number without pinning, machine, compiler, payload, capacity and spread.**
+- **Orderings live only in the `*_orders` structs** (rings: `detail/orders.hpp`; parking: `detail/eventcount.hpp`). An algorithm names a member. A literal `memory_order` elsewhere escapes the audit and the mutants.
+- **Ticket arithmetic lives only in `detail/ticket.hpp`.** Words are 64-bit, modular, with the closed bit at the bottom. `<` between tickets is a wrap bug.
+- **Never edit library code for a test.** Tests plug in through `detail::use_backend`, `detail::use_orders` and `detail::first_lap`. Code patched for a test is not the code that ships.
+- **After a claim there is no way back.** Whatever can fail happens before it: that is why elements must be nothrow.
+- **Never touch a slot before its sequence says so**, prefetch-and-inspect and SIMD scans included. It is a data race, so undefined behaviour.
+- **"Lock-free" is a proof obligation.** A producer stalled between claim and publish blocks consumers here: write "mutex-free".
+- **Green on x86 proves nothing about ordering.** x86 hides a missing acquire or release. Only the model checker, TSan and Arm see it.
+- **No `atomic_thread_fence`.** TSan does not model it, and Helgrind and DRD do not understand C++ atomics.
+- **Spacing is `mpmc::destructive_size`**, never 64 and never `std::hardware_destructive_interference_size`: that one changes with `-mtune`, and a layout must not.
+- **The C ABI is append-only.** Changing a struct field, a constant or a status value in `mpmc.h` breaks programs that were never recompiled.
+- **A benchmark number carries machine, pinning, compiler, payload, capacity and spread**, or it is not written down.
+
+## Definition of done: a new or changed ordering
+1. The member in the orders struct says which operation it pairs with, or why relaxed is enough.
+2. A mutant that weakens it dies: `/mutate`. A survivor means a missing test, or an order stronger than needed.
+3. Its row in `docs/idea/05-memory-model.md` (parking: `07-waiting.md`) says the same.
+
+Anything else: a test that failed before the change, and the owning doc still true.
+
+## Doc rules
+- Lead with the rule. Fragments and tables over paragraphs. One topic per file, a row in `docs/idea/README.md`. The gate refuses a file over 400 lines, code too: split it by responsibility.
+- Cite the source of every non-obvious claim. Date what goes stale (`As of 2026-12`). No source for a number: label it target or hypothesis.
+- C++ that should build starts with `// check: compile` or `// check: run` (has `main`, exits 0). The gate builds it with GCC and Clang.
 
 ## Hard boundaries
-- MIT. Do not copy code from incompatible licences (GPL, unclear). Cite ideas instead.
-- No secrets, private hostnames or client names.
-- No git worktrees beside the repo. Subagents share this checkout with disjoint files and do no git operations.
+- Cut a release only when the user asks, each time. The newest `vX.Y.Z` tag is the version: no version file.
+- Public repo: no secrets, private hostnames or client names.
+- MIT. No code from GPL or unlicensed projects: cite the idea, write it again.
+- One checkout. Never `git stash`, no worktree beside the repo.

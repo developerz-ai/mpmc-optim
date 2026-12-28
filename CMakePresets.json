@@ -1,0 +1,186 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_COMPILE_WARNING_AS_ERROR": "ON",
+        "MPMC_BUILD_BENCHMARKS": "OFF"
+      }
+    },
+    {
+      "name": "dev",
+      "inherits": "base",
+      "displayName": "Edit, compile, test. Default compiler or $CXX",
+      "description": "Fastest to compile: no optimisation, line tables only. For a debugger add -DCMAKE_CXX_FLAGS_DEBUG=-g",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_FLAGS": "-D_GLIBCXX_ASSERTIONS",
+        "CMAKE_CXX_FLAGS_DEBUG": "-O0 -g1"
+      }
+    },
+    {
+      "name": "clang",
+      "inherits": "dev",
+      "displayName": "dev with clang++, beside a GCC dev build",
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++" }
+    },
+    {
+      "name": "libcxx",
+      "inherits": "clang",
+      "displayName": "dev with clang++ and libc++",
+      "cacheVariables": {
+        "CMAKE_CXX_FLAGS": "-stdlib=libc++ -fexperimental-library -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE"
+      }
+    },
+    {
+      "name": "tidy",
+      "inherits": "clang",
+      "displayName": "clang-tidy on every compile",
+      "cacheVariables": {
+        "CMAKE_CXX_CLANG_TIDY": "clang-tidy;--quiet",
+        "MPMC_BUILD_BENCHMARKS": "ON",
+        "MPMC_BENCH_COMPETITORS": "OFF"
+      }
+    },
+    {
+      "name": "instrumented",
+      "hidden": true,
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O1 -g1 -fno-omit-frame-pointer"
+      }
+    },
+    {
+      "name": "asan-ubsan",
+      "inherits": "instrumented",
+      "displayName": "AddressSanitizer and UBSan",
+      "description": "-O0: these two multiply the compile time of -O1 by 2.5, and the tests are short",
+      "cacheVariables": {
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all",
+        "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O0 -g1 -fno-omit-frame-pointer"
+      }
+    },
+    {
+      "name": "tsan",
+      "inherits": "instrumented",
+      "displayName": "ThreadSanitizer",
+      "cacheVariables": { "CMAKE_CXX_FLAGS": "-fsanitize=thread" }
+    },
+    {
+      "name": "rtsan",
+      "inherits": "instrumented",
+      "displayName": "RealtimeSanitizer, Clang 20+",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_CXX_FLAGS": "-fsanitize=realtime"
+      }
+    },
+    {
+      "name": "valgrind",
+      "inherits": "instrumented",
+      "displayName": "Tests run under Memcheck",
+      "cacheVariables": {
+        "MPMC_TEST_LAUNCHER": "valgrind;--quiet;--error-exitcode=1;--leak-check=full;--fair-sched=yes;--soname-synonyms=somalloc=nouserintercepts"
+      }
+    },
+    {
+      "name": "coverage",
+      "inherits": "base",
+      "displayName": "Clang source coverage",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_CXX_FLAGS": "-fprofile-instr-generate -fcoverage-mapping",
+        "CMAKE_CXX_FLAGS_DEBUG": "-O0 -g1"
+      }
+    },
+    {
+      "name": "release",
+      "inherits": "base",
+      "displayName": "Baseline ISA. Builds our own benchmarks too, so they do not rot",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_FLAGS": "-g1 -fno-omit-frame-pointer",
+        "MPMC_BUILD_BENCHMARKS": "ON",
+        "MPMC_BENCH_COMPETITORS": "OFF"
+      }
+    },
+    {
+      "name": "bench",
+      "inherits": "release",
+      "displayName": "Benchmarks at x86-64-v3. On other CPUs use release",
+      "cacheVariables": {
+        "CMAKE_CXX_FLAGS": "-g1 -fno-omit-frame-pointer -march=x86-64-v3",
+        "MPMC_BENCH_COMPETITORS": "ON",
+        "MPMC_BUILD_TESTS": "OFF",
+        "MPMC_BUILD_EXAMPLES": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "dev", "configurePreset": "dev" },
+    { "name": "clang", "configurePreset": "clang" },
+    { "name": "libcxx", "configurePreset": "libcxx" },
+    { "name": "tidy", "configurePreset": "tidy" },
+    { "name": "asan-ubsan", "configurePreset": "asan-ubsan" },
+    { "name": "tsan", "configurePreset": "tsan" },
+    { "name": "rtsan", "configurePreset": "rtsan" },
+    { "name": "valgrind", "configurePreset": "valgrind" },
+    { "name": "coverage", "configurePreset": "coverage" },
+    { "name": "release", "configurePreset": "release" },
+    { "name": "bench", "configurePreset": "bench" }
+  ],
+  "testPresets": [
+    {
+      "name": "all",
+      "hidden": true,
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    },
+    {
+      "name": "runtime",
+      "hidden": true,
+      "inherits": "all",
+      "description": "Tests that run instrumented code: the others only drive a compiler",
+      "filter": { "exclude": { "label": "^(consumer|compile-fail)$" } }
+    },
+    { "name": "dev", "inherits": "all", "configurePreset": "dev" },
+    { "name": "clang", "inherits": "all", "configurePreset": "clang" },
+    { "name": "libcxx", "inherits": "all", "configurePreset": "libcxx" },
+    { "name": "release", "inherits": "all", "configurePreset": "release" },
+    {
+      "name": "asan-ubsan",
+      "inherits": "runtime",
+      "configurePreset": "asan-ubsan",
+      "environment": {
+        "ASAN_OPTIONS": "detect_stack_use_after_return=1:strict_string_checks=1",
+        "UBSAN_OPTIONS": "print_stacktrace=1"
+      }
+    },
+    {
+      "name": "tsan",
+      "inherits": "runtime",
+      "configurePreset": "tsan",
+      "environment": { "TSAN_OPTIONS": "halt_on_error=1:second_deadlock_stack=1:history_size=7" }
+    },
+    { "name": "rtsan", "inherits": "runtime", "configurePreset": "rtsan" },
+    {
+      "name": "valgrind",
+      "inherits": "all",
+      "configurePreset": "valgrind",
+      "filter": { "include": { "label": "^unit$" } }
+    },
+    {
+      "name": "coverage",
+      "inherits": "runtime",
+      "configurePreset": "coverage",
+      "environment": { "LLVM_PROFILE_FILE": "${sourceDir}/build/coverage/raw/%p-%m.profraw" }
+    }
+  ]
+}

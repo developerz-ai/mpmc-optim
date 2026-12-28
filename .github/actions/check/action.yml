@@ -1,0 +1,66 @@
+name: check
+description: Run stages of bin/check on this runner
+
+inputs:
+  name:
+    description: The matrix cell. Names its compiler cache, so no comma and no space
+    required: true
+  stages:
+    description: Comma-separated stage names, see `bin/check --list`
+    required: true
+  compiler:
+    description: Overrides the compiler of the stages that build
+    default: ''
+  apt:
+    description: Extra Ubuntu packages, space separated
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version-file: .bun-version
+    - shell: bash
+      run: bun install --frozen-lockfile
+
+    - if: runner.os == 'Linux'
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.apt }}
+      run: |
+        sudo apt-get update -qq
+        # shellcheck disable=SC2086 # a list
+        sudo apt-get install -y -qq --no-install-recommends ccache $PACKAGES
+
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: ccache
+      if: runner.os == 'Linux'
+      with:
+        path: .cache/ccache
+        key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.name }}-${{ github.sha }}
+        restore-keys: ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.name }}-
+
+    - shell: bash
+      env:
+        STAGES: ${{ inputs.stages }}
+        COMPILER: ${{ inputs.compiler }}
+        CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
+        CCACHE_MAXSIZE: 200M
+        # The image restores compilers with new timestamps, so the default check would never hit.
+        CCACHE_COMPILERCHECK: content
+      run: |
+        bin/check --only "$STAGES" ${COMPILER:+--compiler "$COMPILER"}
+
+    - if: always() && runner.os == 'Linux'
+      shell: bash
+      env:
+        CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
+      run: ccache --show-stats
+
+    # main only: a cache saved by a pull request serves nobody else and evicts the ones all share.
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: runner.os == 'Linux' && github.ref == 'refs/heads/main'
+      with:
+        path: .cache/ccache
+        key: ${{ steps.ccache.outputs.cache-primary-key }}

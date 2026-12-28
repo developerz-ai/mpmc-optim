@@ -2,7 +2,7 @@
 
 **One preset per job, flags stated in the preset, nothing implied by the host.** A build that differs from the preset is a different program; say so next to any number it produced.
 
-As of 2026-11. Checked on CMake 3.28.3, Ninja 1.11.1, Clang 22.1, GCC 16 (trunk), ccache 4.9.1, x86-64 Linux. Benchmark method: [19-benchmarking.md](19-benchmarking.md). Sanitizer semantics: [16-sanitizers-and-valgrind.md](16-sanitizers-and-valgrind.md). Hardening flags: [18-hardening.md](18-hardening.md).
+As of 2026-11. Tool behaviour below checked on CMake 3.28.3, Ninja 1.11.1, Clang 22.1, GCC 16 (trunk), ccache 4.9.1, x86-64 Linux. Benchmark method: [19-benchmarking.md](19-benchmarking.md). Sanitizer semantics: [16-sanitizers-and-valgrind.md](16-sanitizers-and-valgrind.md). Hardening flags: [18-hardening.md](18-hardening.md).
 
 ## Rules
 
@@ -13,120 +13,49 @@ As of 2026-11. Checked on CMake 3.28.3, Ninja 1.11.1, Clang 22.1, GCC 16 (trunk)
 - One sanitizer family per build. ASan+UBSan combine; TSan and MSan do not combine with ASan.
 - PGO/BOLT results are reported next to the plain `bench` result, never instead of it.
 
-## CMakePresets.json
+## Presets
 
-Copy to the repo root. Validated: parses, every preset lists, and all presets except `msan` configured and built a probe target (`msan` needs an instrumented libc++, which the box lacks).
+[`CMakePresets.json`](../../CMakePresets.json) is the list, with flags. Shared settings for tests, benchmarks and examples (C++23, warnings, ccache if found): [`cmake/MpmcDev.cmake`](../../cmake/MpmcDev.cmake).
 
-```json
-{
-  "version": 6,
-  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
-  "configurePresets": [
-    { "name": "base", "hidden": true, "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/${presetName}",
-      "environment": {
-        "DBG": "-g -fno-omit-frame-pointer",
-        "REL": "-g -fno-omit-frame-pointer -fno-semantic-interposition -fvisibility=hidden -fvisibility-inlines-hidden -ffunction-sections -fdata-sections -flto=thin",
-        "LLD": "-fuse-ld=lld -Wl,--gc-sections -Wl,--icf=safe -Wl,--thinlto-cache-dir=${sourceDir}/build/thinlto-cache",
-        "PGO": "${sourceDir}/build/pgo"
-      },
-      "cacheVariables": {
-        "CMAKE_CXX_STANDARD": "23", "CMAKE_CXX_STANDARD_REQUIRED": "ON", "CMAKE_CXX_EXTENSIONS": "OFF",
-        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
-        "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
-        "CMAKE_JOB_POOLS": "link=2", "CMAKE_JOB_POOL_LINK": "link"
-      } },
-    { "name": "clang", "hidden": true, "inherits": "base",
-      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++", "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "CMAKE_EXE_LINKER_FLAGS": "-fuse-ld=lld", "CMAKE_SHARED_LINKER_FLAGS": "-fuse-ld=lld" } },
+| Preset | Use |
+|---|---|
+| `dev`, `clang`, `libcxx` | edit, compile, test; `-O0`, library assertions |
+| `tidy` | clang-tidy on every compile |
+| `asan-ubsan`, `tsan`, `rtsan`, `valgrind` | correctness; `rtsan` needs Clang 20+ ([RealtimeSanitizer](https://clang.llvm.org/docs/RealtimeSanitizer.html)) |
+| `coverage` | Clang source coverage |
+| `release` | baseline ISA, builds our benchmarks |
+| `bench` | `-march=x86-64-v3`, competitors on |
 
-    { "name": "dev", "inherits": "base", "displayName": "Debug, libstdc++ assertions, mold",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_CXX_FLAGS": "-Og $env{DBG} -D_GLIBCXX_ASSERTIONS",
-        "CMAKE_EXE_LINKER_FLAGS": "-fuse-ld=mold", "CMAKE_SHARED_LINKER_FLAGS": "-fuse-ld=mold" } },
-    { "name": "asan-ubsan", "inherits": "clang",
-      "cacheVariables": { "CMAKE_CXX_FLAGS": "-O1 $env{DBG} -fno-optimize-sibling-calls -fsanitize=address,undefined -fno-sanitize-recover=all" } },
-    { "name": "tsan", "inherits": "clang",
-      "cacheVariables": { "CMAKE_CXX_FLAGS": "-O1 $env{DBG} -fsanitize=thread" } },
-    { "name": "msan", "inherits": "clang", "displayName": "Needs MSan-instrumented libc++ in $MPMC_MSAN_LIBCXX",
-      "cacheVariables": {
-        "CMAKE_CXX_FLAGS": "-O1 $env{DBG} -fsanitize=memory -fsanitize-memory-track-origins=2 -nostdinc++ -isystem $env{MPMC_MSAN_LIBCXX}/include/c++/v1",
-        "CMAKE_EXE_LINKER_FLAGS": "-fuse-ld=lld -nostdlib++ -L$env{MPMC_MSAN_LIBCXX}/lib -Wl,-rpath,$env{MPMC_MSAN_LIBCXX}/lib -lc++ -lc++abi" } },
-    { "name": "rtsan", "inherits": "clang", "displayName": "RealtimeSanitizer, Clang 20+",
-      "cacheVariables": { "CMAKE_CXX_FLAGS": "-O1 $env{DBG} -fsanitize=realtime" } },
-    { "name": "valgrind", "inherits": "base", "displayName": "Baseline ISA, no sanitizer",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "CMAKE_CXX_FLAGS": "-O1 $env{DBG} -march=x86-64" } },
-    { "name": "coverage", "inherits": "clang",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "CMAKE_CXX_FLAGS": "-O0 -g -fprofile-instr-generate -fcoverage-mapping" } },
-
-    { "name": "release", "inherits": "clang",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_FLAGS": "$env{REL}", "CMAKE_EXE_LINKER_FLAGS": "$env{LLD}" } },
-    { "name": "bench", "inherits": "release", "displayName": "Release at a stated ISA level",
-      "cacheVariables": { "CMAKE_CXX_FLAGS": "$env{REL} -march=x86-64-v3", "MPMC_BUILD_BENCHMARKS": "ON" } },
-    { "name": "pgo-gen", "inherits": "bench",
-      "cacheVariables": { "CMAKE_CXX_FLAGS": "$env{REL} -march=x86-64-v3 -fprofile-generate=$env{PGO}/raw -fprofile-update=atomic" } },
-    { "name": "pgo-use", "inherits": "bench",
-      "cacheVariables": { "CMAKE_CXX_FLAGS": "$env{REL} -march=x86-64-v3 -fprofile-use=$env{PGO}/merged.profdata -Werror=profile-instr-out-of-date -Werror=profile-instr-unprofiled" } },
-    { "name": "bolt", "inherits": "pgo-use", "displayName": "pgo-use, relocations kept for llvm-bolt",
-      "cacheVariables": { "CMAKE_EXE_LINKER_FLAGS": "$env{LLD} -Wl,--emit-relocs" } }
-  ],
-  "buildPresets": [
-    { "name": "dev", "configurePreset": "dev" }, { "name": "asan-ubsan", "configurePreset": "asan-ubsan" },
-    { "name": "tsan", "configurePreset": "tsan" }, { "name": "msan", "configurePreset": "msan" },
-    { "name": "rtsan", "configurePreset": "rtsan" }, { "name": "valgrind", "configurePreset": "valgrind" },
-    { "name": "coverage", "configurePreset": "coverage" }, { "name": "release", "configurePreset": "release" },
-    { "name": "bench", "configurePreset": "bench" }, { "name": "pgo-gen", "configurePreset": "pgo-gen" },
-    { "name": "pgo-use", "configurePreset": "pgo-use" }, { "name": "bolt", "configurePreset": "bolt" }
-  ],
-  "testPresets": [
-    { "name": "t", "hidden": true, "output": { "outputOnFailure": true }, "execution": { "timeout": 300 } },
-    { "name": "dev", "inherits": "t", "configurePreset": "dev" },
-    { "name": "release", "inherits": "t", "configurePreset": "release" },
-    { "name": "asan-ubsan", "inherits": "t", "configurePreset": "asan-ubsan",
-      "environment": { "ASAN_OPTIONS": "detect_stack_use_after_return=1:strict_string_checks=1",
-                       "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1" } },
-    { "name": "tsan", "inherits": "t", "configurePreset": "tsan",
-      "environment": { "TSAN_OPTIONS": "halt_on_error=1:second_deadlock_stack=1:history_size=7" } },
-    { "name": "msan", "inherits": "t", "configurePreset": "msan", "environment": { "MSAN_OPTIONS": "halt_on_error=1" } },
-    { "name": "rtsan", "inherits": "t", "configurePreset": "rtsan", "environment": { "RTSAN_OPTIONS": "halt_on_error=1" } },
-    { "name": "coverage", "inherits": "t", "configurePreset": "coverage",
-      "environment": { "LLVM_PROFILE_FILE": "${sourceDir}/build/coverage/raw/%p-%m.profraw" } }
-  ]
-}
-```
-
-| Preset | Use | Notes |
-|---|---|---|
-| `dev` | edit-compile-test | Host compiler, `mold` link |
-| `asan-ubsan`, `tsan`, `msan`, `rtsan` | the correctness gate | `rtsan` needs Clang 20+ ([RealtimeSanitizer](https://clang.llvm.org/docs/RealtimeSanitizer.html)) |
-| `valgrind` | Memcheck, Helgrind, DRD, Cachegrind | Baseline `-march=x86-64` so Valgrind sees no instruction it cannot decode |
-| `release`, `bench` | measurements | `bench` adds a stated ISA level |
-| `pgo-gen` → `pgo-use` → `bolt` | profile-guided builds | Clang only as written |
-| `coverage` | source coverage | `llvm-profdata merge` then `llvm-cov report` |
+Not shipped: `msan` (needs an instrumented libc++), PGO, BOLT, an LTO preset.
 
 Pitfalls:
 
-- `CMAKE_BUILD_TYPE=Release` adds `-O3 -DNDEBUG`; `RelWithDebInfo` adds `-O2 -g -DNDEBUG`. Checked in `compile_commands.json`. The preset's `-O1` wins only because user flags come first and CMake's come last: for `RelWithDebInfo` sanitizer presets the effective level is `-O2`. If `-O1` matters, set `CMAKE_CXX_FLAGS_RELWITHDEBINFO` too.
+- CMake appends its own config flags after `CMAKE_CXX_FLAGS`: for `RelWithDebInfo` an `-O1` in the user flags loses to `-O2`. The sanitizer presets set `CMAKE_CXX_FLAGS_RELWITHDEBINFO` for that reason.
 - `NDEBUG` MUST NOT change layout ([04-api.md](04-api.md)).
-- `CMAKE_LINKER_TYPE` is CMake 3.29+. On 3.28 use `-fuse-ld=` as here.
-- `$env{DBG}`-style macros are defined in the preset's own `environment`; a child preset that overrides `CMAKE_CXX_FLAGS` replaces the whole string, it does not append.
-- Flags in `CMAKE_CXX_FLAGS` apply to fetched dependencies as well. Good for sanitizers (everything must be instrumented), bad for `-Werror`.
+- A child preset that overrides `CMAKE_CXX_FLAGS` replaces the whole string.
+- Flags in `CMAKE_CXX_FLAGS` apply to fetched dependencies too. Good for sanitizers, bad for `-Werror`.
+
+## Version
+
+The newest `vX.Y.Z` git tag. [`cmake/MpmcVersion.cmake`](../../cmake/MpmcVersion.cmake) reads it (`git describe`, or the tag `git archive` wrote into `archive-version.txt`; else 0.0.0) and CMake generates `<mpmc/version.hpp>`.
 
 ## PGO and BOLT pipeline
 
+Not shipped as presets. Recipe, with `bench` flags plus the PGO flag:
+
 ```bash
-cmake --preset pgo-gen && cmake --build --preset pgo-gen
-./build/pgo-gen/<bench> <representative args>            # writes build/pgo/raw/*.profraw
+# build 1: -fprofile-generate=build/pgo/raw -fprofile-update=atomic
+./<bench> <representative args>                          # writes *.profraw
 llvm-profdata merge -o build/pgo/merged.profdata build/pgo/raw
-cmake --preset pgo-use && cmake --build --preset pgo-use
-cmake --preset bolt && cmake --build --preset bolt       # same, linked with --emit-relocs
-perf record -e cycles:u -j any,u -o perf.data -- ./build/bolt/<bench> <args>
-perf2bolt -p perf.data -o perf.fdata ./build/bolt/<bench>
-llvm-bolt ./build/bolt/<bench> -o <bench>.bolt -data=perf.fdata -reorder-blocks=ext-tsp \
+# build 2: -fprofile-use=build/pgo/merged.profdata -Werror=profile-instr-out-of-date
+# BOLT: link build 2 with -Wl,--emit-relocs
+perf record -e cycles:u -j any,u -o perf.data -- ./<bench> <args>
+perf2bolt -p perf.data -o perf.fdata ./<bench>
+llvm-bolt ./<bench> -o <bench>.bolt -data=perf.fdata -reorder-blocks=ext-tsp \
           -reorder-functions=cdsort -split-functions -split-all-cold -dyno-stats
 ```
 
-BOLT commands are from the [BOLT README](https://github.com/llvm/llvm-project/blob/main/bolt/README.md); `llvm-bolt` is not installed on the checked box, so that half is unrun.
+BOLT commands are from the [BOLT README](https://github.com/llvm/llvm-project/blob/main/bolt/README.md); unrun here.
 
 | Technique | When | When not | How it goes wrong | Check |
 |---|---|---|---|---|
@@ -140,7 +69,7 @@ A header-only queue inlines into the caller, so LTO and PGO matter for the *benc
 
 ## ccache and sccache
 
-`CMAKE_CXX_COMPILER_LAUNCHER=ccache` is set in `base`. For sccache replace the value; do not stack both.
+ccache is used when found (`MpmcDev.cmake`). For sccache replace the value; do not stack both.
 
 | Setting | Value | Why |
 |---|---|---|
@@ -152,7 +81,7 @@ A header-only queue inlines into the caller, so LTO and PGO matter for the *benc
 | Clang modules | `sloppiness = modules` | ccache refuses to cache `-fmodules` otherwise |
 
 - Source: `man ccache` 4.9.1 ([online manual](https://ccache.dev/manual/latest.html)).
-- Pitfall: PGO. Profile data is an input the cache must see. Check that changing `merged.profdata` causes a miss before trusting cached `pgo-use` builds; simplest rule: `CCACHE_DISABLE=1` for `pgo-gen`, `pgo-use`, `bolt`.
+- Pitfall: PGO. Profile data is an input the cache must see. Check that changing `merged.profdata` causes a miss before trusting cached PGO builds; simplest rule: `CCACHE_DISABLE=1` for PGO and BOLT builds.
 - Pitfall: `time_macros` sloppiness with code that really uses `__TIME__` gives stale binaries.
 - Pitfall: benchmark builds. A cache hit is the same object, so results do not change, but rebuild the baseline and the candidate with the same compiler binary: the cache key covers it, your memory does not.
 - CI: cache the ccache directory keyed on compiler version plus OS image; cap with `max_size`; print `ccache -s` at job end and fail review if the hit rate collapses.
@@ -162,7 +91,7 @@ A header-only queue inlines into the caller, so LTO and PGO matter for the *benc
 
 | Feature | Use |
 |---|---|
-| Job pools | `CMAKE_JOB_POOLS=link=2`, `CMAKE_JOB_POOL_LINK=link` (in `base`; checked in the generated `rules.ninja`). LTO links are memory-heavy; unbounded parallel links exhaust RAM |
+| Job pools | `CMAKE_JOB_POOLS=link=2`, `CMAKE_JOB_POOL_LINK=link` (not set by our presets). LTO links are memory-heavy; unbounded parallel links exhaust RAM |
 | `ninja -t commands <target>` | Exact command lines |
 | `ninja -t inputs`, `-t query`, `-t deps` | Why did this rebuild |
 | `ninja -t missingdeps` | Generated-header ordering bugs |
@@ -193,21 +122,18 @@ What NOT to enable: `-ffast-math`, `-march=native` in anything published, `-fno-
 
 ## Consumer packaging
 
-- `add_library(mpmc INTERFACE)` with `target_compile_features(mpmc INTERFACE cxx_std_23)` and a `FILE_SET HEADERS`. Alias `mpmc::mpmc`.
-- Install a config package: `write_basic_package_version_file(... COMPATIBILITY SameMajorVersion ARCH_INDEPENDENT)`. `ARCH_INDEPENDENT` is what lets one header-only install serve 32- and 64-bit consumers.
-- Must work through `find_package(mpmc CONFIG)`, `FetchContent`, and `add_subdirectory`. When not top-level, build no tests or benchmarks (`PROJECT_IS_TOP_LEVEL`).
-- vcpkg port, Conan recipe, pkg-config file, single-header amalgamation: after the first release. Each is a build to test in CI, not a file to write once.
-- Check: a consumer smoke project per route in CI, built with `-fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic -Wconversion -Werror`.
+- `mpmc::mpmc`: `INTERFACE` target, `cxx_std_23`, `FILE_SET HEADERS`; links `synchronization` on Windows only. C libraries `mpmc::c`, `mpmc::c_shared`: [27-c-abi.md](27-c-abi.md).
+- Install: config package, `SameMinorVersion` before 1.0 and `SameMajorVersion` after; `ARCH_INDEPENDENT` when the C libraries are off; `mpmc.pc` for the headers ([`cmake/MpmcInstall.cmake`](../../cmake/MpmcInstall.cmake)).
+- When not top-level, no tests, benchmarks, examples or C libraries are built.
+- Also shipped: single-header amalgamation, vcpkg overlay port and Conan recipe ([`packaging/`](../../packaging)).
+- Each CMake and pkg-config route has a consumer test in [`tests/consumer/`](../../tests/consumer), built with `-fno-exceptions -fno-rtti -Werror`.
 
-## CI matrix
+## Supported compilers and CI
 
-| Axis | Values |
+GCC 14 and Clang 20 are the oldest supported; GCC 15 and Clang 22 the newest in CI ([`ci.yml`](../../.github/workflows/ci.yml); tiers: [17](17-testing-and-verification.md#ci-tiers)). MSVC is a reporting job: it has not built the library yet (As of 2026-12).
+
+| Rule | Why |
 |---|---|
-| Compiler | GCC (oldest supported, newest), Clang (oldest supported, newest), MSVC |
-| Standard library | libstdc++, libc++ (Clang), MSVC STL |
-| Architecture | x86-64 and arm64. Arm is where missing acquire/release shows ([05-memory-model.md](05-memory-model.md)) |
-| Preset | `dev`, `asan-ubsan`, `tsan`, `release`; `msan`, `rtsan`, `valgrind` nightly |
-
-- Pin toolchains by version in a container image or devcontainer; record the compiler version in every benchmark report. "Latest" on a hosted runner changes under you.
-- Reproducible builds: `-ffile-prefix-map=$PWD=.`, no `__DATE__`/`__TIME__`, `SOURCE_DATE_EPOCH` set.
-- Oldest supported compiler versions are undecided: the sketch in [04-api.md](04-api.md) needs `<expected>` and C++23 concepts support.
+| libstdc++ and libc++, x86-64 and arm64 | Arm is where missing acquire/release shows ([05-memory-model.md](05-memory-model.md)) |
+| Pin toolchains by version; record the compiler in every benchmark report | "Latest" on a hosted runner changes under you |
+| Reproducible builds: `-ffile-prefix-map=$PWD=.`, no `__DATE__`/`__TIME__`, `SOURCE_DATE_EPOCH` | |
