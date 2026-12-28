@@ -18,8 +18,7 @@ export type Tool = {
 
 export type Found = { readonly path: string; readonly version: string };
 export type Lookup =
-  | ({ readonly ok: true } & Found)
-  | { readonly ok: false; readonly reason: string };
+  ({ readonly ok: true } & Found) | { readonly ok: false; readonly reason: string };
 
 const LLVM = 22;
 
