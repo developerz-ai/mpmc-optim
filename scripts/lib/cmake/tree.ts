@@ -17,13 +17,17 @@ export const buildRoot = () => resolve(REPO_ROOT, process.env.MPMC_BUILD_ROOT ||
 export const treeDir = ({ preset, compiler }: Tree) =>
   join(buildRoot(), compiler ? `${preset}-${basename(compiler)}` : preset);
 
-/** Configures when there is no build system yet or the presets changed. Ninja handles the rest. */
+/**
+ * Configures when there is no build system yet or the presets changed. Otherwise Ninja reruns CMake
+ * if a CMake file changed. That has to come before the tests are listed: one added since would not
+ * run, and nobody would say so.
+ */
 export async function configure(tree: Tree): Promise<Captured> {
   const dir = treeDir(tree);
   const ninja = join(dir, 'build.ninja');
   const presets = join(REPO_ROOT, 'CMakePresets.json');
   if (existsSync(ninja) && statSync(ninja).mtimeMs > statSync(presets).mtimeMs) {
-    return { ok: true, how: 'up to date', output: '' };
+    return capture(['ninja', '-C', dir, 'build.ninja'], { cwd: REPO_ROOT });
   }
   const cache = {
     // The other queues come from the network. bench.ts, which compares with them, has its own tree.

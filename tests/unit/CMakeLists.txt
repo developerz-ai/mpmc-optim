@@ -35,9 +35,14 @@ mpmc_add_test(mpmc_unit_wait_portable SOURCES wait_test.cpp deadline_test.cpp LA
 target_link_libraries(mpmc_unit_wait_portable PRIVATE mpmc_unit_matrix_portable)
 # What is left of the process after main: see the two files.
 mpmc_add_test(mpmc_unit_exit_static_portable SOURCES wait_exit_static.cpp LABELS unit TIMEOUT 20)
-mpmc_add_test(mpmc_unit_exit_detached_portable SOURCES wait_exit_detached.cpp LABELS unit TIMEOUT 20)
-foreach(target IN ITEMS mpmc_unit_matrix_portable mpmc_unit_wait_portable
-                        mpmc_unit_exit_static_portable mpmc_unit_exit_detached_portable)
+set(portable mpmc_unit_matrix_portable mpmc_unit_wait_portable mpmc_unit_exit_static_portable)
+# Its thread is alive at exit by design, and Memcheck reports that thread's stack as a leak.
+if(NOT "${MPMC_TEST_LAUNCHER}" MATCHES "valgrind")
+  mpmc_add_test(mpmc_unit_exit_detached_portable SOURCES wait_exit_detached.cpp LABELS unit
+                TIMEOUT 20)
+  list(APPEND portable mpmc_unit_exit_detached_portable)
+endif()
+foreach(target IN LISTS portable)
   target_compile_definitions(${target} PRIVATE MPMC_PARK_PORTABLE)
 endforeach()
 
