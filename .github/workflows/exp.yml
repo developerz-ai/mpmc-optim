@@ -1,0 +1,67 @@
+name: exp-bench-final
+
+# Throwaway: .github/workflows/bench.yml with a push trigger, because workflow_dispatch works only once
+# the file is on main. Only `on`, `env` and `round` differ; the steps are the same. Not for merge.
+on:
+  push:
+    branches: ['exp/**']
+
+permissions:
+  contents: read
+
+# What a person would type into the form. For a candidate: filter ' mpmc$', baseline v0.2.0.
+env:
+  BENCH_PLAN: quick
+  BENCH_FILTER: ' mpmc'
+  BENCH_BASELINE: 'v0.2.0'
+
+jobs:
+  bench:
+    name: bench ${{ matrix.os }} ${{ matrix.round }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, ubuntu-26.04-arm]
+        round: [1, 2, 3]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the baseline may be any commit
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      # A harness that cannot see a slow queue on this machine has nothing to say about a fast one.
+      - run: bun scripts/bench.ts --selftest
+      # A runner is often still busy with its own start. One that stays busy fails: no --allow-busy.
+      - run: >-
+          bun scripts/bench.ts "--$BENCH_PLAN" --retries 5 --out out/bench
+          ${BENCH_FILTER:+--filter="$BENCH_FILTER"}
+          ${BENCH_BASELINE:+--baseline="$BENCH_BASELINE"}
+      - run: cat out/bench/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-${{ matrix.os }}-${{ matrix.round }}
+          path: out/bench
+          if-no-files-found: error
+
+  # One table over all machines. A machine that was refused costs its column, not the table.
+  merge:
+    needs: bench
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bench-*
+          path: out
+      - run: bun scripts/bench-merge.ts out ${BENCH_BASELINE:+--against baseline} >> "$GITHUB_STEP_SUMMARY"
