@@ -137,7 +137,9 @@ typedef int32_t mpmc_status;
  *     Cover   A consumer end has a shard of its own and looks elsewhere only when that is empty. An
  *             element in a shard that is no popping end's own can therefore wait for ever, and so can
  *             a push once that shard is full. Open at least mpmc_parts consumer ends (in turn, they
- *             cover all shards) and keep every one of them popping.
+ *             cover all shards) and keep every one of them popping. An end opened in place of a
+ *             destroyed one takes the next shard in turn, which is rarely the old one's: hand the
+ *             end itself to the thread that takes over.
  *     FULL    The shard of this producer end has no free slot. Others may be empty.
  *     EMPTY   Every shard was looked at once, and none had an element ready.
  *     Bulk    One call takes from one shard.

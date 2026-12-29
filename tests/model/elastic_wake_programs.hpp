@@ -104,7 +104,7 @@ auto spare_set_aside() {
       }
       return result;
     };
-    enum : int { consumer, gives_up, grows, oracle, setup };
+    enum : std::uint8_t { consumer, gives_up, grows, oracle, setup };
     p.finally([&s] {
       if (!s.sleeps) elastic_judge(s.state);
     });

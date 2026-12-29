@@ -7,6 +7,7 @@
 #include <stdbool.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -212,6 +213,8 @@ static void a_small_stack_is_enough(void) {
 }
 
 int main(void) {
+  /* Where the system backs everything with huge pages, one touch brings in 2 MiB. */
+  CHECK(prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0) == 0);
   a_small_stack_is_enough();
   segments_are_paid_for_when_used();
   every_large_queue_is_lazy();

@@ -32,7 +32,7 @@
   - Gained: no failure for memory after `mpmc_create`, no system call in a push that grows.
   - Price: address space for the whole limit (Windows: commit charge), about 1 KiB of written memory per segment, and pages of a burst stay until `mpmc_destroy`.
   - Kept: with `MPMC_MEMORY_LAZY` a segment's slots are not touched before its first use. Measured as of 2026-12 with `mincore`, Linux x86-64, 4 KiB pages, 64 segments of 1 MiB: 11 of 16,512 pages exist after `mpmc_create`, 768 while a backlog of one to two segments moves through, all after a burst. [`memory_test.c`](../../tests/c_api/memory_test.c) checks it. A queue below 1 MiB comes from the heap and is zeroed at once.
-- **Sharded: at least `mpmc_parts` consumer ends, all popping.** A consumer end leaves its own shard only when that is empty. With fewer ends than shards, the elements of a shard that is no end's own can wait for ever, and so can a push that found it full. Ends take the shards in turn, so that many opened in a row cover all.
+- **Sharded: at least `mpmc_parts` consumer ends, all popping.** A consumer end leaves its own shard only when that is empty. With fewer ends than shards, the elements of a shard that is no end's own can wait for ever, and so can a push that found it full. Ends take the shards in turn, so that many opened in a row cover all. An end opened in place of a destroyed one takes the next in turn and can leave the old shard without one: a worker hands its end to its successor.
 - **No default for elastic `parts`.** It bounds the memory, and only the caller knows the bound.
 - `mpmc_parts` returns the number in use. After `parts = 0` a caller has to read it, to know how many consumer ends to open.
 
