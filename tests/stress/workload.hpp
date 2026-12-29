@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "chaos_backend.hpp"
+#include "nap.hpp"
 #include "oracle.hpp"
 #include "payload.hpp"
 #include "probe.hpp"
@@ -76,7 +77,7 @@ class refusals {
     if (++in_a_row_ < 64) {
       mpmc::detail::cpu_relax();
     } else {
-      std::this_thread::sleep_for(std::chrono::microseconds{20});
+      nap(std::chrono::microseconds{20});
     }
   }
   void reset() noexcept { in_a_row_ = 0; }

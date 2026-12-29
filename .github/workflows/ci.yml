@@ -136,7 +136,7 @@ jobs:
             os: macos-26
             stages: dev,release,rehearsal
             compiler: clang++
-            stress: '0.25' # its short sleeps are long: what is new here is the parking, not the ring
+            stress: '0.25' # three cores: what is new here is the parking, not the ring
           - name: libc++
             os: ubuntu-26.04
             stages: libcxx
