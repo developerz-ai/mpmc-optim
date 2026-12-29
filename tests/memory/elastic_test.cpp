@@ -153,7 +153,7 @@ TEST("elastic: the default allocator gives back mapped segments and keeps heap o
   };
   std::vector<slot> few(16);
   MPMC_CHECK(!small::discard(few.data(), few.size()));  // on the heap, between other objects
-  static_assert(small::possible);
+  static_assert(small::possible == mpmc::detail::vm::discards);  // not on Windows
   static_assert(!mpmc::detail::reclaim<std::allocator<std::byte>>::possible);
   using prefaulted =
       mpmc::memory::mapped_allocator<std::byte,

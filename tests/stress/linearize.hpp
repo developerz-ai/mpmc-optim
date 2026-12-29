@@ -24,6 +24,10 @@
 // left its core: C++ says that a store becomes visible, not when. Everything else stays illegal: a refusal while nothing is
 // in flight, one excused by some other operation, any reordering, loss or duplication, `closed` while
 // an accepted element is inside, a push accepted after a close returned.
+//
+// What keeps the search small: the pops say in which order the elements went in. Of two elements the
+// one that was certainly popped first was pushed first, so an order of overlapping pushes that ends
+// in the wrong pop is left at the push, not at the pop.
 #pragma once
 
 #include <algorithm>
@@ -32,6 +36,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -39,63 +44,9 @@
 #include <utility>
 #include <vector>
 
+#include "operation.hpp"
+
 namespace stress {
-
-enum class action : std::uint8_t { push, pop, close };
-enum class outcome : std::uint8_t { ok, full, empty, closed, nothing };
-// per_element: the lock-free core. A batch is its elements one by one, each at its own point. A
-// pop may find nothing iff the push of EVERY element inside is still in flight; it may also say
-// `empty` for closed and drained while an accepted push has not returned. A push may be
-// refused while fewer than `capacity` elements are inside iff another thread's call that holds a
-// slot is in flight: a pop that took an element, or a push that was accepted or met the close (a
-// batch that moved nothing does not say which refusal it met, and counts).
-enum class contract : std::uint8_t { strict, not_ready, per_element };
-
-struct operation {
-  static constexpr std::size_t max_elements = 4;
-
-  action act;
-  outcome result;
-  std::uint8_t count = 0;  // elements moved, only with `ok`
-  std::array<std::uint32_t, max_elements> elements{};
-  std::uint64_t invoked = 0;
-  std::uint64_t returned = 0;
-  // By when the stores of the call had left its core, if later than `returned`. A core can stop for
-  // microseconds with a store still in its buffer: a virtual machine is paused, a clock changes.
-  std::uint64_t settled = 0;
-
-  // The end of the call as other threads can tell.
-  [[nodiscard]] std::uint64_t over() const noexcept { return std::max(returned, settled); }
-};
-
-struct history {
-  std::size_t capacity = 1;
-  contract promise = contract::not_ready;
-  // Clocks of two threads are compared only beyond this distance; closer is concurrent. Covers clock
-  // skew and the time a store takes to leave a core that runs.
-  std::uint64_t slack = 0;
-  std::vector<std::vector<operation>> threads;  // each in program order
-};
-
-struct check_result {
-  enum class kind : std::uint8_t { linearizable, violation, undecided } verdict;
-  std::string why;
-  std::size_t states = 0;
-
-  [[nodiscard]] bool ok() const noexcept { return verdict == kind::linearizable; }
-};
-
-[[nodiscard]] inline std::string describe(const operation& op) {
-  static constexpr std::array<std::string_view, 3> actions{"push", "pop", "close"};
-  static constexpr std::array<std::string_view, 5> outcomes{"ok", "full", "empty", "closed",
-                                                            "nothing"};
-  std::string s{actions[static_cast<std::size_t>(op.act)]};
-  for (std::size_t i = 0; i < op.count; ++i)
-    s += (i == 0 ? " " : ",") + std::to_string(op.elements[i]);
-  s += " -> ";
-  s += outcomes[static_cast<std::size_t>(op.result)];
-  return s;
-}
 
 class linearizer {
  public:
@@ -114,7 +65,8 @@ class linearizer {
       r.verdict = check_result::kind::linearizable;
     } else if (visited_.size() >= state_limit_) {
       r.verdict = check_result::kind::undecided;
-      r.why = "gave up after " + std::to_string(visited_.size()) + " states";
+      r.why = "gave up after " + std::to_string(visited_.size()) +
+              " states. Longest legal prefix marked with *\n" + dump();
     } else {
       r.why = "no legal order. Longest legal prefix marked with *\n" + dump();
     }
@@ -130,6 +82,8 @@ class linearizer {
     std::size_t push_op = 0;
     std::size_t popped_by = none;
     std::size_t pop_op = 0;
+    std::size_t pop_place = 0;          // in a batch
+    std::vector<const element*> ahead;  // certainly popped before it, so pushed before it
   };
 
   // Loss shows up in the search, as a refusal nothing excuses. These two need no search.
@@ -162,10 +116,39 @@ class linearizer {
           if (it->second.popped_by != none) return "popped twice: " + describe(op);
           it->second.popped_by = t;
           it->second.pop_op = i;
+          it->second.pop_place = k;
         }
       }
     }
+    for (auto& [name, e] : elements_) {
+      for (const auto& [other_name, other] : elements_) {
+        if (popped_first(other, e)) e.ahead.push_back(&other);
+      }
+    }
     return {};
+  }
+  // `a` came out before `b` whatever the order of the calls that overlap. An element that never
+  // came out is behind all that did.
+  [[nodiscard]] bool popped_first(const element& a, const element& b) const {
+    if (a.popped_by == none || b.popped_by == none) return a.popped_by != none;
+    if (a.popped_by == b.popped_by) {
+      return std::pair{a.pop_op, a.pop_place} < std::pair{b.pop_op, b.pop_place};
+    }
+    return h_.threads[a.popped_by][a.pop_op].over() + h_.slack <
+           h_.threads[b.popped_by][b.pop_op].invoked;
+  }
+  // Every element that has to go in before those of `op` is in, or in front of them in `op`.
+  [[nodiscard]] bool in_turn(const operation& op) const {
+    for (std::size_t k = 0; k < op.count; ++k) {
+      for (const element* first : elements_.at(op.elements[k]).ahead) {
+        if (first->push_op < done_[first->pushed_by]) continue;
+        const auto before = std::span(op.elements).first(k);
+        const bool beside = std::ranges::any_of(
+            before, [&](std::uint32_t name) { return &elements_.at(name) == first; });
+        if (!beside) return false;
+      }
+    }
+    return true;
   }
 
   [[nodiscard]] const operation* next_of(std::size_t t) const noexcept {
@@ -242,7 +225,7 @@ class linearizer {
       case action::close: return true;
       case action::push:
         switch (op.result) {
-          case outcome::ok: return !closed_ && size() + op.count <= h_.capacity;
+          case outcome::ok: return !closed_ && size() + op.count <= h_.capacity && in_turn(op);
           case outcome::full: return may_refuse_push(t, op);
           case outcome::closed: return closed_;
           case outcome::nothing: return closed_ || may_refuse_push(t, op);

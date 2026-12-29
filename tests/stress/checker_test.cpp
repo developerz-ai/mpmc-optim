@@ -197,4 +197,32 @@ TEST("slack: near ties between threads are concurrent, distant ones are not") {
   MPMC_CHECK(legal(4, ts, contract::not_ready, 5));
 }
 
+// 30 pushes that all overlap went in in one of 9 * 10^19 orders. The pops say which: the checker must
+// use that instead of trying the orders, or it gives up on a history like this one.
+TEST("many overlapping pushes: decided by the order of the pops") {
+  constexpr std::uint32_t producers = 6;
+  constexpr std::uint32_t each = 5;
+  const auto history_with = [](std::uint32_t first, std::uint32_t second) {
+    threads ts(producers + 1);
+    std::vector<std::uint32_t> popped;
+    for (std::uint32_t k = 0; k < each; ++k) {
+      for (std::uint32_t t = 0; t < producers; ++t) {
+        ts[t].push_back(push(k, 100 + k, {t * 100 + k}));
+        popped.push_back((producers - 1 - t) * 100 + k);
+      }
+    }
+    std::swap(popped[first], popped[second]);
+    std::uint64_t now = 1000;
+    for (const std::uint32_t e : popped) {
+      ts.back().push_back(pop(now, now + 1, {e}));
+      now += 2;
+    }
+    return ts;
+  };
+  MPMC_CHECK(legal(64, history_with(0, 0)));
+  MPMC_CHECK(legal(64, history_with(0, 1)));           // two producers' elements
+  MPMC_CHECK(!legal(64, history_with(0, producers)));  // one producer's, swapped
+  MPMC_CHECK(!legal(64, history_with(3 * producers, 4 * producers)));
+}
+
 }  // namespace

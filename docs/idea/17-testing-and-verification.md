@@ -277,7 +277,7 @@ A model checker is not a substitute for stress: it verifies the program you wrot
 
 ## Linearizability
 
-Shipped: [`tests/stress/linearize.hpp`](../../tests/stress/linearize.hpp), Wing-Gong with Lowe's state cache for a bounded closable FIFO. Its one licence over a strict queue, "not ready": `empty` while the push of the oldest element is in flight, `full` while the pop that frees the needed slot is in flight.
+Shipped: [`tests/stress/linearize.hpp`](../../tests/stress/linearize.hpp), Wing-Gong with Lowe's state cache for a bounded closable FIFO. The pops of a history say in which order the elements went in, so an order of overlapping pushes that contradicts them is dropped at the push. Without that rule the checker gave up on a history of 5 threads in CI; with it the largest of 900,000 random histories took 2,178 states, and both versions agreed wherever the old one decided (2026-12-29). An undecided history fails the test and is printed. Its one licence over a strict queue, "not ready": `empty` while the push of the oldest element is in flight, `full` while the pop that frees the needed slot is in flight.
 
 - Definition: [Herlihy and Wing 1990](https://doi.org/10.1145/78969.78972). General checkers: Wing-Gong search ([1993](https://doi.org/10.1006/jpdc.1993.1015)), improved by [Lowe 2017](https://doi.org/10.1002/cpe.3928); tools [Porcupine](https://github.com/anishathalye/porcupine) (Go), [Lincheck](https://github.com/JetBrains/lincheck) (JVM). They take a timestamped history, so C++ can log and check offline.
 - General checking is exponential in the worst case. Keep histories short (under about 20 operations per thread, hypothesis) and many.
