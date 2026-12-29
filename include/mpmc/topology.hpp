@@ -199,9 +199,13 @@ class file_text {
   explicit file_text(const path_text& path) noexcept {
     if (path.c_str() == nullptr) return;
 #if defined(_MSC_VER)
-#pragma warning(suppress : 4996)  // an error under /sdl, which a new Visual Studio project sets
+#pragma warning(push)
+#pragma warning(disable : 4996)  // an error under /sdl, which a new Visual Studio project sets
 #endif
     std::FILE* const file = std::fopen(path.c_str(), "r");
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
     if (file == nullptr) return;
     size_ = std::fread(text_.data(), 1, text_.size(), file);
     if (size_ == text_.size() || std::ferror(file) != 0) size_ = 0;
