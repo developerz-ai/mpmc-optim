@@ -26,6 +26,10 @@
 
 namespace mc {
 
+// The seq_cst operations of one execution that are put in order. With more of them nothing is
+// refused, and a failure may be one that C++ forbids (limits_test.cpp).
+inline constexpr int most_ordered = 512;
+
 // False when the seq_cst operations can have no total order because of the event at `start`.
 // Only that event is checked: an edge leaves an event only towards what was there before it, so a
 // new event closes a cycle only through itself.
@@ -36,13 +40,13 @@ namespace mc {
     std::int16_t coherence;  // writes and reads of one location, ordered. Equal: unordered
     std::uint8_t thread, index, last;
   };
-  std::array<node, 128> nodes;
+  std::array<node, most_ordered> nodes;
   int n = 0;
   int first = -1;
   for (int i = 0; i < g.size(); ++i) {
     const event& e = g.at(i);
     if (!e.seq_cst()) continue;
-    if (n == static_cast<int>(nodes.size())) return true;  // too large to check: allow more
+    if (n == most_ordered) return true;
     if (i == start) first = n;
     const bool read = e.what == kind::read;
     const int coherence = read ? 2 * g.at(e.source).rank + 1 : 2 * e.rank;
@@ -60,11 +64,12 @@ namespace mc {
     return (a.thread == b.thread && a.index < b.index) || b.before.covers(a.thread, a.last + 1) ||
            (a.location == b.location && a.coherence < b.coherence);
   };
-  std::array<bool, 128> reached{};
-  std::array<std::uint8_t, 128> queue;
+  std::array<bool, most_ordered> reached;
+  std::fill_n(reached.begin(), n, false);
+  std::array<std::uint16_t, most_ordered> queue;
   int head = 0;
   int tail = 0;
-  queue[static_cast<std::size_t>(tail++)] = static_cast<std::uint8_t>(first);
+  queue[static_cast<std::size_t>(tail++)] = static_cast<std::uint16_t>(first);
   while (head < tail) {
     const node& a = nodes[queue[static_cast<std::size_t>(head++)]];
     for (int i = 0; i < n; ++i) {
@@ -72,7 +77,7 @@ namespace mc {
         continue;
       if (i == first) return false;
       reached[static_cast<std::size_t>(i)] = true;
-      queue[static_cast<std::size_t>(tail++)] = static_cast<std::uint8_t>(i);
+      queue[static_cast<std::size_t>(tail++)] = static_cast<std::uint16_t>(i);
     }
   }
   return true;

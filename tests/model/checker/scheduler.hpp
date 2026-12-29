@@ -250,10 +250,12 @@ class scheduler {
     return t.stage != 0 && t.executed == 0;
   }
   // A thread of a later stage that starts now, or -1. All threads of one stage start together,
-  // before any of them does anything else, so that they start from the same past.
+  // before any of them does anything else, so that they start from the same past. None starts in a
+  // run that mc::assume has dropped: a thread stands still in it that neither sleeps nor has ended.
   int next_to_start() noexcept {
     int next = -1;
     for (const thread& t : threads()) {
+      if (t.state == waiting::refused) return -1;
       if (not_started(t) &&
           (next < 0 || t.stage < threads_[static_cast<std::size_t>(next)].stage)) {
         next = t.id;

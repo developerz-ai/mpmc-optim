@@ -302,6 +302,18 @@ inline const elastic_shape woken_by_pop{1, 1, "u", {"B", "o"}};
 inline const elastic_shape woken_by_retire{1, 2, "uu", {"B", "oo"}};
 // Both pushes fit and nobody pops: one producer takes the last spare, the other finds none.
 inline const elastic_shape woken_by_link{2, 2, "uu", {"B", "B"}};
+// A producer takes a spare that it does not need after all, because a slot came free or another
+// one linked first, and puts it back beside a sleeper. Without the notify that follows, nobody
+// sleeps too long either. That producer P pushes again and does not say `full`, as the spare is
+// there. So it takes a slot, which a pop or a link made free after the sleeper had seen none, and
+// whose notify woke somebody, W:
+//   - after the spare was back: W finds it.
+//   - before: W takes the slot, and then P does not. Or W finds that P has it: W's load of the
+//     tail follows P's in the order of the seq_cst operations, and P's follows the put, so W finds
+//     the spare. Or W took an earlier slot: what it looks at before it leaves (push_actionable)
+//     shows it one of the two, and it passes the wake on.
+inline const std::vector<elastic_shape> spare_not_needed{{1, 2, "u", {"oB", "u"}},
+                                                         {2, 3, "uu", {"B", "B"}}};
 // The head segment is drained and no consumer comes back to move the head off it.
 inline const elastic_shape drained_head_is_room{1, 2, "uu", {"o", "B"}};
 inline const elastic_shape woken_by_close{1, 2, "u", {"PP", "c"}};

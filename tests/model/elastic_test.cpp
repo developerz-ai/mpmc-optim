@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "model/elastic_programs.hpp"
+#include "model/elastic_wake_programs.hpp"
 #include "model/report.hpp"
 #include "support/check.hpp"
 
@@ -125,6 +126,13 @@ TEST("elastic, parking: a producer waits for room or for a segment") {
 // half a minute: run by hand, not here.
 TEST("elastic: a spare whose last consumer has not left is not taken") {
   prove_all<plain>({spare_not_ready});
+}
+
+// A producer that takes nothing in the end had a spare in its hands meanwhile. The pool is the
+// shipped one: what is watched is its answer, to drop the executions in which that producer does
+// find a segment.
+TEST("elastic, parking: a spare that was set aside, and is ready when it is put back") {
+  prove("3 x 1: a spare set aside", spare_set_aside<watched<false>>(), with_an_oracle());
 }
 
 TEST("elastic, parking: close reaches a sleeper on either side") {

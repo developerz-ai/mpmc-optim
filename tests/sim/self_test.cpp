@@ -67,10 +67,10 @@ TEST("sim: elastic, each notify after room is needed") {
   static constexpr std::string_view reserving[] = {"B", "r"};
   is_needed<room::reserved>({"reserve_segments; 1 x 2, one inside: B r", 1, 2, 1, reserving, true},
                             1'000);
-  // room::returned has no such calls, among those of up to seven threads that were tried. The
-  // thread that puts the spare back tries its push again. Whatever room it finds instead of
-  // that spare comes with a notify of its own, which reaches the sleeper after the spare is
-  // back, or while the room is still free.
+  // room::returned is two notifies, and no schedule of this machine needs either. After a spare
+  // that was taken and not used, no execution at all does: tests/model/elastic_programs.hpp,
+  // spare_not_needed. After one that was set aside, only a weak-memory execution does: the model
+  // checker finds it, tests/model/elastic_wake_programs.hpp.
 }
 
 // --- The judge, on histories written by hand ------------------------------------------------------

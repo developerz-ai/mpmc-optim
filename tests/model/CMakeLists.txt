@@ -21,7 +21,7 @@ function(mpmc_add_model_test name)
 endfunction()
 
 # The checker. What it says about the library is worth as much as these.
-mpmc_add_model_test(model_litmus SOURCES litmus_test.cpp LABELS model)
+mpmc_add_model_test(model_litmus SOURCES litmus_test.cpp limits_test.cpp LABELS model)
 mpmc_add_model_test(model_detection SOURCES detection_test.cpp LABELS model)
 mpmc_add_model_test(model_differential SOURCES differential_test.cpp LABELS model TIMEOUT 300)
 

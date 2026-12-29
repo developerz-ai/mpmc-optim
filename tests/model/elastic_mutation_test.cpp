@@ -11,6 +11,7 @@
 #include "model/checker/checker.hpp"
 #include "model/elastic_mutants.hpp"
 #include "model/elastic_programs.hpp"
+#include "model/elastic_wake_programs.hpp"
 #include "support/check.hpp"
 
 namespace {
@@ -24,9 +25,9 @@ class hunt {
 
  public:
   template <class Body>
-  void with(const std::string& program, const Body& body) {
+  void with(const std::string& program, const Body& body, const mc::options& opts = {}) {
     if (caught()) return;
-    const mc::result r = mc::check(body);
+    const mc::result r = mc::check(body, opts);
     executions_ += r.executions;
     if (r.ok()) return;
     caught_by_ = std::string(mc::to_string(r.why)) + " (" + r.message + ") in \"" + program + "\"";
@@ -39,6 +40,12 @@ class hunt {
                 caught() ? caught_by_.c_str() : "SURVIVED",
                 static_cast<unsigned long long>(executions_));
     return MPMC_CHECK(caught());
+  }
+  // For a step that is not needed. When a program catches it after all, the reason is out of date.
+  void must_survive(const std::string& mutant, const char* reason) const {
+    std::printf("  %-22s not caught in %llu executions, not needed: %s\n", mutant.c_str(),
+                static_cast<unsigned long long>(executions_), reason);
+    if (!MPMC_CHECK(!caught())) std::printf("  %s\n", caught_by_.c_str());
   }
 };
 
@@ -149,8 +156,19 @@ TEST("elastic in a parking queue: room without a notify") {
   run<silent<detail::room::linked>>(link, woken_by_link);
   link.must_be_caught("silent after a link");
 
-  // The other three (a retire, a spare that came back, reserve_segments) need more threads than
-  // a program here can have: tests/sim/sim_test.cpp says what finds each.
+  hunt aside;
+  aside.with("3 x 1: a spare set aside", spare_set_aside<watched<true>>(), with_an_oracle());
+  aside.must_be_caught("silent after set aside");
+
+  hunt unused;
+  for (const elastic_shape& s : spare_not_needed) run<silent<detail::room::returned>>(unused, s);
+  unused.must_survive(
+      "silent after a return",
+      "the producer that puts the spare back pushes again, and a sleeper that finds the room it "
+      "took finds the spare too (elastic_programs.hpp)");
+
+  // The other two (a retire, reserve_segments) need more threads than a program here can have:
+  // tests/sim/self_test.cpp.
 }
 
 }  // namespace
