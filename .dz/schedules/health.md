@@ -20,3 +20,4 @@ announces.
 - `bugs-idle`: an open `bug` issue with a reproducer, a failing interleaving or a sanitizer report, and no linked pull request for 14 days. A finding carries the issue URL and the test that should fail first.
 - `dated-claims`: a line in `docs/idea/` or `README.md` dated `As of` more than six months ago whose claim the current headers, `CMakePresets.json` or `.github/workflows/` now contradict. A finding quotes both lines. Age alone is not a finding.
 - `questions-settled`: a row in `docs/idea/23-open-questions.md` that the code has already decided. A finding names the row, the header line that decides it and the doc that should own the answer.
+- `benchmarks`: compare `docs/benchmarks.md` with the newest `bench.yml` run of `main` that is younger than the page (start none: this brief is read-only). A finding names a cell whose win or loss turned around on every machine of one architecture, with the run URL. No such run: no finding.

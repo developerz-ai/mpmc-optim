@@ -8,6 +8,9 @@ Review only. A clean review is a valid result. Ignore the author's summary: the 
 
 Rubric: `.dz/maintainer/reviewer.md` (what to reject, severity, what never to flag). Read every changed file whole, plus the code on the other end of each changed edge.
 
+## A queue change
+A green gate shows only what its programs reach. Write attack programs against the headers or the C library, in a folder of your own outside the tree: refused and bulk calls, `close()` between steps, two library versions in one process. For each test that claims to guard something, ask which program reaches that state.
+
 ## Drop any finding that fails one
 1. It cites `file:line`.
 2. It names the trigger: the interleaving, input or platform, then the invariant that breaks.

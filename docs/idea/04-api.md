@@ -2,7 +2,7 @@
 
 **Three class templates with one set of operation names, policies in the type, every operation `noexcept`, failure reported in the return value. No hot path allocates, except a push that grows an `elastic_queue`.** Names follow P0260 where the semantics match, so a later move to `std` is a rename.
 
-Signatures are the headers: [`queue.hpp`](../../include/mpmc/queue.hpp), [`sharded_queue.hpp`](../../include/mpmc/sharded_queue.hpp), [`elastic_queue.hpp`](../../include/mpmc/elastic_queue.hpp), [`topology.hpp`](../../include/mpmc/topology.hpp), [`policy.hpp`](../../include/mpmc/policy.hpp), [`handle.hpp`](../../include/mpmc/handle.hpp), [`stats.hpp`](../../include/mpmc/stats.hpp), [`status.hpp`](../../include/mpmc/status.hpp), [`concepts.hpp`](../../include/mpmc/concepts.hpp); one include: `<mpmc/mpmc.hpp>`. This doc owns the contract and the reasons. The C interface wraps `queue` with its default progress only: [27-c-abi.md](27-c-abi.md).
+Signatures are the headers: [`queue.hpp`](../../include/mpmc/queue.hpp), [`sharded_queue.hpp`](../../include/mpmc/sharded_queue.hpp), [`elastic_queue.hpp`](../../include/mpmc/elastic_queue.hpp), [`topology.hpp`](../../include/mpmc/topology.hpp), [`policy.hpp`](../../include/mpmc/policy.hpp), [`handle.hpp`](../../include/mpmc/handle.hpp), [`stats.hpp`](../../include/mpmc/stats.hpp), [`status.hpp`](../../include/mpmc/status.hpp), [`concepts.hpp`](../../include/mpmc/concepts.hpp); one include: `<mpmc/mpmc.hpp>`. This doc owns the contract and the reasons. The C interface wraps all of them: [27-c-abi.md](27-c-abi.md).
 
 ```cpp
 // check: run
@@ -39,7 +39,7 @@ Start with `queue`. Move when its row below does not fit. Algorithms and proofs:
 | Allocates | constructor | constructor | constructor, a push that grows, `reserve_segments()` | constructor |
 | Calls are made on | queue or handle | queue or handle | queue or handle | handles only |
 
-Shared atomic RMWs for one push and one pop: 1 + 1, and 6 + 4 with `lock_free` ([03-algorithms.md](03-algorithms.md#c-scq-lock-free-bounded-ring-shipped-as-policylock_free)). No throughput figure exists for any of them ([23-open-questions.md](23-open-questions.md)).
+Shared atomic RMWs for one push and one pop: 1 + 1, and 6 + 4 with `lock_free` ([03-algorithms.md](03-algorithms.md#c-scq-lock-free-bounded-ring-shipped-as-policylock_free)). Measured throughput and latency, on machines with 4 CPUs only: [benchmarks.md](../benchmarks.md#every-queue).
 
 ## Rules
 

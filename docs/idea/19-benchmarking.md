@@ -282,6 +282,8 @@ command:     <the one command that reruns this>
 
 ## Regression gates in CI
 
+Of these, only the layout asserts are built (As of 2026-12): CI runs no benchmark.
+
 | Gate | Signal | Where | Catches | Misses |
 |---|---|---|---|---|
 | Instruction count | `perf stat -e instructions:u -x, -- ./micro` or `valgrind --tool=cachegrind` ([16-sanitizers-and-valgrind.md](16-sanitizers-and-valgrind.md)) | Every PR | Lost inlining, extra branches, accidental copies on the uncontended path | Everything about coherence: the cost that matters most for MPMC |

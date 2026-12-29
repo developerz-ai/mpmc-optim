@@ -17,6 +17,9 @@ Data first, then code. The honest answer is often "not here".
 5. Rerun the tests: a faster ring that lost an ordering is a bug.
 
 ## Rules
+- Rival designs are handed over as candidate header directories and measured against each other on the same runner.
+- A faster refusal (`full`, `empty`) can cost throughput ([03](../../docs/idea/03-algorithms.md)): measure 1x1 throughput with it.
+- Machines differ: read every machine and the single runs before a decision.
 - Order of remedies: fewer contended lines, batching, SWAR, compiler vectorisation, intrinsics.
 - SIMD does nothing for a contended RMW. A vector load that can race with an atomic store is undefined behaviour: snapshot first, or do not vectorise.
 - Keep a scalar path and test both for equal results on random and edge-sized input.

@@ -2,7 +2,7 @@
 
 **The fastest MPMC queue you can prove correct, plus the notes that let anyone rebuild it.** C++23, header-only core, every memory ordering justified, every performance claim reproducible.
 
-Status: the bounded queue is implemented (v0.1.0); v0.2.0 adds a lock-free core, a sharded and an elastic queue ([22-roadmap.md](22-roadmap.md)). Every performance number here is a target: nothing is benchmarked yet.
+Status: [22-roadmap.md](22-roadmap.md). Numbers in this doc are targets; what was measured, on machines with 4 CPUs only, is in [benchmarks.md](../benchmarks.md).
 
 ## Problem
 

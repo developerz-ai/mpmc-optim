@@ -18,7 +18,7 @@ One topic per file. One owning doc per fact; everywhere else links to it. The qu
 |---|---|
 | [03-algorithms.md](03-algorithms.md) | Shipped and candidate algorithms: slot protocol, proofs, trade-offs |
 | [04-api.md](04-api.md) | Public API, concepts, error and close semantics, batching |
-| [27-c-abi.md](27-c-abi.md) | C interface: contract decisions, size classes, linking, ABI promise |
+| [27-c-abi.md](27-c-abi.md) | C interface: contract decisions, kinds, ends, size classes, linking, ABI promise |
 | [05-memory-model.md](05-memory-model.md) | C++ atomics, orderings, fences, per-operation justification |
 | [06-progress-and-reclamation.md](06-progress-and-reclamation.md) | Progress guarantees, ABA, reclamation |
 | [07-waiting.md](07-waiting.md) | Spin, backoff, park, futex, eventcount |
