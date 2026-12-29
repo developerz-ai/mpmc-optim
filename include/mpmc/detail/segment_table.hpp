@@ -105,7 +105,10 @@ class segment_table {
   }
 
   // Of an index that a ref names: its entry was set before the ref was published.
-  [[nodiscard]] Segment* operator[](std::size_t index) const noexcept {
+  [[nodiscard]] MPMC_ALWAYS_INLINE Segment* operator[](std::size_t index) const noexcept {
+    // Every push and pop comes through here: one load, not two that wait for each other.
+    if (index < first_size) [[likely]]
+      return first_[index].load(orders::directory_entry);
     const place p = where(index);
     return buckets_[p.bucket].load(orders::directory_entry)[p.offset].load(orders::directory_entry);
   }

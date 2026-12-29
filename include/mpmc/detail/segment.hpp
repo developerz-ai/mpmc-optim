@@ -1,5 +1,5 @@
-// One segment of an elastic queue: the sequence ring (ring.hpp), the word that links it to its
-// successor, and the two things a ring that is reused needs on top.
+// One segment of an elastic queue: a ring with a successor, whose claims are made under a guard
+// (guarded_ring.hpp), and what it takes to use that ring again.
 //
 // Tenure. A segment is never freed, only reused; each use is a tenure. Threads keep refs to
 // segments across a reuse, and nothing stops them from looking. What they must not do is claim:
@@ -23,11 +23,11 @@
 //   Counters only go up: reopen() skips one ticket, so no counter word of one tenure is a counter
 //   word of another, and a compare-exchange on a word read in an older tenure fails for ever.
 //
-// Leaving the chain. `drained` means every ticket was claimed by a consumer, not that every
-// consumer has left its slot. A segment is reused, and its pages are given back, only once each
-// slot was seen free: settle() and ready() count the slots that are not yet. A discarded segment
-// is reopened one lap further on, with every sequence rewritten: nothing depends on what the
-// pages read as in between.
+// Leaving the chain. A segment that is drained has had every ticket claimed by a consumer; some of
+// those consumers may still be in their slots. It is reused, and its pages are given back, only once
+// each slot was seen free: settle() and ready() count the slots that are not yet. A discarded
+// segment is reopened one lap further on, with every sequence rewritten. In between a consumer with
+// an old head ref may read a sequence there: what that rests on is in reclaim.hpp.
 #pragma once
 
 #include <algorithm>
@@ -35,12 +35,10 @@
 #include <cstdint>
 
 #include "../concepts.hpp"
-#include "backoff.hpp"
 #include "config.hpp"
 #include "elastic_orders.hpp"
-#include "layout.hpp"
+#include "guarded_ring.hpp"
 #include "reclaim.hpp"
-#include "ring.hpp"
 #include "segment_ref.hpp"
 #include "ticket.hpp"
 
@@ -75,129 +73,23 @@ struct ring_access {
   }
 };
 
-// What a guarded operation found. `stale`: the queue's ref has moved, nothing was touched.
-enum class found : std::uint8_t { ok, not_ready, closed, stale };
-struct batch {
-  std::size_t count;
-  found why;  // of the attempt that ended the batch; ok when count is not 0
-};
-
 template <element T, class Cfg>
-class segment {
+class segment : public guarded_ring<T, Cfg, ring_access> {
+  using base = guarded_ring<T, Cfg, ring_access>;
   using backend = typename Cfg::backend;
   using orders = typename elastic_orders_of<Cfg>::type;
   using slot_orders = typename Cfg::orders;
-  using ring_type = ring<T, Cfg>;
   using word = ticket::word;
-  using link = typename backend::template atomic<ref::word>;
 
  public:
-  using cell = typename ring_type::cell;
-
   // Open, in its first tenure (generation 0), with no successor. Throws what the ring throws.
-  segment(std::size_t capacity, const typename Cfg::allocator& a, first_lap start)
-      : ring_(capacity, a, start) {}
+  using base::base;
 
   // Its place in the directory, fixed by its creator before any ref names it.
   void set_index(std::size_t index) noexcept { index_ = index; }
   [[nodiscard]] std::size_t index() const noexcept { return index_; }
   [[nodiscard]] std::size_t capacity() const noexcept { return ring_.capacity(); }
   [[nodiscard]] std::size_t size_approx() const noexcept { return ring_.size_approx(); }
-
-  // `current()` is the guard: true while the queue's tail ref is the one the caller came by.
-  // `build(cell&)` constructs exactly one element, and runs iff the result is ok.
-  template <class Guard, class Build>
-  MPMC_ALWAYS_INLINE found push(Guard&& current, Build&& build) noexcept {
-    const auto at = ring_access::where(ring_);
-    for (claim_backoff<backend> pause;; pause()) {
-      // tail_observe: pairs with tenure_publish and with the ring's close_publish.
-      word w = ring_access::tail(ring_).load(orders::tail_observe);
-      if (!current()) return found::stale;
-      if (ticket::is_closed(w)) return found::closed;
-      const std::int64_t d = at.distance_to_empty(w);
-      if (d < 0) return found::not_ready;
-      if (d > 0) continue;
-      const word mine = w;
-      if (claim_tail(w, 1)) {
-        ring_access::fill(ring_, at, mine, build);
-        return found::ok;
-      }
-    }
-  }
-
-  // `current()`: true while the queue's head ref is the one the caller came by. `take(T&)` runs
-  // iff the result is ok. `closed`: closed and drained, exact, as the ring's.
-  template <class Guard, class Take>
-  MPMC_ALWAYS_INLINE found pop(Guard&& current, Take&& take) noexcept {
-    const auto at = ring_access::where(ring_);
-    for (claim_backoff<backend> pause;; pause()) {
-      // head_observe: pairs with tenure_publish.
-      word h = ring_access::head(ring_).load(orders::head_observe);
-      if (!current()) return found::stale;
-      const std::int64_t d = at.distance_to_full(h);
-      if (d < 0) return nothing_at(h, current);
-      if (d > 0) continue;
-      const word mine = h;
-      if (ring_access::claim_head(ring_, h, 1)) {
-        ring_access::drain(ring_, at, mine, take);
-        return found::ok;
-      }
-    }
-  }
-
-  // `build(cell&, i)`, i ascending from 0: the run of free slots at the tail, up to `max`, with
-  // one claim.
-  template <class Guard, class Build>
-  batch push_n(Guard&& current, std::size_t max, Build&& build) noexcept {
-    const auto at = ring_access::where(ring_);
-    max = std::min(max, at.map.capacity());
-    for (claim_backoff<backend> pause;; pause()) {
-      word w = ring_access::tail(ring_).load(orders::tail_observe);
-      if (!current()) return {0, found::stale};
-      if (ticket::is_closed(w)) return {0, found::closed};
-      std::size_t n = 0;
-      std::int64_t d = 0;
-      while (n < max && (d = at.distance_to_empty(ticket::advance(w, n))) == 0) ++n;
-      if (n == 0) {
-        if (d < 0) return {0, found::not_ready};
-        continue;
-      }
-      const word first = w;
-      if (claim_tail(w, n)) {
-        for (std::size_t i = 0; i < n; ++i) {
-          ring_access::fill(ring_, at, ticket::advance(first, i),
-                            [&](cell& c) noexcept { build(c, i); });
-        }
-        return {n, found::ok};
-      }
-    }
-  }
-
-  // `take(T&, i)`, i ascending from 0: the mirror of push_n.
-  template <class Guard, class Take>
-  batch pop_n(Guard&& current, std::size_t max, Take&& take) noexcept {
-    const auto at = ring_access::where(ring_);
-    max = std::min(max, at.map.capacity());
-    for (claim_backoff<backend> pause;; pause()) {
-      word h = ring_access::head(ring_).load(orders::head_observe);
-      if (!current()) return {0, found::stale};
-      std::size_t n = 0;
-      std::int64_t d = 0;
-      while (n < max && (d = at.distance_to_full(ticket::advance(h, n))) == 0) ++n;
-      if (n == 0) {
-        if (d < 0) return {0, nothing_at(h, current)};
-        continue;
-      }
-      const word first = h;
-      if (ring_access::claim_head(ring_, h, n)) {
-        for (std::size_t i = 0; i < n; ++i) {
-          ring_access::drain(ring_, at, ticket::advance(first, i),
-                             [&](T& v) noexcept { take(v, i); });
-        }
-        return {n, found::ok};
-      }
-    }
-  }
 
   // What a push or a pop started now would find, with the loads it would make. `ok` may be
   // wrong towards a spare wake, as the ring's push_actionable.
@@ -236,15 +128,6 @@ class segment {
     }
   }
 
-  // The successor: null, a ref or end, each tagged (segment_ref.hpp).
-  [[nodiscard]] ref::word next() const noexcept { return next_.value.load(orders::chain_load); }
-  // True when `next` went from the null of `generation` to `to`: a link, or the queue's close.
-  [[nodiscard]] bool set_next(ref::word generation, ref::word to) noexcept {
-    ref::word expected = ref::null(generation);
-    return next_.value.compare_exchange_strong(expected, to, orders::chain_publish,
-                                               orders::chain_retry);
-  }
-
   // --- Owner only: the thread that holds the segment off the chain and off the spare stack. ---
 
   [[nodiscard]] ref::word generation() const noexcept { return tenure_.load(orders::owned); }
@@ -262,7 +145,8 @@ class segment {
   [[nodiscard]] std::size_t held_among(std::size_t from) const noexcept {
     if (from == 0) return 0;
     const auto at = ring_access::where(ring_);
-    const word last = ticket::without_closed(ring_access::tail(ring_).load(orders::owned));
+    // spare_observe: pairs with tenure_publish of a later tenure.
+    const word last = ticket::without_closed(ring_access::tail(ring_).load(orders::spare_observe));
     // The slot that ticket last + i will use is free when it is empty for that ticket.
     // push_observe pairs with the pop_release of the consumer that leaves it, which its notify
     // follows: a parked producer's recheck that still finds it held is woken by that consumer.
@@ -332,53 +216,23 @@ class segment {
     }
   }
 
-  // Closed, and every ticket was claimed by a consumer: for good, within one tenure. Never a
-  // wait for another thread: a head word that is behind its slot is loaded again, once it has
-  // been seen to move. The slot was read after the claim that moved the head, so the second
-  // load sees that claim. A word that stays behind is a segment that its owner is in the middle
-  // of reopening: the answer is false.
+  // Closed, and the consumer of the last ticket has left its slot. Tickets are claimed in order,
+  // so every one was: for good, within one tenure. Two loads and no wait. The head counter is not
+  // one of them: a refused push asks this, and would take that line from the consumers each time.
+  // A segment closed with no element in its tenure is drained: its last ticket is one that was
+  // released before the tenure began.
   [[nodiscard]] bool drained() const noexcept {
-    const auto at = ring_access::where(ring_);
-    word h = ring_access::head(ring_).load(orders::head_observe);
-    for (;;) {
-      const std::int64_t d = at.distance_to_full(h);
-      if (d < 0) return ring_access::drained_at(ring_, h);
-      if (d == 0) return false;
-      const word again = ring_access::head(ring_).load(orders::head_observe);
-      if (again == h) return false;
-      h = again;
-    }
-  }
-
-  // Claims n tickets from `guess`, as the ring's own claim, with one difference: a single
-  // producer stores with single_claim, because consumers read the tail of a segment for the
-  // edge of its tenure (nothing_at). Nobody reads the head for that: it stays the ring's.
-  MPMC_ALWAYS_INLINE bool claim_tail(word& guess, std::size_t n) noexcept {
-    if constexpr (Cfg::single_producer) {
-      ring_access::tail(ring_).store(ticket::advance(guess, n), orders::single_claim);
-      return true;
-    } else {
-      return ring_access::claim_tail(ring_, guess, n);
-    }
-  }
-
-  // The slot of the head ticket `h` was seen not full: the answer of a pop. The ring's own
-  // answer leans on a closed tail being frozen. Here it is frozen for one tenure, so the ref
-  // is looked at once more after the tail: unchanged, both reads were of the caller's tenure.
-  template <class Guard>
-  [[nodiscard]] found nothing_at(word h, Guard& current) const noexcept {
-    const bool drained = ring_access::drained_at(ring_, h);
-    if (!current()) return found::stale;
-    return drained ? found::closed : found::not_ready;
+    const word w = ring_access::tail(ring_).load(orders::tail_observe);
+    if (!ticket::is_closed(w)) return false;
+    const word last = ticket::previous(ticket::without_closed(w));
+    return ring_access::where(ring_).distance_to_full(last) > 0;
   }
 
  protected:  // not private: a test derives a segment with one step left out
   using owned_word = typename backend::template atomic<ref::word>;
 
-  ring_type ring_;
-  // Read by a producer that found the ring closed and by a consumer that found it drained;
-  // written once per tenure.
-  block_of<link> next_{};
+  using base::next_;
+  using base::ring_;
   owned_word tenure_{};
   owned_word spare_{};
   owned_word discarded_{};

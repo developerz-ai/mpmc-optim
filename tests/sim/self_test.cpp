@@ -68,9 +68,9 @@ TEST("sim: elastic, each notify after room is needed") {
   is_needed<room::reserved>({"reserve_segments; 1 x 2, one inside: B r", 1, 2, 1, reserving, true},
                             1'000);
   // room::returned is two notifies, and no schedule of this machine needs either. After a spare
-  // that was taken and not used, no execution at all does: tests/model/elastic_programs.hpp,
-  // spare_not_needed. After one that was set aside, only a weak-memory execution does: the model
-  // checker finds it, tests/model/elastic_wake_programs.hpp.
+  // that was taken and not used no program does: tests/model/elastic_programs.hpp, spare_not_needed.
+  // After one that was set aside only a weak-memory execution does: the model checker finds it,
+  // tests/model/elastic_wake_programs.hpp.
 }
 
 // --- The judge, on histories written by hand ------------------------------------------------------

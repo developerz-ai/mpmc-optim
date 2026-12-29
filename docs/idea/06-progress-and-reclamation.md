@@ -191,6 +191,6 @@ Standard library, C++26: hazard pointers ([P2530R3](https://wg21.link/p2530r3), 
 | An idle handle pins nothing; no thread has to announce itself | A late thread can still look at a reused segment, so every claim is guarded by a second look at the ref |
 | A reused segment needs no allocation | A generation wraps after 2^40 tenures (argued, not checked: `segment_ref.hpp`) |
 
-Pages are not the same as segments. When a segment retires, the idle spare below it gives its slot pages back (`MADV_DONTNEED`), if its allocator maps them: the default allocator for slot arrays of 1 MiB and more, `memory::mapped_allocator` without prefault or hugetlb pages. The spare used next stays warm. Rules: [`detail/reclaim.hpp`](../../include/mpmc/detail/reclaim.hpp).
+Pages are not the same as segments. When a segment retires, the idle spare below it gives its slot pages back (`MADV_DONTNEED`), if its allocator maps them: the default allocator for slot arrays of 1 MiB and more, `memory::mapped_allocator` without prefault or hugetlb pages. The spare used next stays warm. Rules: [`detail/reclaim.hpp`](../../include/mpmc/detail/reclaim.hpp). A consumer with an old ref may still read such a page: that this is harmless rests on an assumption about the system, not on C++ ([23-open-questions.md](23-open-questions.md)).
 
 The alternatives in the scheme table above would return memory, at a cost on every segment change and a dependency on threads making progress or announcing it. folly `UnboundedQueue` takes hazard pointers ([02-prior-art.md](02-prior-art.md)).

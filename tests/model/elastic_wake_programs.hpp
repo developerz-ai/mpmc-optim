@@ -1,7 +1,8 @@
-// One wake of the elastic queue, by the program that needs it: the notify for a spare that a
-// producer set aside, not ready, and found ready when it put it back (segment_pool.hpp,
-// take_ready). It matters only where that producer then gives up. One that goes on takes a
-// segment, and the notify that follows the link or the return reaches the same sleeper.
+// Two wakes of the elastic queue. The second is spare_returned() below, which shows that its notify
+// is not needed. The first, by the program that needs it: the notify for a spare that a producer set aside, not ready, and found ready
+// when it put it back (segment_pool.hpp, take_ready). It matters only where that producer then
+// gives up. One that goes on takes a segment, and the notify that follows the link or the return
+// reaches the same sleeper.
 //
 //   consumer   is in the slot of the first segment, which has left the chain: a spare, not ready
 //   gives_up   sees a ready spare below that one, takes the one above off the stack, and finds
@@ -156,6 +157,54 @@ auto spare_set_aside() {
                       "a producer sleeps while a push goes in: a lost wake");
         },
         2);
+  };
+}
+// The notify after a spare that was taken and put back unused, as a slot came free meanwhile.
+// The sleeper is a producer that had found no room, before the pop. In its recheck it loses the
+// claim of that slot to the producer that put the spare back, and goes on from the tail word that
+// the failed compare-exchange handed it. That is no seq_cst load, and it says something about the
+// spare stack only because the claim is a release: with one that is not, and no notify, the sleeper
+// sleeps on.
+template <class Cfg>
+auto spare_returned() {
+  return [](mc::program& p) {
+    struct scene {
+      elastic_state<Cfg> state{1, 2};
+      bool sleeps = false;
+    };
+    auto& s = p.make<scene>();
+    auto& q = s.state.q;
+    enum : int { sleeper, returns, oracle, setup };
+    const auto push = [&s, &q](int producer) {
+      const int number = s.state.pushes[static_cast<std::size_t>(producer)]++;
+      const status result = elastic_push(q, producer, number);
+      if (result == status::ok) {
+        s.state.sent[static_cast<std::size_t>(producer)].add(producer, number);
+      }
+      return result;
+    };
+    p.finally([&s] {
+      if (!s.sleeps) elastic_judge(s.state);
+    });
+    static_cast<void>(push(setup));
+    p.thread([&s, &q, push] {
+      static_cast<void>(elastic_pop(q, s.state.received[sleeper]));
+      no_tally none;
+      bool looked = false;  // the first attempt was before the pop
+      s.sleeps = true;
+      static_cast<void>(q.waiting.template await<side::producer>(
+          detail::no_limit{}, none,
+          [&]() noexcept { return std::exchange(looked, true) ? push(sleeper) : status::full; },
+          [&q]() noexcept { return q.chain.push_actionable(); }));
+      s.sleeps = false;
+    });
+    p.thread([push] { static_cast<void>(push(returns)); });
+    p.thread(
+        [&s, push] {
+          mc::require(!s.sleeps || push(oracle) != status::ok,
+                      "a producer sleeps while a push goes in: a lost wake");
+        },
+        1);
   };
 }
 // A producer may sleep where no room is left: the oracle tells which sleeper may not.

@@ -62,6 +62,7 @@ endif()
 mpmc_add_test(mpmc_unit_elastic SOURCES elastic_queue_test.cpp LABELS unit)
 mpmc_add_test(mpmc_unit_elastic_threads SOURCES elastic_threads_test.cpp LABELS unit stress
               PROCESSORS 4 TIMEOUT 300)
-mpmc_add_test(mpmc_unit_elastic_cost SOURCES elastic_cost_test.cpp LABELS unit)
+mpmc_add_test(mpmc_unit_elastic_cost SOURCES elastic_cost_test.cpp elastic_refusal_test.cpp
+              LABELS unit)
 mpmc_add_test(mpmc_unit_elastic_limit SOURCES elastic_limit_test.cpp LABELS unit stress
               PROCESSORS 4 TIMEOUT 300)

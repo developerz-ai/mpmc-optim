@@ -2,7 +2,7 @@
 
 **Count an operation in cache-line ownership transfers, not instructions.** An uncontended atomic RMW costs 8 to 23 cycles; the same RMW on a line another core just wrote costs 100 to 400. Everything else on this page is a second-order effect.
 
-Cycle counts are cited from public measurements with their hardware. Measured on this project's code: only [Failed polls](#failed-polls). As of 2026-12.
+Cycle counts are cited from public measurements with their hardware. Measured on this project's code: only [Failed polls](#failed-polls) and [After a lost claim](#after-a-lost-claim). As of 2026-12.
 
 Owned elsewhere: orderings and fences ([05-memory-model.md](05-memory-model.md)), layout, false sharing, destructive size and 4K aliasing ([09-cache-friendly-allocation.md](09-cache-friendly-allocation.md)), spin and park policy ([07-waiting.md](07-waiting.md)), sockets and CCXs ([13-numa-and-topology.md](13-numa-and-topology.md)), `perf c2c` and top-down ([20-profiling.md](20-profiling.md)).
 
@@ -75,6 +75,28 @@ The uncontended floor, from [uops.info `LOCK XADD m64, r64`](https://uops.info/h
 Modern single-socket figures in nanoseconds, by CAS ping-pong between two pinned cores ([nviennot/core-to-core-latency](https://github.com/nviennot/core-to-core-latency), README, medians): about 20 ns on small Intel desktop parts, 44 to 51 ns on Xeon servers, 17 to 24 ns inside an AMD CCX and 84 to 110 ns across CCXs, 4 to 10 ns between SMT siblings on x86. Cross-socket is 2 to 3 times the same-socket figure. Topology detail: [13-numa-and-topology.md](13-numa-and-topology.md).
 
 How it goes wrong: a benchmark thread that runs many consecutive operations keeps the line in M and reports the uncontended floor (the SOSP paper calls these "long runs" and inserts a pause to prevent them). Method: [19-benchmarking.md](19-benchmarking.md).
+
+## After a lost claim
+
+**Load the word, then pause, then try it.** A thread that lost a compare-exchange comes back with a word that is used up if the winner went on, loads the next and pauses again: it stays off the line while the winner makes a run of claims. Pause first and load after, and the loser comes back with a good word each time.
+
+`elastic_queue` did the second up to v0.2.0, its ring the first. v0.2.0 against now, M ops/s, median [min, max] of 5 processes:
+
+| Machine | 2x2, one segment of 1024 slots | 2x2, 33 segments of 32 | One thread, push then pop |
+|---|---|---|---|
+| EPYC 7763 (Zen 3) | 31.3 [24.6, 32.7], 50.7 [50.4, 51.1] | 18.1 [17.7, 18.3], 40.7 [38.2, 41.4] | 51.9 [50.6, 52.6], 60.2 [54.5, 61.1] |
+| EPYC 9V74 (Zen 4) | 36.1 [34.0, 38.0], 58.6 [58.0, 60.0] | 21.0 [20.8, 21.3], 52.0 [48.8, 55.0] | 64.9 [63.0, 65.4], 84.3 [76.0, 85.9] |
+| Neoverse V3 | 5.1 [3.9, 6.6], 9.1 [7.3, 10.2] | 4.7 [3.8, 5.6], 7.5 [7.1, 7.8] | 42.1 [42.1, 42.2], 39.6 [37.1, 39.8] |
+| Neoverse N2 | 6.8 [6.1, 8.2], 7.9 [6.0, 9.9] | 6.3 [5.9, 7.0], 6.1 [5.9, 6.4] | 36.9 [36.8, 36.9], 41.9 [40.7, 42.0] |
+
+GitHub runners (virtual machines, 4 CPUs; x86-64: 2 cores with SMT), 2026-12-29: `bench.ts --quick --baseline v0.2.0`, 8 B, capacity 1024, batch 1, `compact` layout, `no_wait` polled with one pause per failure, pinned, GCC 15.2 `-O3` (x86-64: `-march=x86-64-v3`), builds interleaved. The columns also hold the cheaper lookup and the read-only refusals of the same change. With those and the old retry, in other runs whose one-thread figures for v0.2.0 were the same: 2x2 with one segment 1.25 and 1.33 on Zen 4, no confirmed change on V3 and N2; with many, 1.74 and 1.77 on Zen 4, 1.29 on V3, none confirmed on N2.
+
+- Loses: one thread alone, on Neoverse. The old retry with the rest of the change gave 43.0 [43.0, 43.0] on V3 and 45.6 [45.6, 45.7] on N2, so the order costs about 8% on both. Against v0.2.0 it is 0.94 in each of 4 runs on V3, and 1.14 on N2, where the rest gives more. No confirmed cost on Zen 4. Cause unknown: an acquire order on the claim that succeeds and the order of the loads before it were suspected, and builds without the one (N2) and the other (V3) were not faster.
+- Kept for contention: 2x2 with one segment on V3 1.6 to 2.0 times in those 4 runs, ranges disjoint in 3. On N2 nothing measured so far pays for it.
+- No change confirmed: 2x2 on N2, 3 machines, ranges overlap (one segment 1.16 to 1.20, many 0.91 to 0.96). Batches of 64: one segment as the ring, segments of 32 a third to a fifth of that, before and after ([03-algorithms.md](03-algorithms.md#d-segment-chain-shipped-as-elastic_queue)).
+- Unequal shares are part of it: Jain's index of the two consumers in 1x2 on Zen 4 went from 0.97 to 0.61 (ring: 0.69).
+- Not measured since: the claim on the tail that succeeds is a release as well ([05-memory-model.md](05-memory-model.md#orderings-of-the-segment-chain)). On AArch64 that is `casal` for `casa`, and on a refused push `ldar` for one `ldr`; on x86-64 the instructions are the same.
+- The N2 row is a build whose push loads the slot pointer before the counter. As shipped, N2 gave 41.5 [40.9, 42.2] for one thread in another run.
 
 ## Store buffer, forwarding and machine clears
 
@@ -300,9 +322,9 @@ GitHub runners (virtual machines, 4 CPUs), 2026-12-29: `bench.ts --quick --basel
 - Loses: open loop 2x2 at half load on the Ice Lake machine, same runs, p50 251 [241 to 252 over the 5 processes] to 289 [287 to 289]. Not on Zen 5 (138 to 130) or the Arm machines (417 to 407, 437 to 441). Hypothesis: two consumers that poll faster meet at the same slot and the same claim more often.
 - Goes wrong: a counter, a statistic or a state check added to the path that fails. It is not a slow path while somebody waits on it.
 - Check: `tests/unit/failed_poll_test.cpp` counts the loads of the other side's counter: none.
+- `elastic_queue` needs no hint: its pop reads the link to the next segment, written once per use of the segment. Null: nowhere to go on to, `empty`. A refused push reads no head counter ([03-algorithms.md](03-algorithms.md#d-segment-chain-shipped-as-elastic_queue)). Check: `tests/unit/elastic_cost_test.cpp`.
 - Still load the tail on a failed pop:
   - `lock_free`: the look that proves `empty` compares the head with the tail, and the closed bit is in that same tail word ([`scq_index.hpp`](../../include/mpmc/detail/scq_index.hpp)). A failed push looks at the ring of free indices the same way, whose tail the consumers write.
-  - `elastic_queue`: a segment answers `empty` from its tail, which carries the edge of its tenure ([05-memory-model.md](05-memory-model.md#orderings-of-the-segment-chain)).
   - `spsc_ring`: it has no slot sequence, so the tail is the hand-off. It pays for the line only when its copy of the tail is used up.
 
 ## How to check

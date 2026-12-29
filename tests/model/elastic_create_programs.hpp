@@ -37,6 +37,9 @@ struct elastic_parts<Cfg> {
 //   r  reserve_segments for one more than existed at the start
 //   a  a parked producer's recheck: walks the spare stack and takes nothing
 //   s  size_approx and is_closed: walk the chain
+//   R  reserve_segments up to the limit
+//   f  try push where there is room from the start of the call to its end: `full` would be a lie
+//   w  what a producer that was woken asks before it leaves, in the same place: `no room` would be
 //   n  a pop and, while that consumer is still in its slot, a second one: the segment that the
 //      second leaves behind is put on the spare stack with a slot that was not seen free
 struct create_shape {
@@ -58,6 +61,15 @@ void create_step(elastic_state<Cfg>& state, char op, std::size_t id, const creat
   };
   switch (op) {
     case 'r': mc::require(chain.reserve(s.exist + 1) <= s.limit, "reserved past the limit"); break;
+    case 'R': static_cast<void>(chain.reserve(s.limit)); break;
+    case 'f': {
+      const int number = state.pushes[id]++;
+      const status pushed = elastic_push(state.q, static_cast<int>(id), number);
+      mc::require(pushed == status::ok, "full, with room at every moment of the call");
+      state.sent[id].add(static_cast<int>(id), number);
+      break;
+    }
+    case 'w': mc::require(chain.push_actionable(), "no room, with room at every moment"); break;
     case 'a': static_cast<void>(chain.push_actionable()); break;
     case 's':
       mc::require(chain.size_approx() <= chain.capacity(), "more elements than slots");
@@ -105,6 +117,25 @@ inline const create_shape walk_to_a_new_segment{1, 3, 2, "uunu", {"a", "u", "ro"
 inline const create_shape two_reserve_a_bucket{1, 10, 8, "", {"r", "r"}};
 // The same by two producers that grow the queue: each then looks an index of the new bucket up.
 inline const create_shape grow_into_a_bucket{1, 10, 8, "uuuuuuuu", {"u", "u"}};
+
+// --- Room at every moment -------------------------------------------------------------------------
+
+// One thread makes room in one place and then takes the room of another; the push of the second must
+// not see only what was taken. In every sequentially consistent execution none of these is refused.
+// How they were found: every pair of threads with up to two operations on one side and one on the
+// other, two and three segments, was run once with seq_cst everywhere and once with the shipped
+// orders (2026-12-29). What the first never refuses and the second does lacks an edge.
+//
+// A spare on the stack, then the claim of the last segment (create_claim, create_look).
+inline const std::vector<create_shape> spare_then_last_claim{{1, 3, 1, "u", {"R", "f"}},
+                                                             {1, 4, 1, "u", {"R", "f"}}};
+// A spare on the stack, then the last slot of the tail segment (tail_claim).
+inline const create_shape spare_then_last_slot{1, 2, 1, "", {"ru", "f"}};
+// A drained head segment, then the only spare, which the walk of the second thread is looking at
+// (spare_observe).
+inline const create_shape drained_then_last_spare{1, 3, 3, "uu", {"ou", "f"}};
+// The first again, asked by the producer that passes a wake on (index_claim, index_observe).
+inline const create_shape spare_then_last_index{1, 3, 1, "u", {"R", "w"}};
 
 // --- An allocator with plain state -----------------------------------------------------------------
 

@@ -45,6 +45,7 @@ inline constexpr std::size_t max_capacity =
 [[nodiscard]] constexpr word advance(word w, std::size_t n) noexcept {
   return w + step * word{n};  // wraps: tickets are modular
 }
+[[nodiscard]] constexpr word previous(word w) noexcept { return w - step; }  // wraps as well
 
 [[nodiscard]] constexpr std::size_t index(word w, word lap_mask) noexcept {
   return static_cast<std::size_t>((w & lap_mask) >> 1);
@@ -92,7 +93,7 @@ static_assert(drained(with_closed(22), 22) && !drained(22, 22) && !drained(with_
 // Wrap: the last ticket of the last lap releases its slot into lap 0; distances keep their sign.
 inline constexpr word last = word{0} - step;
 static_assert(origin({1}, 8) == word{0} - 16 && origin({0}, 8) == 0);
-static_assert(index(last, lap_mask(8)) == 7 && advance(last, 1) == 0);
+static_assert(index(last, lap_mask(8)) == 7 && advance(last, 1) == 0 && previous(0) == last);
 static_assert(seq_empty(last, lap_mask(8)) == origin({1}, 8));
 static_assert(seq_released(last, lap_mask(8)) == 0);
 static_assert(distance(seq_empty(0, lap_mask(8)), seq_full(last, lap_mask(8))) > 0);
