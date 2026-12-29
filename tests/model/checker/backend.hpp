@@ -24,7 +24,7 @@ class atomic {
   static std::uint64_t encode(V v) noexcept { return std::bit_cast<bits>(v); }
   static V decode(std::uint64_t v) noexcept { return std::bit_cast<V>(static_cast<bits>(v)); }
 
-  int location_ = engine::active().new_location(sizeof(V) == 4);
+  int location_ = engine::active().new_location(this, sizeof(V) == 4);
 
  public:
   using value_type = V;
@@ -33,9 +33,9 @@ class atomic {
   atomic& operator=(const atomic&) = delete;
 
   [[nodiscard]] V load(order o) const noexcept {
-    return decode(engine::active().load(location_, o));
+    return decode(engine::active().load(location(), o));
   }
-  void store(V v, order o) noexcept { engine::active().store(location_, encode(v), o); }
+  void store(V v, order o) noexcept { engine::active().store(location(), encode(v), o); }
   V exchange(V v, order o) noexcept {
     return modify(o, [&](V) { return v; });
   }
@@ -68,18 +68,21 @@ class atomic {
     return modify(o, [&](V old) { return static_cast<V>(old & v); });
   }
 
-  [[nodiscard]] int location() const noexcept { return location_; }
+  [[nodiscard]] int location() const noexcept {
+    engine::active().check_address(this);
+    return location_;
+  }
 
  private:
   template <class F>
   V modify(order o, F&& f) noexcept {
     return decode(engine::active().modify(
-        location_, o, [&](std::uint64_t old) { return encode(f(decode(old))); }));
+        location(), o, [&](std::uint64_t old) { return encode(f(decode(old))); }));
   }
   bool compare_exchange(V& expected, V desired, order success, order failure, bool weak) noexcept {
     std::uint64_t raw = encode(expected);
     const bool done =
-        engine::active().compare_exchange(location_, raw, encode(desired), success, failure, weak);
+        engine::active().compare_exchange(location(), raw, encode(desired), success, failure, weak);
     expected = decode(raw);
     return done;
   }
@@ -87,7 +90,7 @@ class atomic {
 
 template <class T>
 class cell {
-  int cell_ = engine::active().new_cell(std::is_trivially_destructible_v<T>);
+  int cell_ = engine::active().new_cell(this, std::is_trivially_destructible_v<T>);
   alignas(T) std::byte raw_[sizeof(T)];
 
  public:
@@ -98,24 +101,29 @@ class cell {
   template <class... Args>
   void construct(Args&&... args) noexcept {
     static_assert(std::is_nothrow_constructible_v<T, Args...>);
-    engine::active().touch(cell_, touch_op::construct);
+    touch(touch_op::construct);
     ::new (static_cast<void*>(raw_)) T(std::forward<Args>(args)...);
   }
   [[nodiscard]] T& get() noexcept {
-    engine::active().touch(cell_, touch_op::access);
+    touch(touch_op::access);
     return object();
   }
   void destroy() noexcept {
-    engine::active().touch(cell_, touch_op::destroy);
+    touch(touch_op::destroy);
     std::destroy_at(std::addressof(object()));
   }
 
  private:
+  void touch(touch_op op) noexcept {
+    engine::active().check_address(this);
+    engine::active().touch(cell_, op);
+  }
   // launder: raw_ provides storage for a T but is not pointer-interconvertible with it.
   T& object() noexcept { return *std::launder(reinterpret_cast<T*>(raw_)); }
 };
 
-// Memory of the current run. Never freed one by one: runs are abandoned half way.
+// Memory of the current run. A block that is freed is not handed out again in the same run, and a
+// run that is abandoned half way frees nothing.
 template <class T>
 struct allocator {
   using value_type = T;
@@ -123,9 +131,13 @@ struct allocator {
   template <class U>
   allocator(const allocator<U>&) noexcept {}
   T* allocate(std::size_t n) {
-    return static_cast<T*>(engine::active().allocate(n * sizeof(T), alignof(T)));
+    void* const block = engine::active().new_block(n * sizeof(T), alignof(T));
+    if (block == nullptr) throw std::bad_alloc();
+    return static_cast<T*>(block);
   }
-  void deallocate(T*, std::size_t) noexcept {}
+  void deallocate(T* block, std::size_t n) noexcept {
+    engine::active().free_block(block, n * sizeof(T));
+  }
   template <class U>
   bool operator==(const allocator<U>&) const noexcept {
     return true;

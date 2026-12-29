@@ -2,13 +2,13 @@
 
 **The unit of locality is the set of cores that share a last-level cache, not the socket and not the NUMA node.** Discover it at run time, shard on it only when one ring's counters are the measured bottleneck, and say what ordering the shards give up.
 
-Status: notes; sharding is not built. Latencies are cited from public measurements with their hardware. As of 2026-11.
+Status: the sharded queue ([`sharded_queue.hpp`](../../include/mpmc/sharded_queue.hpp)) and the shard-count helper ([`topology.hpp`](../../include/mpmc/topology.hpp)) are built, both opt-in. Neither is measured: every "use when" below is a hypothesis until [19-benchmarking.md](19-benchmarking.md) says otherwise. Latencies are cited from public measurements with their hardware. As of 2026-12.
 
 Owned elsewhere: what a line transfer costs ([12-cpu-and-cache.md](12-cpu-and-cache.md)), first touch, page placement and huge pages ([09-cache-friendly-allocation.md](09-cache-friendly-allocation.md), [08-arenas-and-allocators.md](08-arenas-and-allocators.md)), pinning for benchmarks ([19-benchmarking.md](19-benchmarking.md)), algorithms ([03-algorithms.md](03-algorithms.md)).
 
 ## Rules
 
-- The queue MUST NOT pin threads, read sysfs, or call `mbind`. Topology is the caller's policy. One opt-in exception: asking for `memory::numa_kind::interleave` on a mapping calls `mbind` ([08](08-arenas-and-allocators.md#allocator-aware-api)). The sharded queue and shard-count helper are not built ([22-roadmap.md](22-roadmap.md)); they will be opt-in too, nothing hidden ([01-vision.md](01-vision.md), goal 4).
+- The queue MUST NOT pin threads, read sysfs, or call `mbind`. Topology is the caller's policy. One opt-in exception: asking for `memory::numa_kind::interleave` on a mapping calls `mbind` ([08](08-arenas-and-allocators.md#allocator-aware-api)). The sharded queue takes its shard count from the caller, and only `topology.hpp` reads the machine: no queue header includes it (only the `mpmc.hpp` umbrella does), and it runs only when a caller asks ([01-vision.md](01-vision.md), goal 4).
 - Never size anything from `std::thread::hardware_concurrency()` alone. It ignores affinity masks and cgroup quotas.
 - Never hard-code a topology ("8 cores per CCX", "node 0 is socket 0"). Read it.
 - A sharded queue MUST document its ordering contract. It is not the same queue.
@@ -185,32 +185,47 @@ How to check: `numastat -p <pid>`, `/proc/<pid>/numa_maps` (per-mapping node cou
 
 ## NUMA-aware sharding
 
-One ring per locality group. Each shard is a complete queue ([03-algorithms.md](03-algorithms.md)); the layer above only picks a shard.
+One ring per locality group. Each shard is a complete ring; the layer above only picks a shard. Algorithm, contract and proofs: [03-algorithms.md](03-algorithms.md), variant E.
 
-| Decision | Options | Trade-off |
-|---|---|---|
-| Shard key | LLC group (default candidate), NUMA node, core, fixed N | Finer shards: less contention per shard, more stealing and worse balance |
-| Producer shard choice | Fixed per handle at creation | Keeps per-producer FIFO within the shard. A migrated thread keeps pushing to its old shard |
-| | `sched_getcpu()` per push | Best locality. **Breaks I2**: a thread that migrates pushes element n to shard A and n+1 to shard B, and B may be drained first |
-| Consumer choice | Own shard first, then steal | Locality first, starvation-free only if stealing is unconditional |
-| Capacity | Per shard | A bounded sharded queue reports full when one shard is full. "Capacity" is no longer one number |
-| Empty | All shards scanned empty | Not linearizable as a single emptiness check: an element can be pushed to a shard already scanned ([04-api.md](04-api.md) owns what `empty` promises) |
+| Decision | Shipped | Other options | Trade-off |
+|---|---|---|---|
+| Shard key | The caller's count. `topology::suggested_shards()` offers one per LLC group | NUMA node, core, fixed N | Finer shards: less contention per shard, more stealing and worse balance. Open: [23-open-questions.md](23-open-questions.md) |
+| Producer shard choice | Fixed per handle at creation: in turn, or `producer(i)` | `sched_getcpu()` per push: best locality, **breaks I2**. A thread that migrates pushes element n to shard A and n+1 to shard B, and B may be drained first | A migrated thread keeps pushing to its old shard |
+| Consumer choice | Home shard, then two random shards, then all the rest | Nearest first (below) | Locality first. A consumer whose home never runs dry never helps elsewhere |
+| Capacity | Per shard: `shard_capacity()`; `capacity()` is the sum | | A producer sees `full` when its own shard is full. "Capacity" is no longer one number |
+| Empty | Every shard looked at once | A "maybe non-empty" bitmap ([14-simd.md](14-simd.md)) | Not one emptiness check: an element can be pushed to a shard already passed. `closed` stays exact |
 
-Contract change, which MUST be documented: no global FIFO, per-producer FIFO only with sticky shard choice, `size_approx()` is a sum of unsynchronised reads (I7).
+Contract change, documented in the header: no global FIFO, per-producer FIFO because the shard is sticky, `size_approx()` is a sum of unsynchronised reads (I7).
 
 | | When to use | When NOT to | How it goes wrong | How to check |
 |---|---|---|---|---|
 | Sharding | One ring's counter lines dominate `perf c2c` and the workload tolerates relaxed order | FIFO across producers is required. Few threads. One LLC group | Imbalance: one shard full while others are empty. Idle consumers scan all shards and touch every head line | Per-shard depth histogram. Steal rate. Compare against one ring at the same thread count |
+
+## Shard count from the machine
+
+[`topology.hpp`](../../include/mpmc/topology.hpp): `suggested_shards()` is `shard_count(detect())`. Opt-in, standalone, no exception, no allocation of its own (`fopen` allocates inside libc).
+
+| Fact | Linux source | Missing or malformed | Elsewhere |
+|---|---|---|---|
+| CPUs this thread may use | `sched_getaffinity`, 4096 CPUs at most; if it fails, `/sys/devices/system/cpu/online` | `hardware_concurrency()` | `hardware_concurrency()` |
+| LLC groups among those CPUs | Per CPU, `cache/index*/`: the highest `level` whose `type` is not `Instruction`, then its `shared_cpu_list` | Unknown, for the whole machine: one bad file is not averaged away | Unknown |
+| CPU quota | cgroup v2: the `0::` line of `/proc/self/cgroup`, then `cpu.max` from that group up to the root, the tightest | No limit | No limit |
+
+Rule: `shards = min(LLC groups, CPUs allowed, ceil(quota / period), 64)`, at least 1; unknown groups count as one. So a machine with one LLC group, and any system but Linux, gets 1: one ring. Status: hypothesis. The cap of 64 is a guess at where an idle consumer's scan stops being cheap.
+
+- Not read: cgroup v1 (`cpu.cfs_quota_us`), NUMA nodes, hybrid core types. A v1-only system reports no quota.
+- Testable without the machine: `topology::parse::*` take text, `topology::read(root)` takes a directory that stands for `/`. [`tests/unit/topology_test.cpp`](../../tests/unit/topology_test.cpp) builds such trees, garbage included.
+- Goes wrong: the count is taken once. A cpuset or quota changed later, or a thread that moves to another LLC group, is not seen: handles keep their shard.
 
 ## Stealing between shards
 
 | Choice | Rule | Source or status |
 |---|---|---|
 | Victim order | Nearest first: same LLC group, then same node, then remote | Hierarchical idea from NUMA-aware locks: [Dice, Marathe, Shavit, "Lock Cohorting"](https://dl.acm.org/doi/10.1145/2145816.2145848) (PPoPP 2012) keeps work within a node before handing it across |
-| Start position | Randomised or per-thread rotating, never "always shard 0" | Fixed start makes shard 0 the hot spot |
+| Start position | Randomised or per-thread rotating, never "always shard 0". Shipped: home, two random, then the rest from a random start | Fixed start makes shard 0 the hot spot |
 | Amount | A batch, not one element | One remote line transfer serves several elements ([12-cpu-and-cache.md](12-cpu-and-cache.md)). Size is an open question |
 | Emptiness probe | Read the victim's cached state or a per-shard non-empty hint before touching its counters | A full pop attempt on an empty remote shard is a remote miss for nothing. Hint bitmaps: [14-simd.md](14-simd.md) |
-| Blocking | One eventcount for the whole sharded queue, or one per shard plus a global fallback | A consumer parked on shard A must be woken by a push to shard B if it would have stolen it ([07-waiting.md](07-waiting.md)) |
+| Blocking | Shipped: one eventcount for all consumers, one per shard for its producers | A consumer parked on shard A must be woken by a push to shard B if it would have stolen it. A producer must be woken only by room in its own shard. Argument and model-checker results: [03-algorithms.md](03-algorithms.md), variant E |
 
 How it goes wrong: a consumer checks shards 0..N-1, finds all empty, parks on its own shard's wait word. A producer pushes to another shard and sees no waiter there. Lost wakeup. The wait protocol must cover every shard the waiter would have served.
 

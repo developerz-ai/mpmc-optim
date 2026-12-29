@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <new>
 #include <set>
 
 #include "model/checker/checker.hpp"
@@ -300,6 +301,98 @@ TEST("read-modify-write: atomic at any order, and one compare-exchange wins") {
   MPMC_CHECK((run(false, 1) == std::set<values<2>>{{0, 1}, {1, 0}}));
   MPMC_CHECK((run(true, 0) == std::set<values<2>>{{0, 1}, {1, 0}}));
   MPMC_CHECK((run(true, 1) == std::set<values<2>>{{0, 0}, {0, 1}, {1, 0}}));
+}
+
+// --- An object that a thread makes ---------------------------------------------------------------
+//
+// Its construction is a plain write ([atomics.types.operations] warns of exactly this): whoever
+// uses it, even with a relaxed load, must have the construction in the past.
+
+using shared_link = mc::atomic<shared*>;
+shared* make_shared() { return ::new (mc::allocator<shared>().allocate(1)) shared; }
+void free_shared(shared* x) {
+  if (x != nullptr) mc::allocator<shared>().deallocate(x, 1);
+}
+// `program(store, load)` hands an object over: that needs both halves of the edge.
+template <class Program>
+void needs_release_and_acquire(const Program& program) {
+  const auto races = [&](order store, order load) {
+    const mc::result r = mc::check(program(store, load));
+    MPMC_CHECK(r.proved() || r.why == mc::failure::data_race);
+    MPMC_CHECK(r.ok() || (r.message.contains("construction is not visible") &&
+                          r.trace.contains("constructs A.0")));
+    return !r.ok();
+  };
+  MPMC_CHECK(!races(release, acquire));
+  MPMC_CHECK(races(relaxed, acquire));
+  MPMC_CHECK(races(release, relaxed));
+}
+
+TEST("new object: published by one store, used by whoever loads it") {
+  needs_release_and_acquire([](order store, order load) {
+    return [=](mc::program& p) {
+      auto& x = p.make<shared_link>();
+      p.thread([&, store] { x.store(make_shared(), store); });
+      p.thread([&, load] {
+        if (const shared* const seen = x.load(load)) mc::require(seen->load(relaxed) == 0, "zero");
+      });
+      p.finally([&] { free_shared(x.load(relaxed)); });
+    };
+  });
+}
+
+TEST("new object: two threads install one, and the loser frees its own and uses the winner's") {
+  needs_release_and_acquire([](order install, order adopt) {
+    return [=](mc::program& p) {
+      auto& x = p.make<shared_link>();
+      for (int t = 0; t < 2; ++t) {
+        p.thread([&, install, adopt] {
+          shared* const mine = make_shared();
+          shared* theirs = nullptr;
+          const bool won = x.compare_exchange_strong(theirs, mine, install, adopt);
+          if (!won) free_shared(mine);
+          (won ? mine : theirs)->fetch_add(1, relaxed);
+        });
+      }
+      p.finally([&] {
+        mc::require(x.load(relaxed)->load(relaxed) == 2, "both use the same one");
+        free_shared(x.load(relaxed));
+      });
+    };
+  });
+}
+
+TEST("new object: a relaxed link is enough after an acquire of something later") {
+  needs_release_and_acquire([](order store, order load) {
+    return [=](mc::program& p) {
+      auto& x = p.make<shared_link>();
+      auto& ready = p.make<shared>();
+      p.thread([&, store] {
+        x.store(make_shared(), relaxed);
+        ready.store(1, store);
+      });
+      p.thread([&, load] {
+        const shared* const seen = x.load(relaxed);
+        if (seen != nullptr && ready.load(load) == 1) static_cast<void>(seen->load(relaxed));
+      });
+      p.finally([&] { free_shared(x.load(relaxed)); });
+    };
+  });
+}
+
+TEST("new object: reached through a link that a third thread wrote") {
+  needs_release_and_acquire([](order store, order load) {
+    return [=](mc::program& p) {
+      auto& x = p.make<shared_link>();
+      auto& y = p.make<shared_link>();
+      p.thread([&] { x.store(make_shared(), release); });
+      p.thread([&, store] { y.store(x.load(acquire), store); });
+      p.thread([&, load] {
+        if (const shared* const seen = y.load(load)) static_cast<void>(seen->load(relaxed));
+      });
+      p.finally([&] { free_shared(x.load(relaxed)); });
+    };
+  });
 }
 
 }  // namespace

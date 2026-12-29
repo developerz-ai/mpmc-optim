@@ -215,6 +215,7 @@ class ring {
   }
 
  private:
+  friend struct ring_access;  // segment.hpp: guarded claims on the same slots
   // Written by the constructor only.
   struct fixed {
     storage_type slots;

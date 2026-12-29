@@ -16,7 +16,7 @@ export type BuildRequest = {
   readonly dir: string;
   /** Library headers to measure instead of this checkout's. */
   readonly includeDir?: string;
-  /** Only our queue: a baseline comparison needs no competitor. */
+  /** Only our queues: a baseline comparison needs no competitor. */
   readonly oursOnly: boolean;
 };
 
@@ -32,7 +32,7 @@ export function buildHarness({ dir, includeDir = '', oursOnly }: BuildRequest): 
   const build = { cwd: REPO_ROOT, timeoutMs: BUILD_TIMEOUT_MS };
   run(['cmake', '--preset', PRESET, '-B', dir, ...options], build);
   run(
-    ['cmake', '--build', dir, '--parallel', ...(oursOnly ? ['--target', 'bench_mpmc'] : [])],
+    ['cmake', '--build', dir, '--parallel', ...(oursOnly ? ['--target', 'bench_own'] : [])],
     build,
   );
 }

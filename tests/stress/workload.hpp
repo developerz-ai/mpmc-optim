@@ -270,7 +270,10 @@ template <class Q>
           consume<T>(end, p, i, quota(i), bye, out[i], probes[id], complaints[id]);
         };
         // Odd consumers go through the queue itself: both spellings share one run.
-        if constexpr (has_handles<Q>) {
+        if constexpr (handles_only<Q>) {
+          auto handle = q->consumer();
+          go(handle);
+        } else if constexpr (has_handles<Q>) {
           if (i % 2 == 0) {
             auto handle = q->consumer();
             go(handle);

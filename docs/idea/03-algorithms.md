@@ -1,6 +1,6 @@
 # Algorithms
 
-**Shipped: a bounded per-slot sequence ring with CAS claim and 64-bit tickets (`ring`), and a two-counter ring for one producer and one consumer (`spsc_ring`).** SCQ and segments are the next candidates; the rest is here for the reasons it lost. Code: [`detail/ring.hpp`](../../include/mpmc/detail/ring.hpp), [`detail/spsc_ring.hpp`](../../include/mpmc/detail/spsc_ring.hpp), [`detail/ticket.hpp`](../../include/mpmc/detail/ticket.hpp).
+**Shipped: a bounded per-slot sequence ring with CAS claim and 64-bit tickets (`ring`, A), a two-counter ring for one producer and one consumer (`spsc_ring`), an SCQ ring (`policy::lock_free`, C), a chain of rings (`elastic_queue`, D) and sharded rings (`sharded_queue`, E).** B is not shipped. Contracts: [04-api.md](04-api.md). Code: [`detail/ring.hpp`](../../include/mpmc/detail/ring.hpp), [`detail/spsc_ring.hpp`](../../include/mpmc/detail/spsc_ring.hpp), [`detail/ticket.hpp`](../../include/mpmc/detail/ticket.hpp).
 
 Words follow [01-vision.md](01-vision.md): tail is the producer counter, head is the consumer counter. Orderings: [05-memory-model.md](05-memory-model.md). Progress terms: [06-progress-and-reclamation.md](06-progress-and-reclamation.md). Sources for each design: [02-prior-art.md](02-prior-art.md).
 
@@ -10,9 +10,9 @@ Words follow [01-vision.md](01-vision.md): tail is the producer counter, head is
 |---|---|---|---|---|---|
 | A | Sequence ring, CAS claim (shipped) | CAS on counter | slot sequence, release store | blocking (mutex-free) | no: `full` and `empty` mean "not ready" |
 | B | Sequence ring, FAA ticket | FAA on counter | same slot sequence | blocking, total operations | no `try` without CAS |
-| C | SCQ index ring | FAA on counter | CAS on cycle-tagged entry | lock-free | yes |
-| D | Segmented (LCRQ, LPRQ style) | FAA inside a segment | CAS on cell | lock-free with reclamation | yes |
-| E | Sharded rings | per shard | per shard | as the shard | no global order |
+| C | SCQ index ring (shipped as `policy::lock_free`) | FAA on counter | CAS on cycle-tagged entry | lock-free | yes |
+| D | Segment chain of A (shipped as `elastic_queue`; LCRQ and LPRQ are the lock-free published forms) | as A | as A | mutex-free | no |
+| E | Sharded rings (shipped as `sharded_queue`) | per shard | per shard | as the shard | no global order |
 
 ## A. Sequence ring with CAS claim (shipped)
 
@@ -111,131 +111,230 @@ Selected when both `single_producer` and `single_consumer` are set. A dense arra
 
 The shipped blocking `push` and `pop` are the `try` operations plus parking ([07-waiting.md](07-waiting.md)).
 
-## C. SCQ: lock-free bounded ring
+## C. SCQ: lock-free bounded ring (shipped as `policy::lock_free`)
 
-Next candidate, for `policy::lock_free`; not in the code. Use when a stalled thread must not stop the others and the payload fits an index. Do not use as the default: four shared RMWs per element against two for A.
+**Use when a stalled thread must not stop the others. Not the default: a push is 6 shared RMWs and a pop 4, against 1 each for A.** Code: [`detail/scq_index.hpp`](../../include/mpmc/detail/scq_index.hpp) (the index ring), [`detail/scq_ring.hpp`](../../include/mpmc/detail/scq_ring.hpp) (two of them, the cells, close), encoding in [`detail/ticket.hpp`](../../include/mpmc/detail/ticket.hpp) (`namespace scq`), orderings in `scq_orders` ([05-memory-model.md](05-memory-model.md)). As of 2026-12.
 
-Idea ([Nikolaev, DISC 2019](https://arxiv.org/abs/1908.04511)): counters advance by FAA and never wait. An entry carries the cycle (lap) it belongs to. A consumer that arrives first bumps the entry's cycle, so the late producer's CAS fails and it takes a new ticket instead of blocking. `2n` entries hold `n` indices so a free entry is always near. A threshold counter of `3n − 1` stops consumers spinning on an empty ring. Payload lives in a plain array addressed by index; two index rings (free, used) make a queue.
-
-```cpp
-// check: run
-#include <atomic>
-#include <bit>
-#include <cstddef>
-#include <cstdint>
-#include <memory>
-#include <new>
-#include <optional>
-// SCQ index ring after Nikolaev, DISC 2019, Figure 8. Holds indices 0..n-1 in 2n entries.
-// Entry = [cycle | safe:1 | index:b], b = log2(2n), bottom (no index) = all ones.
-// Every operation is seq_cst: the paper proves the algorithm under sequential consistency only.
-class ScqIndexRing {
-  static constexpr auto sc = std::memory_order_seq_cst;
-  const std::uint64_t n2_;      // 2n entries
-  const unsigned b_;            // index bits
-  const std::uint64_t bottom_;  // 2n - 1
-  const std::unique_ptr<std::atomic<std::uint64_t>[]> e_;
-  static constexpr std::size_t kLine = std::hardware_destructive_interference_size;
-  alignas(kLine) std::atomic<std::uint64_t> tail_;
-  alignas(kLine) std::atomic<std::uint64_t> head_;
-  alignas(kLine) std::atomic<std::int64_t> threshold_{-1};
-  std::uint64_t cyc(std::uint64_t entry) const noexcept { return entry >> (b_ + 1); }
-  std::uint64_t pack(std::uint64_t c, std::uint64_t safe, std::uint64_t i) const noexcept {
-    return (c << (b_ + 1)) | (safe << b_) | i;
-  }
- public:
-  explicit ScqIndexRing(std::uint64_t n_pow2)
-      : n2_(2 * n_pow2), b_(static_cast<unsigned>(std::countr_zero(n2_))), bottom_(n2_ - 1),
-        e_(new std::atomic<std::uint64_t>[n2_]), tail_(n2_), head_(n2_) {
-    for (std::uint64_t i = 0; i < n2_; ++i) e_[i].store(pack(0, 1, bottom_), sc);
-  }
-  void enqueue(std::uint64_t index) noexcept {  // caller guarantees at most n live indices
-    for (;;) {
-      const std::uint64_t t = tail_.fetch_add(1, sc);
-      auto& slot = e_[t & bottom_];
-      std::uint64_t ent = slot.load(sc);
-      while (cyc(ent) < t / n2_ && (ent & bottom_) == bottom_ &&
-             (((ent >> b_) & 1) != 0 || head_.load(sc) <= t)) {
-        if (slot.compare_exchange_weak(ent, pack(t / n2_, 1, index), sc, sc)) {
-          const auto full = static_cast<std::int64_t>(n2_ + n2_ / 2 - 1);  // 3n - 1
-          if (threshold_.load(sc) != full) threshold_.store(full, sc);
-          return;
-        }
-      }
-    }
-  }
-  std::optional<std::uint64_t> dequeue() noexcept {
-    if (threshold_.load(sc) < 0) return std::nullopt;  // empty, no shared write
-    for (;;) {
-      const std::uint64_t h = head_.fetch_add(1, sc);
-      auto& slot = e_[h & bottom_];
-      std::uint64_t ent = slot.load(sc);
-      for (;;) {
-        if (cyc(ent) == h / n2_) {      // our lap: consume by setting index to bottom
-          slot.fetch_or(bottom_, sc);
-          return ent & bottom_;
-        }
-        if (cyc(ent) > h / n2_) break;  // slot already belongs to a later lap
-        const std::uint64_t next = (ent & bottom_) == bottom_
-            ? pack(h / n2_, (ent >> b_) & 1, bottom_)  // empty slot: bump its cycle
-            : pack(cyc(ent), 0, ent & bottom_);        // old element: mark unsafe
-        if (slot.compare_exchange_weak(ent, next, sc, sc)) break;
-      }
-      std::uint64_t t = tail_.load(sc);
-      if (t <= h + 1) {  // head overtook tail: drag tail forward (catchup), report empty
-        for (std::uint64_t hh = h + 1; !tail_.compare_exchange_weak(t, hh, sc, sc);) {
-          hh = head_.load(sc);
-          t = tail_.load(sc);
-          if (t >= hh) break;
-        }
-        threshold_.fetch_sub(1, sc);
-        return std::nullopt;
-      }
-      if (threshold_.fetch_sub(1, sc) <= 0) return std::nullopt;
-    }
-  }
-};
-int main() { ScqIndexRing r(4); r.enqueue(1); return r.dequeue() == 1u ? 0 : 1; }
-```
-
-- Queue = two rings (`free`, `used`) plus `T data[n]`: push takes an index from `free`, writes `data[i]`, enqueues `i` on `used`; pop mirrors. That wrapper passed a 3×3-thread TSan and ASan stress once, outside this repo; it is not in the gate.
-- Simplified against the paper: no `Cache_Remap`, plain `<` on cycles (64-bit, never wraps in practice), `seq_cst` everywhere.
-- Goes wrong: relaxing any ordering. The published proof assumes sequential consistency. Treat every weaker ordering as unproven until a weak-memory model checker passes.
-- Goes wrong: polling an empty ring. Each failed `dequeue` writes `threshold_` and `head_`: empty polling is a contended write, unlike A.
-- Goes wrong: a thread that stalls between taking an index from one ring and returning it to the other leaks that index (capacity shrinks by one until it resumes). Others keep going.
-- Check: linearizability tester with a stalled thread; expect A to hang and C to finish.
-
-## D. Segmented unbounded: LCRQ and LPRQ
-
-Next candidate for the unbounded variant; not in the code. I5 does not apply; allocation happens on segment change.
+Idea ([Nikolaev, DISC 2019](https://arxiv.org/abs/1908.04511)): counters advance by FAA and never wait. An entry carries the lap it belongs to. A consumer that arrives first bumps the entry's lap, so the late producer's CAS fails and it takes a new ticket instead of blocking. `2C` entries hold `C` indices so a free entry is always near. Payload lives in a plain array addressed by index; two index rings (`free`, `used`) make a queue. The code is written from the paper; nothing is copied.
 
 ```text
-queue = linked list of segments, each a small ring with its own head and tail
-push: seg = tail_seg; try seg.push; on "closed": allocate next (or take a spare), CAS seg.next, CAS tail_seg, retry
-pop:  seg = head_seg; try seg.pop;  on "empty and seg.next != null": CAS head_seg to next, retire seg, retry
-close: a producer that fails too often, or finds the ring full, sets a closed bit in the segment tail
+push:  closed bit set in used.tail: return closed     a refused push takes no ticket
+       i = a never-used index, else free.take()      none: closed if the closed bit is set, else full
+       w = used.tail.fetch_add                       closed bit in w: free.put(i), return closed
+       cell[i].state.fetch_add(1)                    sealed: undo, free.put(i), return closed
+       build T in cell[i]                            <- the claim was the line above: no way back
+       used.put(i) at w, or at a later ticket; cell[i].state.fetch_sub(1)
+pop:   i = used.take()
+       none: not closed -> empty. Closed: seal every cell whose state is 0; one is not 0 -> empty;
+             all sealed -> used.take() once more; none -> closed
+       take T from cell[i], destroy it, free.put(i)
 ```
 
-The leading shape is the ring chain: each segment is the shipped `ring` (or SCQ), and switching segments is `close()`. Its reclamation and growth protocol are unproven.
+### States
 
-| Choice | LCRQ | LPRQ | Ring chain (hypothesis) |
+Entry of ticket word `w` (age = entry lap against `w`), from `scq_index.hpp`:
+
+| Entry | State | Next, by |
+|---|---|---|
+| older lap, vacant, safe | free for `w` | producer of `w` puts its index (CAS); or consumer of `w` passes: lap of `w` |
+| older lap, vacant, unsafe | free for `w` only while head <= `w` | the same; the producer first reads the head |
+| older lap, index | an older index, still here | consumer of `w` marks it unsafe; its own consumer takes it |
+| lap of `w`, index | published by `w` | consumer of `w` takes it (`fetch_and`) |
+| lap of `w`, vacant, or a later lap | `w` is spent | the producer of `w` takes another ticket |
+
+Nobody owns an entry between two steps. Cell states (who may touch the element): the table at the top of `scq_ring.hpp`.
+
+### Where this differs from the paper, and why
+
+| Paper | Here | Why |
+|---|---|---|
+| Entries start as cycle 0, index `⊥`; `fq` starts holding every index | All bytes zero is two empty rings: lap is stored one ahead, the index field is `i + 1`, and a counter `fresh` hands out indices never used so far | No init pass: a mapped ring commits no page until it is used ([08-arenas-and-allocators.md](08-arenas-and-allocators.md)) |
+| `Cache_Remap` | The `swap_low_bits` of [`layout.hpp`](../../include/mpmc/detail/layout.hpp) on entries; off with `contiguous` | One remap in the library |
+| Cycles compared with `<` | Signed distance of modular words | Wrap-safe at 2^64, tested one lap before it |
+| Threshold `3n − 1`: below zero **is** `empty` | A budget of `3C` failed tickets that is only a hint. Spent, the consumer stops taking tickets and **looks**: head, tail, the entries of the tickets between, head again | Below |
+| No close | Closed bit in the `used` tail, a state word per cell | Exact `closed`, below |
+
+**The threshold is unsound here.** The paper bounds failed tickets by assuming no more threads than slots: section 3, "we will further reasonably assume that k≤n"; 5.1, "up to n−1 dequeuers (since k≤n) that are lagging behind (any distance away). When they fail, they are penalized by subtracting the threshold value"; 5.2, "(n−1+2n)=3n−1". On `used` the takers are consumers and on `free` they are producers; neither holds an index yet, so nothing bounds their number. Two ways it broke, both reproduced before the fix:
+
+| Failure | Schedule | Red test |
+|---|---|---|
+| `empty` for ever with an element inside (and `full` for ever with a slot free) | Capacity 1. Three poppers fail at a ticket and stop before they spend. A push lands and finds the budget full. They spend it to zero. Nobody refills | `model_scq` "more poppers than slots", "more pushers than slots"; `stress_matrix_scq` "many more threads than slots" hangs |
+| `closed` with an accepted element inside | A committed push is passed by a pop; the ring is closed; pushes refused by the closed bit have each taken a ticket nobody fills; the element lands behind more of them than the budget | `mpmc_unit` "pushes refused by the close do not hide a committed element" |
+
+`empty` now has two proofs and no other: after a failed ticket `h`, `tail <= h + 1` (every ticket ever handed to a producer has its consumer); or a look that finds no index between an unmoved head and the tail (exact at its tail load). Cost: an idle poll of an empty ring is three loads (budget, head, tail) and no write; the paper's is one load. `push_actionable` and `pop_actionable` are the same look.
+
+### Decisions
+
+| Question | Answer | Why, and what it costs |
+|---|---|---|
+| Is `closed` exact? | Yes | `close()` is `fetch_or` on the `used` tail: a push whose first ticket follows it never commits. A pop that finds `used` empty and closed seals each cell (`0 -> sealed`, CAS); a cell with a count is a committed push in flight, and the answer is `empty` until it lands. All sealed: no push can commit, so empty is drained. Cost: 4 bytes and 2 RMWs per push. The walk over the cells runs once: a word keeps how far the seals reach, so a walk that stops at a push in flight is resumed there, by any thread |
+| What is lock-free? | The core: `push` and `pop` between their callbacks. A thread stopped at any step keeps at most one index | Argument: [06-progress-and-reclamation.md](06-progress-and-reclamation.md). Not covered: the element's construction and move, a parked thread, the wake, and `closed`, which waits for a committed push because it must |
+| What does `full` mean? | No index was free at some instant of the call | A stalled push or pop holds one index: capacity is `C` minus the operations in flight. `full` with fewer than `C` elements inside is legal exactly then |
+| What does `empty` mean? | Nothing was inside at some instant of the call, or every element inside belongs to a pop in flight. Stricter than A: an element behind a stalled push is poppable | A consumer stopped between its ticket and its entry keeps that one element; it is delayed, not lost |
+| Bulk | `try_push_bulk` and `try_pop_bulk` are single operations in a row, at most `capacity()` of them per call | Elements of one batch keep their order, but another producer's element may sit between them, and there is no single claim. A (default) keeps a batch adjacent. The count's meaning is unchanged. The cap is A's: the wake for the other side follows the batch, so a batch must end |
+| Zero memory | A valid empty ring | See the table above. Costs one load of `fresh` per push until every index was used once |
+| Roles | `single_producer`, `single_consumer` are accepted and change nothing; both together select `spsc_ring` (wait-free) | Not specialised yet |
+
+### Cost next to A
+
+| Per element | A (`ring`) | C (`scq_ring`) |
+|---|---|---|
+| Shared RMWs, push + pop | 1 + 1 | 6 + 4 (two tickets, two entries, the cell state twice; two tickets, two entries) |
+| Memory per slot, besides `T` | 8 B sequence | 4 B state and 4 entries of 8 B |
+| Lines written per operation | counter, slot | counter block, two entries, the cell |
+| Instructions, one `try_push` and one `try_pop`, `no_wait` | 62 | 290 |
+| The same with `spin_then_park` | 97 | 337 |
+| `sizeof` the queue, `no_wait`, dynamic capacity | 384 | 640 |
+
+Instruction counts: guest instructions under `valgrind --tool=lackey`, difference between 0 and 10^6 pairs, one thread, no contention, `std::uint64_t` payload, capacity 1024, eight elements inside; x86-64 (AMD EPYC, virtual machine), GCC 16.0.1 `-O2 -DNDEBUG`, 2026-12-28. A count, so no spread; it says nothing about contended throughput, which is not measured. It moves with the compiler's inlining: the `spin_then_park` figure was 292 before the cell remap added 11 instructions, which pushed one lambda of the measuring loop out of line.
+
+- Goes wrong: relaxing an ordering on the strength of a green x86 run. The proof assumes sequential consistency; `scq_orders` says which members were relaxed and what killed their mutants.
+- Goes wrong: sizing by element count when threads stall inside the queue. Capacity is indices, and an operation in flight holds one.
+- Check: `tests/stress/progress_test.cpp` stops a thread at every step: A blocks in a window, C at none.
+
+## D. Segment chain (shipped as `elastic_queue`)
+
+**One bounded ring while consumers keep up; when it fills, another ring is linked behind it, FIFO order holds across the link, and a ring that empties is reused. Segments are type-stable: no hazard pointers, no epochs.** Code: [`elastic_queue.hpp`](../../include/mpmc/elastic_queue.hpp), [`detail/chain.hpp`](../../include/mpmc/detail/chain.hpp) (the chain), [`detail/segment.hpp`](../../include/mpmc/detail/segment.hpp) (ring A plus tenure), [`detail/segment_pool.hpp`](../../include/mpmc/detail/segment_pool.hpp) (spares), [`detail/segment_ref.hpp`](../../include/mpmc/detail/segment_ref.hpp) (ref words). Orderings: [05-memory-model.md](05-memory-model.md#orderings-of-the-segment-chain). I5 does not apply: growth allocates. As of 2026-12.
+
+```text
+head ref -> [closed, draining] -> [closed] -> [open] <- tail ref        spare stack: [closed] ...
+push: s = tail segment; claim in s under a guard. Full: take a spare (or allocate), close s if still full, CAS s.next, CAS tail ref, retry
+pop:  s = head segment; claim in s under a guard. Closed and drained: CAS tail ref off s, CAS head ref to s.next, retire s, retry
+close: CAS next of the tail segment from null to end, then close that segment
+```
+
+| Word | Holds | Changed by |
+|---|---|---|
+| head ref, tail ref | `{segment index, generation}`: one tenure of one segment | one CAS to the `next` of the segment it names |
+| `segment.next` | null, a ref or end, tagged with the segment's own generation | one CAS from null per tenure: a link, or the close of the queue |
+| segment counters | ring A's tail and head; a reuse skips one ticket, so no word of one tenure is a word of another | ring A's claims; `reopen()` by the thread that holds the spare |
+| spare stack | index of the top spare and a tag counted up by every push and pop | tagged CAS |
+
+A segment is never freed before the queue is destroyed, so a ref can always be followed. What a late thread must not do is act on what it finds. The first design (tickets that never go back, a consumer that looks at the head ref once) had four holes; each is a program in [`tests/model/elastic_test.cpp`](../../tests/model/elastic_test.cpp) and a mutant in [`elastic_mutation_test.cpp`](../../tests/model/elastic_mutation_test.cpp).
+
+| Hole | Schedule | Repair | Mutant that reopens it, and what the checker reports |
 |---|---|---|---|
-| Segment | CRQ: FAA + CAS2 on a 16 B cell | PRQ: FAA + single-width CAS | Shipped `ring` |
-| Portability | needs `cmpxchg16b` or CASP | any 64-bit CAS | any |
-| Segment progress | livelock-prone alone, closes | same | blocking |
-| Whole queue | lock-free | lock-free | blocking pop on in-flight push |
+| 1. Stale consumer | It loads the head word `T` of a drained segment and sees the head ref unchanged. The segment is reused behind the new head and gets an element at `T`. Its CAS on `T` wins: that element leaves before older ones | The counters of a reuse start one ticket further on, and every claim is made after a look at the ref that follows the load of the counter | "pop without guard", "tickets reset on reuse": out of order. "generation forgotten" (the head ref CAS succeeds a tenure late): the chain closes to a circle |
+| 1b. Stale `empty` | Between its look at the slot and at the closed tail, the drained head segment is reused: the tail reads open, the pop says `empty` with elements in the next segment. Found by the linearizability checker | One more look at the ref after the tail | "empty without guard": `empty` with an element inside |
+| 2. Stale producer | A reused segment is open before it is linked. A producer with its old ref claims in it; the link then fails (the queue was closed, or another thread linked first) and the element is in a spare | The same guard on the tail ref. Close before link; the close of the queue and a link are the same CAS on `next` | "push without guard": a claim in a later tenure; with a link that then fails, the element is lost. "link before close": element lost |
+| 3. Drained is not empty | The consumer of the last ticket is still moving the element out when the segment's pages are given back, or when a reuse hands its slot to a producer | Pages go back only after every sequence reads "released"; a spare is reused only when every slot does | "discard without a look", "reopen without a look": data race on the element |
+| 4. A look that sees the past | On weak memory the second look at the ref may return the old value unless the thread has read something that happens-after the reuse | Counters are loaded with acquire and published by `reopen()` with release; refs and `next` likewise | each ordering one step weaker: [05](05-memory-model.md#orderings-of-the-segment-chain) |
 
-- Reclamation is mandatory: a consumer may still read a segment another consumer just unlinked. Scheme and default: doc 06.
-- Goes wrong: closing too eagerly wastes most of each segment (the SCQ paper measures LCRQ memory against LSCQ). Closing too lazily livelocks.
-- Goes wrong: "ring chain" inherits A's stall: a preempted producer blocks the drain of its segment and all later ones.
+Rules the code keeps, each with the place that keeps it in [`chain.hpp`](../../include/mpmc/detail/chain.hpp):
+
+- The head ref never passes the tail ref: whoever moves the head off a segment moves the tail off it first.
+- A segment is closed for growth only by a CAS on the tail word that was seen full. A ref of another tenure therefore closes nothing that has room.
+- `closed` from a pop: the head segment is closed and drained, its `next` is end, and the head ref is unchanged after both reads. `close()` writes end first and closes the segment second, so a push may still succeed between the two, and none does after any `close()` has returned.
+- Room for a producer is followed by a notify of one producer: a pop, a link, a spare put on the stack (retired, returned unused, reserved, or set aside unready and ready when put back). With one left out in turn, the model checker and the random-schedule simulator ([`tests/sim`](../../tests/sim/self_test.cpp)) find a sleeper after a silent link, the simulator after a silent retire, a unit test after a silent `reserve_segments`. After a spare that came back unannounced, returned or set aside, nothing in the suite finds one (2026-12-29: 24 million targeted schedules for the second): those two are kept because the rule is cheaper than the proof that they are not needed. A producer that finds no segment also moves the head off a drained head segment itself, so a segment that no consumer has passed yet is not lost room.
+- A wake is passed on (`push_actionable`, `pop_actionable`) by looking at everything the operation would try: for a push the tail segment, the spares, a new segment under the limit, and the drained head segment. The looks go through refs read first, and a segment can be reused under them, so a `no` counts only if the refs and the spare stack are unchanged afterwards. Both rules came from a review: a consumer that answered from a reused segment left another asleep on a closed queue, and a producer that ignored the drained head left another asleep with half the queue free. Tests: the scenarios in [`sim_elastic_test.cpp`](../../tests/sim/sim_elastic_test.cpp).
+- No look waits for another thread. `drained()` is one pass: its first form retried while the head word was behind its slot, which is for ever under a thread stopped half way through `reopen()` (found by the simulator as a livelock).
+- A segment is reused only when every one of its slots is free: each consumer of its last tenure has left. `retire()` looks at each slot once (one load per slot, newest first, in the pop that moves the head off the segment) and writes down how many of the oldest it could not yet call free (`unchecked`), usually 0; a later look at that spare goes on from there, so it costs one load while the same slot is held. A segment that was never linked is not looked at: its pages may be untouched. `acquire()` steps over spares that are not ready, so one slow consumer holds back one segment, not the stack. Two weaker rules failed first: looking at the slot a reuse skips only (the next push found the segment full, closed it empty and linked another behind it: found by the simulator), then at two slots (a consumer in a third slot left the reused segment short: found by a review, `full` at 1039 of 16384).
+
+| Cost, against ring A | |
+|---|---|
+| Push or pop that stays in its segment | ring A's operation, plus two loads of the ref (before the claim, and the guard) and two loads of the directory. No allocation, no system call, no extra RMW |
+| Instructions on that path | push 60 against 34, pop 68 against 37: `g++` 16, `-O2`, x86-64, `uint64_t`, `no_wait`, counted to the first `ret` of `try_push` and `try_consume` with `objdump`, 2026-12-28. A count, not a timing: no benchmark yet |
+| Growth | take a spare or allocate (segment, slots, at most one directory bucket), 3 CAS. `reserve_segments()` moves the allocation. The allocator is called by pushing threads concurrently, for at most `max_segments()` slot arrays at one time; without a limit, producers that grow at once each make a segment and the unneeded ones stay as spares |
+| Reuse | one load per slot in the pop that retires the segment, one store in the push that links it again, or one per slot after its pages were given back |
+
+| Contract, where it differs from `queue` | |
+|---|---|
+| `full` | the tail segment is full and no segment is to be had: limit, or the allocator refused. Both are `full`: a blocking push waits either way. Not woken by memory coming back |
+| `capacity()` | segments times slots, an upper bound. With no other call in flight, one segment less plus one slot fits before `full`. Proof: only the head segment is popped from, and a segment is reused only with every slot free, so a segment behind the head was filled from all slots free and holds exactly C when it is closed; with nothing in flight, and an allocator that does not refuse, every other segment is a ready spare, a drained head that the push passes itself, or to be created, so `full` means all M segments are in the chain: (M - 1) C and at least one in the head. Each call in flight can hold one more segment back: a consumer still in a slot, a producer between claiming or taking a segment and linking or returning it. For a moment two hold more: a retire that gives pages back holds two, and `take_ready()` the spares above the ready one. `full` under those is "not ready". Test: `tests/unit/elastic_limit_test.cpp`, a consumer held in each slot in turn |
+| Bulk | one claim, so it ends with its segment: a short count also means "go on in the next segment" |
+| Segment limit | no default: a number or `unlimited_segments`. Unlimited, a stalled consumer is memory exhaustion |
+| Without exceptions | an allocator that refuses during growth ends the process, as in a constructor |
+
+A thread that gives up tells nobody: every early return of the growth path, what the thread held meanwhile that another may have slept for, and what wakes that sleeper. A lost wake got through twice in this column.
+
+| Return | It held | Who may sleep because of it | Woken by |
+|---|---|---|---|
+| `acquire()`: every segment exists or is claimed | nothing: a thread is counted only once it has claimed. The count is read before the stack: if the last claims went out in between, their segments may be spares by now and the stack is looked at again (found by the simulator: `full` with spares nobody held) | nobody | |
+| `create()`: the allocator refused | a claim, given back after the memory is freed | a producer turned away while the claim was out | **nothing, on purpose**: two refused producers would wake each other for ever. It waits for a pop, as for memory that comes back. Stated in the header |
+| `create()`: made a segment | a claim, now a segment | the same | the link, or the put if it is not needed (`linked`, `returned`, `reserved`) |
+| `take_ready()`: no spare is ready | nothing: the stack is not touched | nobody | |
+| `take_ready()`: took spares that were not ready to reach one that is | those spares, off the stack | a producer that saw an empty stack; a consumer that left a slot meanwhile notified while the spare was not there to be found | after each put-back a look at the spare: ready now means `returned` |
+| `grow()`: no segment | nothing (a drained head it passed is a spare, with its own `retired`) | nobody | |
+| `grow()`: a slot came free, or another thread linked or closed first | a segment | a producer that found none | `returned`, after the put |
+| `retire()`: takes the top spare to give its pages back | that spare, and the retired segment | a producer that saw fewer spares | `retired`, after both puts; one notify, and the producer it wakes passes it on while there is room |
+| `shift_tail()`: `full` | nothing | nobody | |
+| `pass()`: lost the compare-exchange on the head | nothing | nobody | the winner notifies `retired` |
+| `pass_drained_head()`: head not drained, or no successor | nothing | nobody | |
+| `reserve()`: stops early | nothing: each segment it made is on the stack | nobody, but a producer may sleep while a later segment is still being allocated | `reserved`, once, at the end, whatever the count |
+| `close()`: lost to another close | nothing | nobody | the winner wakes everybody |
+
+Conclusions: the only state a thread holds that others sleep for is a segment or a claim; each is given up by a put or a link, and each put and link is followed by a notify, with the one named exception. A parked producer's recheck reads the tail ref and the spare stack (`chain_load`, `seq_cst` when parking) before it says `full`, and every link and put writes one of the two: that is the store-load pair of each of these wakes ([07-waiting.md](07-waiting.md)).
+
+| A thread that stalls | Pins |
+|---|---|
+| Producer between claim and publish | consumers at its ticket, as ring A (mutex-free); the chain grows behind it up to the limit |
+| Consumer inside a slot | that segment: it stays a spare that is not ready, and keeps its pages. The other spares stay usable |
+| Thread holding a spare, or the claim to create a segment (until it links or returns it) | that segment; producers that find the tail closed link another, or report `full` at the limit |
+| Thread holding an old ref | nothing |
+
+Memory: the spare on top of the stack is warm and is the next one used; a retire sends the one it finds on top back to the system (`MADV_DONTNEED`) when its allocator maps it ([`detail/reclaim.hpp`](../../include/mpmc/detail/reclaim.hpp)), so the system call is in the pop that moves the head off an emptied segment. A spare that a producer took and returned keeps its pages until a retire meets it. Segment objects and directory buckets are small: under the library's mapped allocators they come from the heap. Address space and the segment objects are released by the destructor only: the high-water mark in segments is permanent.
+
+Against the published segmented queues:
+
+| Choice | LCRQ | LPRQ | Segment chain |
+|---|---|---|---|
+| Segment | CRQ: FAA + CAS2 on a 16 B cell | PRQ: FAA + single-width CAS | ring A |
+| Portability | needs `cmpxchg16b` or CASP | any 64-bit CAS | any |
+| Whole queue | lock-free | lock-free | mutex-free: a pop waits for an in-flight push |
+| Reclamation | hazard pointers | hazard pointers | none: type-stable segments, tagged refs |
+
+Not checked by the model checker: a generation wrap (2^40 tenures of one segment under one stalled thread: [`segment_ref.hpp`](../../include/mpmc/detail/segment_ref.hpp)), AArch64 hardware, and speed.
 
 ## E. Sharded rings (relaxed FIFO)
 
-Use when throughput matters more than cross-producer order. Never the default: it breaks the linearizable-queue contract.
+**`k` rings behind one interface: per-producer FIFO, no global order.** Use when one ring's tail and head are the measured bottleneck and the caller needs no order between producers. Never the default: it is not a linearizable queue. Shipped: [`sharded_queue.hpp`](../../include/mpmc/sharded_queue.hpp), [`detail/shards.hpp`](../../include/mpmc/detail/shards.hpp), [`detail/shard_ends.hpp`](../../include/mpmc/detail/shard_ends.hpp). No speed claim: nothing is measured yet ([19-benchmarking.md](19-benchmarking.md)). When to shard and on what: [13-numa-and-topology.md](13-numa-and-topology.md).
 
-- `k` rings. A producer handle sticks to one shard, so I2 (per-producer FIFO) holds. Consumers start at their own shard and scan.
-- Loses: global order, exact empty (a scan is not atomic), fairness (a busy shard can starve a quiet one unless consumers rotate).
-- Goes wrong: handles migrating between shards mid-stream reorder one producer's elements. Bind the shard for the handle's lifetime.
+Each shard is the queue's ring unchanged: variant A, or C with `policy::lock_free` ([`detail/core.hpp`](../../include/mpmc/detail/core.hpp)), slots, tickets and orderings included. The layer above adds no slot state and one ordering, `shard_orders::assign` (relaxed: it numbers handles and publishes nothing). Where "variant A" is cited below for `closed`, C gives the same by its seals.
+
+| Part | Rule | Why |
+|---|---|---|
+| Producer | A handle is bound to one shard for its lifetime | I2. A producer that changes shard has element n in one ring and n+1 in another, and the second may be drained first |
+| Queue object | Has no push and no pop: every call goes through a handle | A push needs a shard that stays the same for the producer's whole stream, and the queue has no producer to bind it to. A pop needs a home shard and private random state |
+| Shard of a handle | The handles of a side take the shards in turn; `producer(i)` and `consumer(i)` choose shard `i % k` | Spread by default. A caller that knows where its thread runs picks |
+| Consumer | Home shard, then two random other shards (the fuller looking first, by `size_approx`), then every remaining shard from a start that varies | Home is local. Two choices balance: MultiQueues, [Rihani et al. 2015](https://arxiv.org/abs/1411.1209), take the better of two random picks. Hypothesis here, unmeasured. The full scan is what makes `empty` and the recheck before a sleep complete |
+| Scan | Every shard exactly once per call | See `empty`, `closed` and the lost-wakeup argument below |
+
+What the results mean when a scan is not atomic:
+
+| Result | Means | Why it holds |
+|---|---|---|
+| `full` | The handle's own shard had no free slot ready | Other shards may be empty: capacity is per shard |
+| `empty` | Each shard was looked at once, and none had an element ready when it was | An element pushed meanwhile to a shard already passed is missed, as is one behind a claimed and unpublished slot. Same strength as variant A's `empty`, per shard |
+| `closed` | Every shard is closed and drained. Exact and final | One scan saw each shard closed and drained. That state is final per shard (variant A), so states seen one after the other hold together at the end of the scan |
+| `close()` | Closes the shards in ascending order, then wakes every sleeper | Per shard a racing push claims before the bit or is refused (variant A). A push that lands in a shard not yet reached is before the close. Nothing is lost: `closed` needs that shard drained |
+| `is_closed()` | Every shard refuses a push | It reads the last shard, and every `close()` closes in ascending order. A push may be refused a moment earlier |
+
+Blocking, [`detail/shards.hpp`](../../include/mpmc/detail/shards.hpp):
+
+| Who sleeps | Where | Woken by |
+|---|---|---|
+| Consumers, all of them | One eventcount for the queue | Any push, after its `push_publish`; `close()` |
+| Producers of shard `j` | Shard `j`'s own eventcount | A pop from shard `j`, after its `pop_release`; `close()` |
+
+- One eventcount for all producers does not work. A pop makes room in one shard and wakes one sleeper; a sleeper of another shard finds its own shard still full and sleeps again, and the wake is gone. Waking everyone instead is a herd per pop. The model checker shows the deadlock ("the wake goes to another shard").
+- No lost wakeup with a scan as the recheck. A push to shard `j` publishes with a `seq_cst` store, then loads the waiter count. The consumer increments the count, then scans: per shard one `seq_cst` load of the slot its head names. That is the store-load pair of [07-waiting.md](07-waiting.md) once per shard, with the increment in common. A scan that says `empty` saw, after its increment, an unpublished slot in every shard; each of those publishes comes later in the `seq_cst` order and its load finds the waiter. Atomicity of the scan is not needed. Completeness is: a recheck that skips a shard loses that shard's wake.
+- Wake chaining is the queue's ([07-waiting.md](07-waiting.md)): the blocking loop is `detail::waiting`, unchanged. "Still actionable" for a consumer is "some shard is"; a closed and drained shard counts, which costs a spare wake while another shard still has a push in flight, and only on the way to `closed`.
+- Cost of reusing the loop whole: each `detail::waiting` holds two eventcounts and one side is used, so every shard carries one that only `close()` looks at.
+
+Proved by, as of 2026-12-28: [`tests/model/sharded_test.cpp`](../../tests/model/sharded_test.cpp) (exhaustive unless it says sampled) and the mutants of [`sharded_mutation_test.cpp`](../../tests/model/sharded_mutation_test.cpp).
+
+| Broken on purpose | Caught as |
+|---|---|
+| `push_publish`, `pop_observe`, `announce`, `look`, `epoch_bump`, `epoch_read` one step weaker | deadlock, "a push races a scan" |
+| `pop_release`, `push_observe` one step weaker | deadlock, "a pop races a waiting producer" |
+| `close_publish`, `close_observe` one step weaker | deadlock, "close races a scan" |
+| The scan leaves out a shard | deadlock, "a push races a scan"; `closed` before the last element, "close races a scan" |
+| One eventcount for the producers of every shard | deadlock, "a wake reaches the shard with room" |
+| No recheck; `close()` wakes nobody; no wake chaining; chaining for the home shard only | deadlock |
+
+- Loses: global order, one capacity (a producer sees `full` at `shard_capacity()`), fairness between shards (home first: a consumer whose home never runs dry never looks elsewhere).
+- Goes wrong: more shards than busy producers. Idle consumers then scan `k` shards per look, and each scan touches every head line. Size `k` from the machine ([`topology.hpp`](../../include/mpmc/topology.hpp)), not from the thread count.
+- Not supported: `single_producer` and `single_consumer` (refused at compile time: use `queue`).
 
 ## Batch claims
 
@@ -244,9 +343,10 @@ Use when throughput matters more than cross-producer order. Never the default: i
 | A, shipped: `push_n` / `pop_n` | Count the ready prefix (acquire each sequence), then claim exactly that with **one** CAS of `2n`. Never claim past a slot not seen ready. Checking one slot would be unsound: slots are released out of order | `n` acquire loads before the claim; short batches when one slot lags |
 | `spsc_ring` | Compare against the cached opposite counter, reload once, publish all `n` with one store | |
 | B | `fetch_add(n)`, then wait per slot | Debt of `n` tickets |
+| C, `policy::lock_free` | `n` single operations | Not adjacent: another producer's element may sit between |
 | Head/tail pair (DPDK) | CAS head by `n`, copy, publish tail in order | Ordered publish waits on preempted peers |
 
-Elements of one batch get consecutive tickets. API: [04-api.md](04-api.md).
+With A, elements of one batch get consecutive tickets. API: [04-api.md](04-api.md).
 
 ## Roles
 
@@ -266,7 +366,6 @@ Compile-time policies; breaking the promise is undefined behaviour.
 | Use when | `T` small, nothrow-movable | `T` large, non-movable, or variable size |
 | Cost | one move in, one move out | allocation or pool, extra cache miss on pop |
 | Slot size | `sizeof(T) + 8`, padded | 8 or 16 bytes: several per line, remap matters |
-| Lock-free variants | not with C (entry must be one word) | required by C and D |
 | Goes wrong | long copy inside the claimed window lengthens every stall | pool exhaustion becomes a second "full" condition |
 
 ## Decision
@@ -276,10 +375,10 @@ Compile-time policies; breaking the promise is undefined behaviour.
 | Default bounded MPMC | A; `full` and `empty` mean "not ready" | shipped |
 | One side single-threaded | role policies; `spsc_ring` when both | shipped |
 | Blocking `push` / `pop` | A plus eventcounts ([07-waiting.md](07-waiting.md)) | shipped |
-| Exact "empty" | only after `close()`: `closed` | not offered otherwise |
-| Survive stalled or killed threads | C (SCQ) | next |
-| Unbounded or elastic | D, as a chain of rings | next |
-| Maximum throughput, order relaxed | E, sharded | next ([22-roadmap.md](22-roadmap.md)) |
+| Exact "empty" | `policy::lock_free` (C): `empty` means nothing was inside at some instant of the call, or only elements that a pop in flight is taking. Default (A): only after `close()`, as `closed` | shipped with C; not offered by A |
+| Survive stalled or killed threads | C (SCQ): `policy::lock_free` | shipped |
+| Unbounded or elastic | D, as a chain of rings: `elastic_queue` | shipped |
+| Order relaxed, contention spread over shards | E: `sharded_queue`; the gain is unmeasured | shipped |
 
 Why A: one contended RMW per side, the target in the vision; small state space to model check; inline payload of any nothrow-movable `T`. What it gives up, stated in the public contract: lock-freedom and exact empty.
 

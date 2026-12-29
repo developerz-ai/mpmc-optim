@@ -15,7 +15,7 @@ if(MPMC_HAS_LIBFUZZER)
   # The queues are compiled again, so that the fuzzer sees their coverage.
   set(unit ${PROJECT_SOURCE_DIR}/tests/unit)
   add_executable(fuzz_queue fuzz_queue.cpp ${unit}/matrix_mm.cpp ${unit}/matrix_ms.cpp
-                            ${unit}/matrix_sm.cpp ${unit}/matrix_ss.cpp)
+                            ${unit}/matrix_sm.cpp ${unit}/matrix_ss.cpp ${unit}/matrix_lf.cpp)
   target_include_directories(fuzz_queue PRIVATE ${PROJECT_SOURCE_DIR}/tests)
   target_link_libraries(fuzz_queue PRIVATE mpmc::mpmc mpmc_warnings Threads::Threads)
   target_compile_options(fuzz_queue PRIVATE -fsanitize=fuzzer)

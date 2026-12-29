@@ -1,6 +1,6 @@
 # 💡 Idea docs
 
-One topic per file. One owning doc per fact; everywhere else links to it. The bounded queue is in [`include/mpmc/`](../../include/mpmc) (status: [22-roadmap.md](22-roadmap.md)); sections describing later variants say so. Numbers are targets unless a source is cited.
+One topic per file. One owning doc per fact; everywhere else links to it. The queues are in [`include/mpmc/`](../../include/mpmc) (status: [22-roadmap.md](22-roadmap.md)); sections about what is not built say so. Numbers are targets unless a source is cited.
 
 ## 🧭 Direction
 
@@ -20,7 +20,7 @@ One topic per file. One owning doc per fact; everywhere else links to it. The bo
 | [04-api.md](04-api.md) | Public API, concepts, error and close semantics, batching |
 | [27-c-abi.md](27-c-abi.md) | C interface: contract decisions, size classes, linking, ABI promise |
 | [05-memory-model.md](05-memory-model.md) | C++ atomics, orderings, fences, per-operation justification |
-| [06-progress-and-reclamation.md](06-progress-and-reclamation.md) | Progress guarantees, ABA, hazard pointers, epochs |
+| [06-progress-and-reclamation.md](06-progress-and-reclamation.md) | Progress guarantees, ABA, reclamation |
 | [07-waiting.md](07-waiting.md) | Spin, backoff, park, futex, eventcount |
 
 ## 🧱 Memory and lifetime

@@ -13,3 +13,5 @@ if(NOT CMAKE_CXX_FLAGS MATCHES "sanitize=thread" AND NOT MPMC_TEST_LAUNCHER MATC
                 LABELS unit)
 endif()
 mpmc_add_test(memory_queue_test SOURCES queue_test.cpp LABELS unit PROCESSORS 2)
+# The elastic queue: pages of idle segments.
+mpmc_add_test(memory_elastic_test SOURCES elastic_test.cpp LABELS unit)

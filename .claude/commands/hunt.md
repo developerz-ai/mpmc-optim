@@ -10,6 +10,7 @@ Suspect: $ARGUMENTS
 | Suspicion | Start with |
 |---|---|
 | Weak ordering, lost wakeup, close race | `bun scripts/test.ts release model` |
+| Lost wakeup or wrong `full` with more than 3 threads | `MPMC_SIM_RUNS=500000 bun scripts/test.ts release sim_queues`; known calls: a scenario in `tests/sim/sim_test.cpp` |
 | Data race | `bun scripts/test.ts tsan stress` |
 | Use after free, double destroy, leak | `bun scripts/test.ts asan-ubsan stress` |
 | Rare schedule, or a seed that failed | `MPMC_SEED=<n> bun scripts/test.ts release stress` |

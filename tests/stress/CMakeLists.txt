@@ -20,3 +20,14 @@ endforeach()
 mpmc_add_test(stress_matrix_shared_portable SOURCES matrix_shared_test.cpp LABELS stress
               TIMEOUT 1800 PROCESSORS 4 ARGS park)
 target_compile_definitions(stress_matrix_shared_portable PRIVATE MPMC_PARK_PORTABLE)
+
+# The sharded queue: the same matrix and oracle, per-producer order.
+mpmc_add_test(stress_sharded SOURCES sharded_test.cpp LABELS stress TIMEOUT 1800 PROCESSORS 4)
+
+# The lock-free core (policy::lock_free): the same matrix and oracle.
+mpmc_add_test(stress_matrix_scq SOURCES matrix_scq_test.cpp LABELS stress TIMEOUT 1800 PROCESSORS 4)
+mpmc_add_test(stress_scq SOURCES scq_contract_test.cpp scq_linearizability_test.cpp LABELS stress
+              TIMEOUT 1800 PROCESSORS 4)
+
+# The elastic queue: the same matrix, oracle and linearizability checker.
+mpmc_add_test(stress_elastic SOURCES elastic_test.cpp LABELS stress TIMEOUT 1800 PROCESSORS 4)

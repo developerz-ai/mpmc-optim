@@ -5,7 +5,7 @@ the source of truth for rules, `docs/idea/` for design. Stay under 12,000 charac
 
 ## Stack
 
-Header-only C++23 bounded MPMC queue in `include/mpmc/`, and a C ABI over it (`include/mpmc/mpmc.h`, `src/`). GCC and Clang, libstdc++ and libc++, x86-64 and AArch64, Linux
+Header-only C++23 MPMC queues in `include/mpmc/` (bounded, `policy::lock_free`, sharded, elastic), and a C ABI over the bounded one (`include/mpmc/mpmc.h`, `src/`). GCC and Clang, libstdc++ and libc++, x86-64 and AArch64, Linux
 and macOS. No runtime dependency. Repo tooling is Bun TypeScript in `scripts/`; tests use `tests/support/check.hpp`, no
 framework. The gate is `bin/check`. CI's `ci-ok` job is red when any leg is red.
 
@@ -24,7 +24,7 @@ framework. The gate is `bin/check`. CI's `ci-ok` job is red when any leg is red.
   `detail/park.hpp`, which talk to the machine, are exempt.
 - An ordering added, weakened or strengthened without all three: the pairing edge named in a comment, a mutant that a
   test kills, and the row in `docs/idea/05-memory-model.md` (`07-waiting.md` for the eventcount).
-- `seq_cst` with no store-load (Dekker) pattern named. Weaker than `seq_cst` on one of the four accesses of a pattern
+- `seq_cst` with no store-load (Dekker) pattern named (`scq_orders` excepted: `05-memory-model.md` says why). Weaker than `seq_cst` on one of the four accesses of a pattern
   that needs it: one weak access voids the proof.
 - `atomic_thread_fence`: TSan does not model it. `memory_order::consume`. An operator form (`++x`, `x = v`).
 - `compare_exchange_weak` outside a loop, or a CAS that ignores the value it loaded on failure.
@@ -32,9 +32,10 @@ framework. The gate is `bin/check`. CI's `ci-ok` job is red when any leg is red.
 **Slot protocol**
 - Any access to a slot's element, reads and SIMD loads included, before the sequence load that grants it, or after the
   sequence store that gives it away.
-- Ticket, lap or index arithmetic outside `include/mpmc/detail/ticket.hpp`. Tickets compared with `<` instead of a
+- Ticket, lap or index arithmetic outside `include/mpmc/detail/ticket.hpp`, or segment refs outside `detail/segment_ref.hpp`. Tickets compared with `<` instead of a
   signed difference. A ticket stored in 32 bits.
-- A path that claims a ticket and can return without publishing the slot.
+- A path that claims a ticket and can return without publishing the slot. A proof that needs no more threads than slots.
+- Room or an element that appears (a link, a spare, a close) with no notify after it.
 - A push that can report `ok` after `close()` won, or a pop that reports `closed` while an element can still appear.
 - A park without announce, recheck, sleep in that order. A woken thread that returns without passing the wake on while
   its side is still actionable.

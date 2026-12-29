@@ -24,6 +24,7 @@ struct consumers_tag {};
 struct checks_tag {};
 struct stats_tag {};
 struct allocator_tag {};
+struct progress_tag {};
 
 // Waiting. Every policy but no_wait adds push, pop and their timed forms.
 struct no_wait {
@@ -75,6 +76,14 @@ struct single_consumer {
   using category = consumers_tag;
 };
 
+// What a thread that stops inside an operation costs the others.
+struct mutex_free {
+  using category = progress_tag;
+};  // default. It holds its ticket: the other side stops there until it resumes
+struct lock_free {
+  using category = progress_tag;
+};  // it holds one slot of capacity. A push is 6 shared RMWs, a pop 4: detail/scq_ring.hpp
+
 struct unchecked {
   using category = checks_tag;
 };
@@ -117,8 +126,14 @@ struct use_backend {
 template <template <bool CanBlock> class O>
 struct use_orders {
   using category = orders_tag;
-  template <bool CanBlock>
+  template <bool CanBlock, bool>
   using type = O<CanBlock>;
+};
+// The orders of the core that the other policies select.
+struct shipped_orders {
+  using category = orders_tag;
+  template <bool CanBlock, bool Scq>
+  using type = std::conditional_t<Scq, scq_orders<CanBlock>, ring_orders<CanBlock>>;
 };
 
 template <class P, class Tag>
@@ -143,10 +158,11 @@ concept known_policy =
     in_category<P, policy::capacity_tag> || in_category<P, policy::producers_tag> ||
     in_category<P, policy::consumers_tag> || in_category<P, policy::checks_tag> ||
     in_category<P, policy::stats_tag> || in_category<P, policy::allocator_tag> ||
-    in_category<P, backend_tag> || in_category<P, orders_tag>;
+    in_category<P, policy::progress_tag> || in_category<P, backend_tag> ||
+    in_category<P, orders_tag>;
 
 template <class Wait, class Layout, class Capacity, class Producers, class Consumers, class Checks,
-          class Stats, class Allocator, class Backend, class Orders>
+          class Stats, class Allocator, class Backend, class Orders, class Progress>
 struct config {
   using wait = Wait;
   using layout = Layout;
@@ -160,8 +176,11 @@ struct config {
   static constexpr bool single_consumer = std::same_as<Consumers, policy::single_consumer>;
   static constexpr bool checked = std::same_as<Checks, policy::checked>;
   static constexpr bool stats = std::same_as<Stats, policy::counters>;
+  // The core is scq_ring. One producer and one consumer get spsc_ring, which is wait-free.
+  static constexpr bool lock_free =
+      std::same_as<Progress, policy::lock_free> && !(single_producer && single_consumer);
   // Parking needs the store-load (Dekker) handshake, so only parking queues pay for seq_cst.
-  using orders = typename Orders::template type<parks>;
+  using orders = typename Orders::template type<parks, lock_free>;
 };
 
 template <class... Ps>
@@ -175,7 +194,8 @@ using make_config = config<select_t<policy::wait_tag, policy::spin_then_park, Ps
                            select_t<policy::stats_tag, policy::no_stats, Ps...>,
                            select_t<policy::allocator_tag, default_allocator, Ps...>,
                            select_t<backend_tag, use_backend<native_backend>, Ps...>,
-                           select_t<orders_tag, use_orders<ring_orders>, Ps...>>;
+                           select_t<orders_tag, shipped_orders, Ps...>,
+                           select_t<policy::progress_tag, policy::mutex_free, Ps...>>;
 
 }  // namespace detail
 }  // namespace mpmc::inline v1

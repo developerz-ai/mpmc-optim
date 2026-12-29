@@ -2,6 +2,7 @@
 // offers the operations that the backend maps atomics and cells to.
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <new>
@@ -9,9 +10,9 @@
 #include <utility>
 #include <vector>
 
-#include "cells.hpp"
 #include "driver.hpp"
 #include "graph.hpp"
+#include "objects.hpp"
 #include "recorder.hpp"
 #include "scheduler.hpp"
 
@@ -22,12 +23,17 @@ struct limits {
   int spurious_cas = 0;         // per thread: weak compare-exchange failures without a reason
   int spurious_wakes = 0;       // per thread: park() returns that nobody caused
   int slow_pauses = 0;          // per thread: spin-wait pauses that take no time on the clock
+  int refused_blocks = 0;       // per thread: requests that mc::allocator refuses
   bool allow_deadlock = false;  // a run may end with threads asleep, without its final checks
 };
 
 class engine final : public recorder {
  public:
-  static constexpr std::size_t arena_size = std::size_t{256} * 1024;
+  // The main thread's part, then one for each thread: what a thread allocates must have the same
+  // address in every run that repeats its steps, whatever the other threads do.
+  static constexpr std::size_t main_arena = std::size_t{256} * 1024;
+  static constexpr std::size_t thread_arena = std::size_t{64} * 1024;
+  static constexpr std::size_t arena_size = main_arena + max_threads * thread_arena;
 
   // `body` sets a run up through the engine: objects, threads, final checks. `walk` may be null.
   engine(limits bounds, driver* walk, void (*body)(const void*), const void* context)
@@ -48,6 +54,7 @@ class engine final : public recorder {
   [[nodiscard]] static engine& active() noexcept { return *active_run; }
   [[nodiscard]] const limits& bounds() const noexcept { return bounds_; }
   [[nodiscard]] ending last_ending() const noexcept { return ending_; }
+  [[nodiscard]] const objects& made() const noexcept { return objects_; }
 
   // Runs the next unexplored execution. False when there is none.
   bool advance() {
@@ -60,13 +67,22 @@ class engine final : public recorder {
 
   // --- Setup: what the program is made of -----------------------------------------------------------
 
+  // The one thing here that threads may do too.
   void* allocate(std::size_t size, std::size_t alignment) {
-    const std::size_t at = (arena_used_ + alignment - 1) & ~(alignment - 1);
-    if (alignment > static_cast<std::size_t>(arena_alignment) || at + size > arena_size) {
+    std::byte* part = arena_;
+    std::size_t part_size = main_arena;
+    std::size_t* used = &arena_used_;
+    if (concurrent()) {
+      part += main_arena + static_cast<std::size_t>(running_->id) * thread_arena;
+      part_size = thread_arena;
+      used = &running_->arena_used;
+    }
+    const std::size_t at = (*used + alignment - 1) & ~(alignment - 1);
+    if (alignment > static_cast<std::size_t>(arena_alignment) || at + size > part_size) {
       fail(failure::misuse, "the run's arena is too small for this allocation");
     }
-    arena_used_ = at + size;
-    return arena_ + at;
+    *used = at + size;
+    return part + at;
   }
   void add_thread(void (*body)(void*), void* context, int stage) {
     if (phase_ != phase::setup || thread_count_ == max_threads) {
@@ -80,13 +96,33 @@ class engine final : public recorder {
   // Runs after every thread has ended, in reverse order of registration.
   void at_end(void (*body)(void*), void* context) { at_end_.push_back({body, context}); }
 
-  // The sleep queue of a futex word is the location after it.
-  int new_location(bool is_futex) {
-    const int location = new_id();
-    if (is_futex) new_id();
+  // --- Objects and their memory, in any phase ---------------------------------------------------------
+
+  // The location of a new atomic. The sleep queue of a futex word is the location after it.
+  int new_location(void* address, bool is_futex) {
+    const int location = new_object(address, is_futex);
+    if (is_futex) new_object(address);
     return location;
   }
-  int new_cell(bool may_leak) { return new_id(may_leak); }
+  int new_cell(void* address, bool may_leak) { return new_object(address, false, may_leak); }
+
+  // A block for mc::allocator, or null: refused, one of the thread's choices while it has any left.
+  void* new_block(std::size_t size, std::size_t alignment) {
+    if (concurrent() && running_->refused_blocks < bounds_.refused_blocks && choose(2) == 1) {
+      ++running_->refused_blocks;
+      return nullptr;
+    }
+    ++blocks_;
+    return allocate(size, alignment);
+  }
+  void free_block(const void* block, std::size_t size) {
+    --blocks_;
+    if (concurrent()) free_objects(block, size);
+  }
+  // Before the first look at an object: a null or wild pointer is a finding, not a crash.
+  void check_address(const void* object) {
+    if (!in_arena(object)) fail(failure::lifetime, "used through a pointer to no object");
+  }
 
   // --- Operations. Outside the threads phase there is one thread, and values are plain ----------------
 
@@ -146,7 +182,7 @@ class engine final : public recorder {
 
   void touch(int cell, touch_op op) {
     if (concurrent()) touch_cell(cell, op);
-    if (const char* wrong = lifetimes_.apply(cell, op)) fail(failure::lifetime, wrong);
+    if (const char* wrong = objects_.apply(cell, op)) fail(failure::lifetime, wrong);
   }
 
   // A spin-wait pause. Two identical read-only rounds in a row mean that further ones change
@@ -210,6 +246,7 @@ class engine final : public recorder {
 
  private:
   static constexpr std::align_val_t arena_alignment{4096};
+  static constexpr int most_steps_alone = 1'000'000;
   struct callback {
     void (*body)(void*);
     void* context;
@@ -219,17 +256,19 @@ class engine final : public recorder {
     phase_ = phase::setup;
     ending_ = ending::complete;
     arena_used_ = 0;
+    blocks_ = 0;
+    steps_alone_ = 0;
     thread_count_ = 0;
     at_end_.clear();
     values_.clear();
-    lifetimes_.clear();
+    objects_.clear();
     main_.restart();
     main_.resume_from(host_);
     if (ending_ != ending::complete) return;
 
     if (graph_.events.empty()) {
       graph_.start(values_);
-    } else if (graph_.newest.size() != values_.size()) {
+    } else if (graph_.fixed != static_cast<int>(values_.size())) {
       failure_ = failure::nondeterministic;
       message_ = "setup created a different number of objects";
       ending_ = ending::failed;
@@ -239,9 +278,11 @@ class engine final : public recorder {
     if (ending_ == ending::complete) ending_ = check_waiting();
     if (ending_ != ending::complete) return;
 
-    for (std::size_t i = 0; i < values_.size(); ++i) {
-      const history h(graph_, static_cast<int>(i));
-      values_[i] = graph_.at(h[h.size() - 1]).value;
+    values_.resize(static_cast<std::size_t>(objects_.size()));
+    for (int i = 0; i < std::min(objects_.size(), static_cast<int>(graph_.newest.size())); ++i) {
+      if (graph_.newest_at(i) < 0) continue;  // made by a thread and never used
+      const history h(graph_, i);
+      values_[static_cast<std::size_t>(i)] = graph_.at(h[h.size() - 1]).value;
     }
     phase_ = phase::end;
     main_.resume_from(host_);
@@ -290,7 +331,8 @@ class engine final : public recorder {
     e.body_(e.context_);
     e.host_.resume_from(e.main_);
     for (std::size_t i = e.at_end_.size(); i-- > 0;) e.at_end_[i].body(e.at_end_[i].context);
-    if (e.lifetimes_.any_leaked()) e.fail(failure::lifetime, "an object was never destroyed");
+    if (e.objects_.any_leaked()) e.fail(failure::lifetime, "an object was never destroyed");
+    if (e.blocks_ != 0) e.fail(failure::lifetime, "a block of memory was never freed");
     e.host_.resume_from(e.main_);
     std::unreachable();
   }
@@ -303,15 +345,30 @@ class engine final : public recorder {
     e.leave();
   }
 
-  int new_id(bool may_leak = true) {
-    if (phase_ != phase::setup) {
-      fail(failure::misuse, "atomics and cells are created during setup, not by threads");
+  int new_object(void* address, bool is_futex = false, bool may_leak = true) {
+    if (!in_arena(address)) {
+      fail(failure::misuse, "an atomic or cell outside the memory of the run");
     }
+    if (concurrent()) return make_object(address, is_futex, may_leak);
+    const auto location = static_cast<int>(values_.size());
+    object o;
+    o.address = address;
+    o.may_leak = may_leak;
     values_.push_back(0);
-    lifetimes_.add(may_leak);
-    return static_cast<int>(values_.size()) - 1;
+    objects_.add(o);
+    return location;
   }
-  [[nodiscard]] std::uint64_t& value_of(int location) noexcept {
+  [[nodiscard]] bool in_arena(const void* p) const noexcept {
+    // As numbers: what is below the arena wraps and is too large.
+    return reinterpret_cast<std::uintptr_t>(p) - reinterpret_cast<std::uintptr_t>(arena_) <
+           arena_size;
+  }
+  // For the main thread. A broken queue can keep the final checks busy for ever: that is a finding.
+  [[nodiscard]] std::uint64_t& value_of(int location) {
+    if (++steps_alone_ == most_steps_alone) {
+      fail(failure::livelock, "the main thread goes on for ever");
+    }
+    if (objects_.at(location).freed) fail(failure::lifetime, use_after_free);
     return values_[static_cast<std::size_t>(location)];
   }
 
@@ -322,10 +379,11 @@ class engine final : public recorder {
   const void* context_;
   bool started_ = false;
   std::vector<callback> at_end_;
-  std::byte* arena_;  // memory of the current run: nothing in it is freed one by one
+  std::byte* arena_;  // memory of the current run: what is freed is not handed out again
   std::size_t arena_used_ = 0;
+  int blocks_ = 0;                     // that mc::allocator handed out and did not get back
+  int steps_alone_ = 0;                // of the main thread, on atomics
   std::vector<std::uint64_t> values_;  // by location, outside the threads phase
-  lifetimes lifetimes_;
 };
 
 }  // namespace mc

@@ -8,6 +8,8 @@
 //     read-modify-writes only (C++20 dropped the same-thread stores that C++11 also counted).
 //   - The seq_cst operations have one total order that agrees with strongly-happens-before and with
 //     coherence ([atomics.order]/4). No fences: the backend contract has none.
+//   - An atomic that a thread makes: any use that its construction does not happen before is a data
+//     race. Not a rule on graphs, because construction is no event: objects.hpp.
 //   - Under-approximated: sequenced-before and reads-from together are acyclic, so a load never sees
 //     a store that depends on it, or merely follows it, in program order (the LB litmus test). Armv8
 //     and POWER may show LB for relaxed code: a bug that needs it is not found here.

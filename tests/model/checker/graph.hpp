@@ -92,10 +92,12 @@ class graph {
  public:
   std::vector<event> events;
   std::vector<std::int16_t> newest;  // per location: the event added last
+  int fixed = 0;                     // locations from here on belong to objects that threads made
 
   void start(std::span<const std::uint64_t> initial) {
     events.clear();
     newest.assign(initial.size(), -1);
+    fixed = static_cast<int>(initial.size());
     for (std::size_t i = 0; i < initial.size(); ++i) {
       event e;
       e.location = static_cast<std::int16_t>(i);
@@ -124,6 +126,15 @@ class graph {
     }
     events.push_back(e);
     return position;
+  }
+  // Before the first access to an object that a thread made: its initial value, 0.
+  void introduce(int location) {
+    const auto at_least = static_cast<std::size_t>(location) + 1;
+    if (newest.size() < at_least) newest.resize(at_least, -1);
+    if (newest_at(location) >= 0) return;
+    event e;
+    e.location = static_cast<std::int16_t>(location);
+    append(e);
   }
   // Puts a write at `rank` of its modification order and moves the later ones up.
   int insert(event write, int rank) {

@@ -18,6 +18,7 @@
 #include "model/queue_programs.hpp"
 #include "model/ring_programs.hpp"
 #include "model/rival_programs.hpp"
+#include "model/scq_mutants.hpp"
 #include "support/check.hpp"
 
 namespace {
@@ -226,9 +227,31 @@ TEST("every ordering that the headers name has a mutant") {
       "handshake_store",
       "handshake_load",  // ring_orders: only used to define the others
       "detect",          // check_orders: relaxed already
+      "assign",          // shard_orders: relaxed already
+      // elastic_orders: weakened, each in turn, in elastic_mutation_test.cpp and, what hands a new
+      // segment or bucket over, in elastic_create_mutation_test.cpp
+      "chain_publish",
+      "chain_load",
+      "chain_retry",
+      "guard",
+      "tail_observe",
+      "head_observe",
+      "tenure_publish",
+      "owned",
+      "index_claim",
+      "directory_entry",
+      "directory_install",
+      "directory_adopt",
+      "single_claim",
+      "create_claim",
+      "create_return",
+      "create_look",
+      "link_publish",
+      "link_walk",
   };
   known.insert(ring_member_names.begin(), ring_member_names.end());
   known.insert(eventcount_member_names.begin(), eventcount_member_names.end());
+  known.insert(scq_member_names.begin(), scq_member_names.end());  // scq_mutation_test.cpp
   std::set<std::string, std::less<>> found;
   for (const auto& file : std::filesystem::recursive_directory_iterator(MPMC_INCLUDE_DIR)) {
     if (file.path().extension() != ".hpp") continue;

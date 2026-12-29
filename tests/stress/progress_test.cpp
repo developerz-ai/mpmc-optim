@@ -49,6 +49,14 @@ TEST("a thread stopped at any step: the default ring") {
   progress<chaotic<tracked>>("spin_then_park", false);
 }
 
+// The same script on the lock-free core: no step of a push or a pop stops the others.
+TEST("a thread stopped at any step: policy::lock_free") {
+  using policy::lock_free;
+  progress<chaotic<wide, lock_free, policy::no_wait>>("lock_free no_wait", true);
+  progress<chaotic<tracked, lock_free>>("lock_free", true);
+  progress<chaotic<wide, lock_free, policy::padded, policy::park>>("lock_free park", true);
+}
+
 TEST("a stalled producer blocks consumers, not producers, until it resumes") {
   chaotic<wide> q{4};
   {

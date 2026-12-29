@@ -1,8 +1,21 @@
 # ⚡ mpmc-optim
 
-> **A bounded multi-producer multi-consumer queue for C++23. Header-only, no dependencies, with a C library for other languages.**
+> **Multi-producer multi-consumer queues for C++23: bounded, lock-free, sharded and elastic. Header-only, no dependencies, with a C library for other languages.**
 
 [![ci](https://github.com/developerz-ai/mpmc-optim/actions/workflows/ci.yml/badge.svg)](https://github.com/developerz-ai/mpmc-optim/actions/workflows/ci.yml) [![release](https://img.shields.io/github/v/release/developerz-ai/mpmc-optim)](https://github.com/developerz-ai/mpmc-optim/releases) [![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+## 🧭 Pick a queue
+
+| You need | Use | Order | The price |
+|---|---|---|---|
+| A bounded queue. Start here | `mpmc::queue<T>` | FIFO | A thread suspended mid-operation can hold up the others |
+| A suspended thread must not stop the rest | `mpmc::queue<T, mpmc::policy::lock_free>` | FIFO | 6 + 4 shared atomic read-modify-writes per push + pop, against 1 + 1 |
+| Room for bursts without reserving it up front | `mpmc::elastic_queue<T>` | FIFO | Growing allocates; no segment is freed before the queue is destroyed |
+| Less contention on one head and tail | `mpmc::sharded_queue<T>` | Per producer handle only | `full` is per shard; with one shard it is pointless |
+
+`#include <mpmc/mpmc.hpp>` brings all of them. They share their operation names, but not every meaning: [which queue, in detail](docs/idea/04-api.md#which-queue).
+
+## 🚀 Quick start
 
 ```cpp
 // check: run
@@ -23,14 +36,60 @@ int main() {
 }
 ```
 
+## 🧩 The other queues
+
+**Lock-free.** For threads that the scheduler or a higher priority can stop at any point. A stopped push or pop costs one slot; the others go on. [Example](examples/lock_free.cpp).
+
+```cpp lock-free
+// check: run
+#include <mpmc/mpmc.hpp>
+
+int main() {
+  mpmc::queue<int, mpmc::policy::lock_free> q(1024);
+  if (q.push(42) != mpmc::status::ok) return 1;
+  return q.pop() == 42 ? 0 : 2;
+}
+```
+
+**Elastic.** One bounded ring while consumers keep up; more are linked when they do not. The segment limit has no default: you say what a stalled consumer may cost. [Example](examples/elastic.cpp).
+
+```cpp elastic
+// check: run
+#include <mpmc/mpmc.hpp>
+
+int main() {
+  mpmc::elastic_queue<int> q(256, 16);  // 256 slots a segment, at most 16 segments
+  for (int i = 0; i < 1000; ++i) {
+    if (q.try_push(i) != mpmc::status::ok) return 1;  // grows instead of saying full
+  }
+  return q.pop() == 0 ? 0 : 2;
+}
+```
+
+**Sharded.** Several rings; each producer handle stays on one. What one handle pushed stays in order; between handles there is none. [Example](examples/sharded.cpp).
+
+```cpp sharded
+// check: run
+#include <mpmc/mpmc.hpp>
+
+int main() {
+  mpmc::sharded_queue<int> q(mpmc::topology::suggested_shards(), 1024);
+  auto out = q.producer();  // one handle per thread
+  auto in = q.consumer();
+  if (out.push(42) != mpmc::status::ok) return 1;
+  q.close();
+  return in.pop() == 42 ? 0 : 2;
+}
+```
+
 ## ✅ What you get
 
-- **Bounded.** The capacity is fixed at construction and rounded up to a power of two. No push or pop allocates.
-- **FIFO.** One order for the whole queue, not only per producer.
+- **Bounded.** A capacity or a limit is fixed at construction. No push or pop allocates, except a push that grows an elastic queue.
+- **FIFO.** One order for the whole queue, not only per producer. The sharded queue is the exception.
 - **You choose per call.** `push` and `pop` wait, `try_push` and `try_pop` never do, `try_push_for` and `try_pop_for` give up after a timeout. `full` and `empty` mean "not right now". Bulk forms move many elements at once.
 - **Close and drain.** After `close()` pushes are refused, pops hand out what is left and then report `closed`. Every waiting thread wakes up.
 - **Failure is a value.** Every operation is `noexcept`. So an element needs a move constructor and a destructor that do not throw.
-- **Mutex-free, not lock-free.** A thread that the system suspends in the middle of a push or pop can hold up the others until it runs again.
+- **Mutex-free by default, not lock-free.** A thread that the system suspends in the middle of a push or pop can hold up the others until it runs again. Lock-free only with `policy::lock_free`, and [only for what it says](docs/idea/06-progress-and-reclamation.md#what-policylock_free-claims).
 
 ## 📦 Install
 
@@ -49,12 +108,12 @@ c++ -std=c++23 -pthread -Iinclude main.cpp
 ```cmake
 include(FetchContent)
 FetchContent_Declare(mpmc
-  URL https://github.com/developerz-ai/mpmc-optim/releases/download/v0.1.0/mpmc-0.1.0.tar.gz)
+  URL https://github.com/developerz-ai/mpmc-optim/releases/download/v0.2.0/mpmc-0.2.0.tar.gz)
 FetchContent_MakeAvailable(mpmc)
 target_link_libraries(app PRIVATE mpmc::mpmc)
 ```
 
-With [CPM](https://github.com/cpm-cmake/CPM.cmake) the first four lines are `CPMAddPackage("gh:developerz-ai/mpmc-optim@0.1.0")`. After an install, `find_package(mpmc CONFIG REQUIRED)` works, and `mpmc` for pkg-config and Meson.
+With [CPM](https://github.com/cpm-cmake/CPM.cmake) the first four lines are `CPMAddPackage("gh:developerz-ai/mpmc-optim@0.2.0")`. After an install, `find_package(mpmc CONFIG REQUIRED)` works, and `mpmc` for pkg-config and Meson.
 
 **vcpkg**, then `find_package(mpmc CONFIG REQUIRED)`
 
@@ -87,12 +146,13 @@ Compile-time choices, in any order: `mpmc::queue<job, mpmc::policy::park, mpmc::
 | Even a small queue to take memory only as it fills. From 1 MiB on, every queue does | `lazy_memory` |
 | Page faults paid at construction, not by push and pop | `prefaulted_memory`, `huge_pages` |
 | Misuse caught at run time: roles, handles, re-entry | `checked` |
+| A stopped thread that costs one slot, not the queue | `lock_free` |
 
 A second thread on a `single_` side is undefined behaviour, and `checked` is how to find it. More programs: [examples](examples).
 
 ## 🔌 C and other languages
 
-The same queue behind a C11 header, for elements of up to 1024 bytes:
+The default `queue` behind a C11 header, for elements of up to 1024 bytes. The lock-free, elastic and sharded queues are C++ only.
 
 ```c
 #include <mpmc/mpmc.h>
@@ -119,7 +179,8 @@ The library needs no C++ runtime, so anything that can call C can load it. There
 
 ## 🛡️ Why believe it
 
-- A [model checker](tests/model) runs small programs through every execution of the C++20 memory model (load buffering aside), so also through the reorderings that x86 hides. Then each memory ordering is weakened in turn, and a program has to fail.
+- A [model checker](tests/model) runs small programs through every execution of the C++20 memory model (load buffering aside), so also through the reorderings that x86 hides. Then memory orderings are weakened one at a time, and a program has to fail. Where none does, or none can be run, [the memory model doc](docs/idea/05-memory-model.md) says so.
+- A [simulator](tests/sim) runs random programs, blocking calls included, under random schedules that a seed repeats, and asks every sleeping thread whether it should be awake.
 - [Stress tests](tests/stress) look for lost, duplicated and reordered elements, also under ThreadSanitizer, AddressSanitizer and UBSan, and on Arm machines.
 - These find bugs. They do not prove that there are none.
 
@@ -132,7 +193,7 @@ No numbers yet. Once measured, results go to `bench/results`, each with its mach
 | Topic | Doc |
 |---|---|
 | Every call, its results and the element rules | [API](docs/idea/04-api.md) |
-| The algorithm and its proof | [Algorithms](docs/idea/03-algorithms.md) |
+| The algorithms and their proofs | [Algorithms](docs/idea/03-algorithms.md) |
 | Which ordering pairs with which | [Memory model](docs/idea/05-memory-model.md) |
 | Everything else, one topic per file | [Map](docs/idea/README.md) |
 

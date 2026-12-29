@@ -106,6 +106,7 @@ void add_rows_mm(std::vector<row>& rows);
 void add_rows_ms(std::vector<row>& rows);
 void add_rows_sm(std::vector<row>& rows);
 void add_rows_ss(std::vector<row>& rows);
+void add_rows_lf(std::vector<row>& rows);  // policy::lock_free
 
 inline const std::vector<row>& matrix() {
   static const std::vector<row> rows = [] {
@@ -114,6 +115,7 @@ inline const std::vector<row>& matrix() {
     add_rows_ms(all);
     add_rows_sm(all);
     add_rows_ss(all);
+    add_rows_lf(all);
     return all;
   }();
   return rows;

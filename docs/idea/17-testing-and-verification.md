@@ -2,7 +2,7 @@
 
 **A correctness claim needs a checker that fails when the code is wrong. Prove that with ordering mutation: weaken each `memory_order`, and some test or checker must fail.** Stress on x86 alone cannot kill those mutants.
 
-As of 2026-11. The suite is in [`tests/`](../../tests), one CTest label per layer. External tools (GenMC, rr, QEMU) have not been run here: their rows cite docs.
+As of 2026-12. The suite is in [`tests/`](../../tests), one CTest label per layer. External tools (GenMC, rr, QEMU) have not been run here: their rows cite docs.
 
 ## Layers
 
@@ -13,6 +13,7 @@ As of 2026-11. The suite is in [`tests/`](../../tests), one CTest label per laye
 | Unit, single thread | Full, empty, wrap, move-only, destructor counts (I6) | Races |
 | Differential fuzz (libFuzzer) against a model | Sequential logic | Races |
 | Stress with oracle, linearizability | I1, I2, I3, linearizability on real schedules | Rare schedules, weak memory on x86 |
+| Simulated schedules | Wrong interleavings, lost wakes, wrong `full`, `empty`, `closed`: up to six threads, blocking and timed calls | Weak memory; a schedule that random choice rarely draws |
 | TSan stress | Data races on executed schedules | Fences, weak-memory-only bugs ([16](16-sanitizers-and-valgrind.md#tsan)) |
 | Model checker, mutation | All executions of a small program under a weak model | Large programs, load buffering |
 | Arm hardware | Real weak-memory behaviour | Low probability per run |
@@ -21,7 +22,7 @@ As of 2026-11. The suite is in [`tests/`](../../tests), one CTest label per laye
 |---|---|
 | `unit` | `tests/unit`, `tests/memory`, part of `tests/c_api` |
 | `compile-fail` | `tests/compile-fail` |
-| `stress` | `tests/stress`, pool and C threads tests |
+| `stress` | `tests/stress`, `tests/sim`, pool and C threads tests |
 | `model`, `mutation` | `tests/model` |
 | `fuzz` | `tests/fuzz` |
 | `consumer` | `tests/consumer`: every install route |
@@ -203,23 +204,41 @@ Shipped: [`tests/stress/chaos_backend.hpp`](../../tests/stress/chaos_backend.hpp
 | Fault | How | Catches |
 |---|---|---|
 | Yield points | Chaos backend, between atomic steps | Windows a fast machine never opens |
-| Stalled thread | A thread stops between claim and hand-off (`progress_test.cpp`) | "Mutex-free, not lock-free" ([06](06-progress-and-reclamation.md)) as a test result |
+| Stalled thread | A thread stops between claim and hand-off, or after any step (`progress_test.cpp`) | The default ring is mutex-free, `policy::lock_free` is lock-free ([06](06-progress-and-reclamation.md)), as test results |
 | Signals (not built) | `pthread_kill` with a handler that pushes or pops | Reentrancy |
 | Oversubscription | More threads than cores | Preemption inside critical windows |
 | Allocation failure | Failing allocator at construction | Constructor cleanup |
 
 ## Deterministic schedule testing
 
+Shipped: [`tests/sim`](../../tests/sim/sim_test.cpp). The threads of a program are fibers of one real thread; every atomic operation, element access and allocation is one step, and a seeded scheduler picks who takes the next one. Sequentially consistent: it finds wrong interleavings, the model checker finds wrong orderings.
+
+| Part | What it does |
+|---|---|
+| Random programs | Every queue type, `sharded_queue` over `policy::lock_free` included: 1 to 3 producers and consumers with try, bulk, timed and blocking calls, and `close` |
+| Elastic cells | Segments of 1 to 8 slots; a heap that refuses requests at random and takes slot pages back, whose sequences then read as zero or as before |
+| Schedules | Half uniform, half by random priorities with change points early or late, as PCT below. Threads also stop, at a random step or right after a read-modify-write, until nobody else can run, and go on one at a time |
+| Futex | Wakes for nothing now and then; a timed sleeper may report its deadline and still have taken the wake |
+| Sleeper oracle | When every thread is asleep or done, each sleeper's call is tried on its own handle. One that would return has lost its wake |
+| At rest | With nobody in a call `empty` and `full` have no excuse: the main thread fills the queue, pops some, fills it again. This judges the floor of the elastic queue |
+| History | Patterns no legal history has, then the checker of [Linearizability](#linearizability) wherever an answer needs its licence, with the clock of the simulation. In a sharded queue each shard answers for itself |
+| Scenarios | A fixed handful of calls under random schedules, for a bug that random programs almost never write. `!` marks a call to stop in |
+| Self-test | A machine that loses wakes, a notify left out, wrong histories written by hand: each must be found |
+
+`MPMC_SEED` repeats a run, `MPMC_SIM_PROGRAM` one program or schedule, `MPMC_SIM_RUNS` sets the count. A count proves nothing until the bug has been seen at a known rate: one scenario failed once in 600,000 schedules and ran 600,000, so it missed its bug one time in three. Stops after a read-modify-write took a lost wake in segment creation from 1 in 43,000 schedules to 1 in 520 (2026-12-29).
+
+Elsewhere:
+
 | Tool | Idea | Limit |
 |---|---|---|
 | [Relacy](https://github.com/dvyukov/relacy) | Header-only; replaces `std::atomic` with `rl::atomic`, runs random or exhaustive schedules, described as a verifier "for relaxed memory models" | Code must be templated on the atomics provider. Its `fakestd` header override "may not work as compilers and standard library implementations evolve" |
 | [Loom](https://github.com/tokio-rs/loom), [Shuttle](https://github.com/awslabs/shuttle), [Coyote](https://github.com/microsoft/coyote) | Rust and .NET: an atomics shim plus a controlled scheduler | The in-repo checker is the same design |
-| PCT scheduling | Random priorities with d change points; probabilistic bound on finding depth-d bugs ([Burckhardt et al. 2010](https://doi.org/10.1145/1736020.1736040)) | Not built |
+| PCT scheduling | Random priorities with d change points; probabilistic bound on finding depth-d bugs ([Burckhardt et al. 2010](https://doi.org/10.1145/1736020.1736040)) | The idea is in `tests/sim`; the bound is not claimed there |
 | [rr chaos mode](https://robert.ocallahan.org/2016/02/introducing-rr-chaos-mode.html) | Random priorities and timeslices, then replay the failure exactly | rr runs threads one at a time; no weak-memory effects |
 
 ## Model checking
 
-**Primary checker: the in-repo one**, [`tests/model/checker/`](../../tests/model/checker). It runs the shipped headers through the backend seam, needs no extra toolchain, and catches every ordering mutant but the one argued in [05](05-memory-model.md#orderings-of-the-rings).
+**Primary checker: the in-repo one**, [`tests/model/checker/`](../../tests/model/checker). It runs the shipped headers through the backend seam, needs no extra toolchain, and each surviving or unchecked ordering mutant is listed with its reason in [05](05-memory-model.md).
 
 `mc::check` explores every execution graph once (stateless DPOR; idea cited in [`search.hpp`](../../tests/model/checker/search.hpp): Kokologiannakis et al., POPL 2022; code is ours). `mc::sample` draws random executions for programs too large to exhaust; a failure prints a schedule that `mc::replay` repeats.
 
@@ -228,8 +247,9 @@ Shipped: [`tests/stress/chaos_backend.hpp`](../../tests/stress/chaos_backend.hpp
 | Every write a read may return, and every place a write may take in modification order | As coherence and happens-before allow |
 | Release/acquire, release sequences through RMWs, one total order of `seq_cst` operations | C++20 |
 | Futex park and unpark; which sleepers a wake picks | |
-| Weak-CAS failure, spurious wake, slow spin pauses | Only up to the per-thread bounds a test sets (default 0) |
-| Reports | assertion, data race on a cell, lifetime error, deadlock (lost wakeup), livelock |
+| Atomics and cells that a thread makes, in memory from `mc::allocator` | Construction and freeing are plain writes: a use that the construction does not happen before is a data race, relaxed loads included. A use after the free is a lifetime error |
+| Weak-CAS failure, spurious wake, slow spin pauses, an allocator that refuses | Only up to the per-thread bounds a test sets (default 0) |
+| Reports | assertion, data race on a cell or with a construction, lifetime error, deadlock (lost wakeup), livelock |
 
 | Approximates | Effect |
 |---|---|
@@ -237,6 +257,8 @@ Shipped: [`tests/stress/chaos_backend.hpp`](../../tests/stress/chaos_backend.hpp
 | No fences | The backend contract has none |
 | A stale value can be read for ever; runs that spin on one are discarded | Over-approximates, then drops |
 | Time is not modelled | A deadline may pass at any moment |
+| Freed memory is not handed out again within a run | An ABA on addresses is **not** found |
+| Plain members are not seen | The atomics constructed beside them stand for them |
 | At most 8 threads, 250 events a thread | Small programs only |
 
 "Proved" means: this program, at this size, under this model. The checker is itself tested: litmus tests (`litmus_test.cpp`), seeded bugs (`detection_test.cpp`), and the search against two brute-force enumerations (`differential_test.cpp`). x86-64 and AArch64 only; skipped under TSan and RTSan (it switches stacks by hand).
@@ -265,9 +287,9 @@ Shipped: [`tests/stress/linearize.hpp`](../../tests/stress/linearize.hpp), Wing-
 
 ## Ordering mutation
 
-[`tests/model/mutation_test.cpp`](../../tests/model/mutation_test.cpp): every member of `ring_orders` and `eventcount_orders` is weakened one step (`seq_cst` to `acquire`, `release` or `acq_rel`; others to `relaxed`) through the orders seam, and a small set of model programs must fail. Also mutated: publish before construct, `closed` without its edge, no recheck, no wake chain. A header `memory_order` constant without a mutant fails the suite.
+[`tests/model/mutation_test.cpp`](../../tests/model/mutation_test.cpp) (`scq_`, `sharded_`, `elastic_` and `elastic_create_mutation_test.cpp` for the newer queues): every member of the orders structs is weakened one step (`seq_cst` to `acquire`, `release` or `acq_rel`; others to `relaxed`) through the orders seam, and a small set of model programs must fail. Also mutated: publish before construct, `closed` without its edge, no recheck, no wake chain. A header `memory_order` constant without a mutant fails the suite.
 
-A surviving mutant means: the order is stronger than needed (weaken it, or argue it in the test and in [05](05-memory-model.md)), or the programs are blind there (add one). Results per member: [05](05-memory-model.md#orderings-of-the-rings), [07](07-waiting.md#eventcount). TSan is not used to judge mutants: it cannot tell `seq_cst` from `acq_rel`.
+A surviving mutant means: the order is stronger than needed (weaken it, or argue it in the test and in [05](05-memory-model.md)), or the programs are blind there (add one). Results per member: [05](05-memory-model.md), [07](07-waiting.md#eventcount). TSan is not used to judge mutants: it cannot tell `seq_cst` from `acq_rel`.
 
 ## Weak-memory hardware and QEMU
 

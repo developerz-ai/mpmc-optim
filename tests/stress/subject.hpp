@@ -67,6 +67,9 @@ concept iterator_bulk_consumer = requires(End& q, std::back_insert_iterator<std:
 
 template <class Q>
 concept has_handles = requires(Q& q) { q.producer(), q.consumer(); };
+// A queue that has no operations of its own: every thread works through a handle.
+template <class Q>
+concept handles_only = has_handles<Q> && !requires(Q& q) { q.try_pop(); };
 
 enum class calls : std::uint8_t { attempt, block, bulk, all };
 

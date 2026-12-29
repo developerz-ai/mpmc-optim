@@ -134,8 +134,11 @@ await runScript(async (argv) => {
   try {
     log(`building the headers of ${options.baseline}`);
     const { dir, commit } = buildBaseline(options.baseline, temp);
-    const ours = current.real.filter((c) => c.binary.endsWith('bench_mpmc'));
-    const contenders = [...ours, ...contendersOf(dir, 'baseline').real];
+    const theirs = contendersOf(dir, 'baseline').real;
+    // A queue that the baseline does not have yet has nothing to be compared with.
+    const known = new Set(theirs.map((c) => c.subject.name));
+    const ours = current.real.filter((c) => known.has(c.subject.name));
+    const contenders = [...ours, ...theirs];
     return await measureAndReport({ ...session, contenders, baseline: commit });
   } finally {
     rmSync(temp, { recursive: true, force: true });

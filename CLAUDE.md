@@ -1,6 +1,6 @@
 # mpmc-optim
 
-Header-only C++23 bounded MPMC queue (`include/mpmc`, CMake target `mpmc::mpmc`, `namespace mpmc::inline v1`), a C ABI over it, and the notes that justify both. Correct on Arm and x86-64 first, proved by checkers; then fast. No runtime dependency. v0.x: the API may still break, on purpose and named in the PR.
+Header-only C++23 MPMC queues, bounded, lock-free, sharded and elastic (`include/mpmc`, CMake target `mpmc::mpmc`, `namespace mpmc::inline v1`), a C ABI over it, and the notes that justify both. Correct on Arm and x86-64 first, proved by checkers; then fast. No runtime dependency. v0.x: the API may still break, on purpose and named in the PR.
 
 ## Response rules
 - Lead with the answer. Terse. Paths and commands exact.
@@ -12,7 +12,7 @@ Header-only C++23 bounded MPMC queue (`include/mpmc`, CMake target `mpmc::mpmc`,
 | Path | Holds |
 |---|---|
 | `include/mpmc/` | Public headers. API contract: `docs/idea/04-api.md` |
-| `include/mpmc/detail/` | Rings, eventcount, parking, storage. Not public |
+| `include/mpmc/detail/` | Rings, segment chain, shards, eventcount, parking, storage. Not public. `core.hpp` picks the ring |
 | `include/mpmc/mpmc.h`, `src/` | The C ABI. A thin wrapper: queue logic never goes here |
 | `tests/support` | The whole test harness: `check.hpp`, `main.cpp` |
 | `scripts/` | Bun TypeScript tooling, no runtime dependencies. `bun scripts/help.ts` lists it |
@@ -26,6 +26,7 @@ Header-only C++23 bounded MPMC queue (`include/mpmc`, CMake target `mpmc::mpmc`,
 | API, bounds, wrap, element lifetime | `tests/unit`, `tests/fuzz` |
 | Misuse that must not compile | `tests/compile-fail` |
 | Orderings, close, lost wakeups | `tests/model`: explores weak-memory executions |
+| Rare schedules, lost wakeups, wrong `full` or `empty` with many threads | `tests/sim`: seeded schedules, not weak memory |
 | The checks themselves | label `mutation`: each weakened ordering must be caught |
 | Loss, duplication, order under load | `tests/stress`, also under `tsan` and `asan-ubsan` |
 | Mapped memory, page faults | `tests/memory` |
@@ -49,12 +50,14 @@ One stage failed: `bin/check --only <stage>` reruns it, `bin/check --list` names
 Agents in one checkout: touch only the files in your brief, no git, build in `build/agent-<name>/`, name files instead of `--changed`, `-j2`. The coordinator owns git and the full gate.
 
 ## Preventive rules (these bite before any symptom appears)
-- **Orderings live only in the `*_orders` structs** (rings: `detail/orders.hpp`; parking: `detail/eventcount.hpp`). An algorithm names a member. A literal `memory_order` elsewhere escapes the audit and the mutants.
-- **Ticket arithmetic lives only in `detail/ticket.hpp`.** Words are 64-bit, modular, with the closed bit at the bottom. `<` between tickets is a wrap bug.
+- **Orderings live only in the `*_orders` structs** (rings: `detail/orders.hpp`; segment chain: `detail/elastic_orders.hpp`; parking: `detail/eventcount.hpp`). An algorithm names a member. A literal `memory_order` elsewhere escapes the audit and the mutants.
+- **Ticket arithmetic lives only in `detail/ticket.hpp`**, segment refs only in `detail/segment_ref.hpp`. Words are 64-bit, modular, with the closed bit at the bottom. `<` between tickets is a wrap bug.
 - **Never edit library code for a test.** Tests plug in through `detail::use_backend`, `detail::use_orders` and `detail::first_lap`. Code patched for a test is not the code that ships.
 - **After a claim there is no way back.** Whatever can fail happens before it: that is why elements must be nothrow.
 - **Never touch a slot before its sequence says so**, prefetch-and-inspect and SIMD scans included. It is a data race, so undefined behaviour.
-- **"Lock-free" is a proof obligation.** A producer stalled between claim and publish blocks consumers here: write "mutex-free".
+- **"Lock-free" is a proof obligation.** A producer stalled between claim and publish blocks consumers: write "mutex-free". Only `policy::lock_free` has the proof, and only for its core.
+- **Threads are not bounded by slots.** 100 threads on capacity 1 is legal. A published proof may assume otherwise: SCQ's did, and an empty queue said `full` for good.
+- **Whatever gives a sleeper something to do is followed by a notify**: a pop, but also a new segment, a spare, a close.
 - **Green on x86 proves nothing about ordering.** x86 hides a missing acquire or release. Only the model checker, TSan and Arm see it.
 - **No `atomic_thread_fence`.** TSan does not model it, and Helgrind and DRD do not understand C++ atomics.
 - **Spacing is `mpmc::destructive_size`**, never 64 and never `std::hardware_destructive_interference_size`: that one changes with `-mtune`, and a layout must not.

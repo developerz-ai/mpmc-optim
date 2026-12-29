@@ -6,8 +6,8 @@
 #include <string>
 #include <vector>
 
-#include "cells.hpp"
 #include "graph.hpp"
+#include "objects.hpp"
 #include "schedule.hpp"
 #include "scheduler.hpp"
 
@@ -40,9 +40,15 @@ namespace mc {
 
 class tracer {
   const graph& graph_;
+  const objects& objects_;
   const std::vector<std::string>& names_;
 
+  // What a thread made is called after it: B.0 is the first atomic or cell that B constructed.
   [[nodiscard]] std::string name(int location) const {
+    if (location >= graph_.fixed) {
+      const object& o = objects_.at(location);
+      return thread_name(o.maker) + "." + std::to_string(o.number);
+    }
     const auto i = static_cast<std::size_t>(location);
     return i < names_.size() ? names_[i] : "object" + std::to_string(location);
   }
@@ -87,7 +93,22 @@ class tracer {
   }
 
  public:
-  tracer(const graph& g, const std::vector<std::string>& names) : graph_(g), names_(names) {}
+  tracer(const graph& g, const objects& made, const std::vector<std::string>& names)
+      : graph_(g), objects_(made), names_(names) {}
+
+  // The objects that the thread of `e` made just before it, or nothing.
+  [[nodiscard]] std::string made_before(const event& e) const {
+    int first = -1;
+    int last = -1;
+    for (int i = graph_.fixed; i < objects_.size(); ++i) {
+      const object& o = objects_.at(i);
+      if (o.maker != e.thread || o.next_event != e.index) continue;
+      if (first < 0) first = i;
+      last = i;
+    }
+    if (first < 0) return "";
+    return "constructs " + name(first) + (first == last ? "" : " to " + name(last));
+  }
 
   [[nodiscard]] std::string describe(const event& e) const {
     switch (e.what) {
@@ -108,19 +129,22 @@ class tracer {
   }
 };
 
-// `names`: what to call the atomics and cells, in order of construction. `steps`: the positions in
-// `g` in the order they ran.
-[[nodiscard]] inline std::string trace_of(const graph& g, std::span<const int> steps,
+// `names`: what to call the atomics and cells of the setup, in order of construction. `steps`: the
+// positions in `g` in the order they ran.
+[[nodiscard]] inline std::string trace_of(const graph& g, const objects& made,
+                                          std::span<const int> steps,
                                           const std::vector<std::string>& names) {
-  const tracer t(g, names);
+  const tracer t(g, made, names);
   std::string out = "  event   operation    (B3: fourth event of thread B; 0: the initial value)\n";
   for (const int position : steps) {
     const event& e = g.at(position);
+    const std::size_t column = std::size_t{10} + std::size_t{4} * e.thread;
+    if (const std::string made_now = t.made_before(e); !made_now.empty()) {
+      out += std::string(column, ' ') + made_now + '\n';
+    }
     std::string line = "  " + event_name(e);
-    line.resize(std::size_t{10} + std::size_t{4} * e.thread, ' ');
-    line += t.describe(e);
-    line += '\n';
-    out += line;
+    line.resize(column, ' ');
+    out += line + t.describe(e) + '\n';
   }
   return out;
 }

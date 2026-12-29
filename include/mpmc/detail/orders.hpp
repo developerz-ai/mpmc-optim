@@ -56,4 +56,78 @@ struct ring_orders {
   static constexpr std::memory_order quiescent = std::memory_order_relaxed;
 };
 
+// The lock-free core (scq_ring.hpp, scq_index.hpp). The published proof of SCQ (Nikolaev, DISC
+// 2019) assumes sequential consistency, and the algorithm is store-load patterns throughout: take
+// a ticket, then look at the entry, against write the entry, then look at the counter. So every
+// member starts at seq_cst, with or without parking. A member is weaker only where the model
+// checker still passes and its mutant one step below dies, or where nothing weaker exists and
+// the comment says why any value will do. docs/idea/05-memory-model.md has the row of each
+// member: what killed its mutant, or why a survivor stays at seq_cst.
+inline constexpr std::memory_order scq_sc = std::memory_order_seq_cst;
+
+template <bool CanBlock>
+struct scq_orders {
+  // The index rings. One total order over tickets and entries is what the proof uses.
+  // ticket_take: fetch_add of a head or a tail. entry_observe pairs with every entry write.
+  static constexpr std::memory_order ticket_take = scq_sc;
+  static constexpr std::memory_order entry_observe = scq_sc;
+  // The producer's CAS, the consumer's CAS (lap bump, unsafe mark), and their failure, which is
+  // the next observe. entry_consume: the fetch_and that takes the index out.
+  static constexpr std::memory_order entry_publish = scq_sc;
+  static constexpr std::memory_order entry_skip = scq_sc;
+  static constexpr std::memory_order entry_retry = scq_sc;
+  static constexpr std::memory_order entry_consume = scq_sc;
+  // Producer of an unsafe entry: "is my consumer past?" against ticket_take, then entry_skip.
+  static constexpr std::memory_order head_check = scq_sc;
+  // Consumer that found nothing: "is a producer behind me?" against ticket_take, entry_publish.
+  static constexpr std::memory_order tail_check = scq_sc;
+  // The CAS that drags the tail up to the head, and its failure: the next tail_check.
+  static constexpr std::memory_order tail_catch_up = scq_sc;
+  static constexpr std::memory_order catch_up_retry = scq_sc;
+  // The budget of failed tickets is a hint: spent, it sends a consumer to look instead of taking
+  // a ticket, and `empty` is never concluded from it. Relaxed: any value read is safe.
+  static constexpr std::memory_order budget_check = std::memory_order_relaxed;
+  static constexpr std::memory_order budget_spend = std::memory_order_relaxed;
+  static constexpr std::memory_order budget_refill = std::memory_order_relaxed;
+  // The look that answers `empty` (and `full`, on the ring of free indices) without a ticket:
+  // head, tail, the entries between them, head again. Store-load against the other side:
+  // look_tail with the producer's ticket_take, look_entry with entry_publish, look_head with
+  // the consumer's ticket_take. In a parking queue they are the recheck of the sleep handshake.
+  static constexpr std::memory_order look_head = scq_sc;
+  static constexpr std::memory_order look_tail = scq_sc;
+  static constexpr std::memory_order look_entry = scq_sc;
+
+  // Indices never used so far. fresh_take is a CAS: atomicity gives each index one first owner.
+  // fresh_check also bounds the seal, and then pairs with fresh_take.
+  static constexpr std::memory_order fresh_check = scq_sc;
+  static constexpr std::memory_order fresh_take = scq_sc;
+  static constexpr std::memory_order fresh_retry = scq_sc;
+
+  // Close. close_publish is the fetch_or of the closed bit; close_observe pairs with it.
+  static constexpr std::memory_order close_publish = scq_sc;
+  static constexpr std::memory_order close_observe = scq_sc;
+  // commit is the push's point of no return: a fetch_add on its cell's state. Relaxed: it and
+  // seal are RMWs on one word, so one of them is first, and that is all the claim needs. A
+  // commit that finds the cell sealed undoes itself with commit_done, which carries the edge
+  // from the seal, and through it from the close, to the `closed` it returns.
+  static constexpr std::memory_order commit = std::memory_order_relaxed;
+  // seal: a consumer's CAS, open to sealed. It read the closed bit before, and releases that to
+  // the commit it refuses. seal_refused is its failure: it reads the count of a push in flight,
+  // store-load against commit_done when the consumer then goes to sleep.
+  static constexpr std::memory_order seal = std::memory_order_acq_rel;
+  static constexpr std::memory_order seal_refused = scq_sc;
+  // After the publish: a fetch_sub. Pairs with seal and seal_refused.
+  static constexpr std::memory_order commit_done = scq_sc;
+  // How far the seals reach, or that every cell is sealed for good. A pop that reads "all" skips
+  // the walk and must still see every element a committed push has put: the pair needs release
+  // and acquire at least. sealed_publish is a store ("all") or the success of a CAS (a mark).
+  static constexpr std::memory_order sealed_publish = scq_sc;
+  static constexpr std::memory_order sealed_observe = scq_sc;
+
+  // size_approx: three words read at different times (I7).
+  static constexpr std::memory_order hint = std::memory_order_relaxed;
+  // Constructor and destructor: the caller hands the ring over with a happens-before.
+  static constexpr std::memory_order quiescent = std::memory_order_relaxed;
+};
+
 }  // namespace mpmc::inline v1::detail

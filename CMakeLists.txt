@@ -4,7 +4,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/cmake/MpmcVersion.cmake")
 project(
   mpmc
   VERSION ${MPMC_GIT_VERSION}
-  DESCRIPTION "C++23 multi-producer multi-consumer queue, header-only"
+  DESCRIPTION "C++23 multi-producer multi-consumer queues, header-only"
   HOMEPAGE_URL "https://github.com/developerz-ai/mpmc-optim"
   LANGUAGES CXX)
 

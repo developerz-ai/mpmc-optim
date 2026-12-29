@@ -14,7 +14,7 @@ target_link_libraries(mpmc_header_check PRIVATE mpmc::mpmc mpmc_warnings)
 target_compile_options(mpmc_header_check PRIVATE -fno-exceptions -fno-rtti)
 set_target_properties(mpmc_header_check PROPERTIES CXX_CLANG_TIDY "") # the tests cover the headers
 
-set(test_dirs support unit compile-fail stress model memory fuzz consumer)
+set(test_dirs support unit compile-fail stress model sim memory fuzz consumer)
 if(TARGET mpmc::c)
   # Only these tests compile C. Prefer the sibling of the C++ compiler: a sanitizer needs one
   # runtime. Without a sibling, CMake looks for a C compiler itself.

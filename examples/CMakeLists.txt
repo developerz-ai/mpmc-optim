@@ -1,7 +1,14 @@
 include(CheckCXXSymbolExists)
 check_cxx_symbol_exists(__cpp_lib_jthread version MPMC_HAVE_JTHREAD)
 if(MPMC_HAVE_JTHREAD)
-  set(examples quickstart pipeline low_latency thread_pool)
+  set(examples
+      quickstart
+      pipeline
+      low_latency
+      thread_pool
+      elastic
+      sharded
+      lock_free)
 else()
   set(examples)
   message(STATUS "mpmc: C++ examples skipped, this standard library has no std::jthread")

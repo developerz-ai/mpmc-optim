@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <new>
 #include <set>
 #include <string>
 #include <utility>
@@ -95,19 +96,22 @@ TEST("assertion: found in the one interleaving that breaks it") {
 }
 
 TEST("livelock: a spin on a flag that nobody sets, but not one that is set late") {
-  const auto run = [](bool set) {
+  const auto run = [](bool set, bool in_the_final_checks) {
     return mc::check([=](mc::program& p) {
       auto& flag = p.make<word>();
-      p.thread([&] {
+      const auto wait = [&] {
         while (flag.load(relaxed) == 0) mc::backend::relax();
-      });
+      };
+      in_the_final_checks ? p.finally(wait) : p.thread(wait);
       p.thread([&, set] {
         if (set) flag.store(1, relaxed);
       });
     });
   };
-  passes(run(true));
-  reports(run(false), mc::failure::livelock);
+  for (const bool in_the_final_checks : {false, true}) {
+    passes(run(true, in_the_final_checks));
+    reports(run(false, in_the_final_checks), mc::failure::livelock);
+  }
 }
 
 // A waiter that sleeps on `ready` and a waker that sets it.
@@ -252,9 +256,7 @@ TEST("clock: a spin budget ends at the first pause, and goes on for one more whe
   MPMC_CHECK((rounds_seen(1) == std::set<int>{1, 2}));
 }
 
-TEST(
-    "stages: a later one starts when the earlier threads have ended or sleep, and sees their "
-    "writes") {
+TEST("stages: a later one starts once the earlier have ended or sleep, and sees their writes") {
   const auto run = [](int stage) {
     return mc::check([stage](mc::program& p) {
       auto& data = p.make<word>();
@@ -307,9 +309,58 @@ TEST("nondeterminism: a program that differs between runs is refused, not misrea
   reports(r, mc::failure::nondeterministic);
 }
 
-TEST("misuse: an atomic created by a thread") {
+TEST("misuse: an atomic on the stack of a thread") {
   reports(mc::check([](mc::program& p) { p.thread([] { const word late; }); }),
           mc::failure::misuse);
+}
+
+word* make_word() { return ::new (mc::allocator<word>().allocate(1)) word; }
+void free_word(word* w) { mc::allocator<word>().deallocate(w, 1); }
+void look_at(const word* w) { static_cast<void>(w->load(relaxed)); }
+
+// The first thread hands a word over and frees it. Waits: after the second has left it.
+auto owner_frees(bool waits) {
+  return [waits](mc::program& p) {
+    auto& at = p.make<mc::atomic<word*>>();
+    auto& left = p.make<word>();
+    p.thread([&, waits] {
+      word* const w = make_word();
+      at.store(w, release);
+      while (left.load(acquire) == 0 && waits) mc::backend::relax();
+      free_word(w);
+    });
+    p.thread([&] {
+      if (const word* const w = at.load(acquire)) look_at(w);
+      left.store(1, release);
+    });
+  };
+}
+TEST("freed memory: used afterwards, freed while in use, twice or never, and a wild pointer") {
+  passes(mc::check(owner_frees(true)));
+  reports(mc::check(owner_frees(false)), mc::failure::lifetime);
+  reports(mc::replay("A B*2 A", owner_frees(false)), mc::failure::data_race);
+  const auto fails = [](auto steps) {
+    reports(mc::check([=](mc::program& p) { p.thread(steps); }), mc::failure::lifetime);
+  };
+  fails([] { static_cast<void>(make_word()); });
+  fails([] {
+    for (word* const w = make_word();;) free_word(w);
+  });
+  fails([] { look_at(static_cast<const word*>(static_cast<const void*>(&relaxed))); });
+}
+
+TEST("allocator: refuses as often as it is told to, any of a thread's requests") {
+  std::set<int> refused;
+  mc::options opts;
+  opts.refused_blocks = 1;
+  const auto refuses = [] {
+    void* const block = mc::engine::active().new_block(8, 8);
+    if (block != nullptr) mc::engine::active().free_block(block, 8);
+    return block == nullptr ? 1 : 0;
+  };
+  const auto ask_twice = [&] { refused.insert(refuses() + 2 * refuses()); };
+  passes(mc::check([&](mc::program& p) { p.thread(ask_twice); }, opts));
+  MPMC_CHECK((refused == std::set<int>{0, 1, 2}));
 }
 
 // The classic lost wakeup: the sleeper announces itself, but its recheck may read an old value.

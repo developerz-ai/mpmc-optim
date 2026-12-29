@@ -43,7 +43,13 @@ namespace stress {
 
 enum class action : std::uint8_t { push, pop, close };
 enum class outcome : std::uint8_t { ok, full, empty, closed, nothing };
-enum class contract : std::uint8_t { strict, not_ready };
+// per_element: the lock-free core. A batch is its elements one by one, each at its own point. A
+// pop may find nothing iff the push of EVERY element inside is still in flight; it may also say
+// `empty` for closed and drained while an accepted push has not returned. A push may be
+// refused while fewer than `capacity` elements are inside iff another thread's call that holds a
+// slot is in flight: a pop that took an element, or a push that was accepted or met the close (a
+// batch that moved nothing does not say which refusal it met, and counts).
+enum class contract : std::uint8_t { strict, not_ready, per_element };
 
 struct operation {
   static constexpr std::size_t max_elements = 4;
@@ -177,22 +183,58 @@ class linearizer {
   }
   [[nodiscard]] bool in_flight(std::size_t thread, std::size_t op, std::size_t viewer,
                                std::uint64_t now) const noexcept {
-    return h_.promise == contract::not_ready && thread != viewer &&
+    return h_.promise != contract::strict && thread != viewer &&
            h_.threads[thread][op].over() + h_.slack >= now;
   }
 
   [[nodiscard]] std::size_t size() const noexcept { return order_.size() - head_; }
+  // per_element: a call of another thread that `counts` overlaps the time left to `c` for its
+  // point, which is anywhere from now to its response.
+  template <class Counts>
+  [[nodiscard]] bool overlapped(std::size_t viewer, const operation& c, Counts counts) const {
+    const std::uint64_t now = now_with(c);
+    for (std::size_t t = 0; t < h_.threads.size(); ++t) {
+      if (t == viewer) continue;
+      for (const operation& op : h_.threads[t]) {
+        if (counts(op) && op.invoked <= c.over() + h_.slack && op.over() + h_.slack >= now) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  [[nodiscard]] bool slot_held(std::size_t viewer, const operation& c) const {
+    return overlapped(viewer, c, [](const operation& op) {
+      // A batch that moved nothing may have met the close with a slot in its hand.
+      if (op.act == action::close) return false;  // holds nothing
+      return op.result == outcome::ok ||
+             (op.act == action::push &&
+              (op.result == outcome::closed || op.result == outcome::nothing));
+    });
+  }
+  [[nodiscard]] bool accepted_push_in_flight(std::size_t viewer, const operation& c) const {
+    return h_.promise == contract::per_element && overlapped(viewer, c, [](const operation& op) {
+             return op.act == action::push && op.result == outcome::ok;
+           });
+  }
   [[nodiscard]] bool may_refuse_push(std::size_t t, const operation& op) const {
     if (closed_) return false;
     if (size() == h_.capacity) return true;
+    if (h_.promise == contract::per_element) return slot_held(t, op);
     if (order_.size() < h_.capacity) return false;
     const element& e = elements_.at(order_[order_.size() - h_.capacity]);
     return in_flight(e.popped_by, e.pop_op, t, now_with(op));  // popped: size() < capacity
   }
   [[nodiscard]] bool may_find_nothing(std::size_t t, const operation& op) const {
-    if (size() == 0) return !closed_;
-    const element& e = elements_.at(order_[head_]);
-    return in_flight(e.pushed_by, e.push_op, t, now_with(op));
+    const std::uint64_t now = now_with(op);
+    if (size() == 0) return !closed_ || accepted_push_in_flight(t, op);
+    // per_element: an element whose push is over is there to take, whatever is in front of it.
+    const std::size_t last = h_.promise == contract::per_element ? order_.size() : head_ + 1;
+    for (std::size_t i = head_; i < last; ++i) {
+      const element& e = elements_.at(order_[i]);
+      if (!in_flight(e.pushed_by, e.push_op, t, now)) return false;
+    }
+    return true;
   }
 
   [[nodiscard]] bool legal(std::size_t t, const operation& op) const {
@@ -324,6 +366,31 @@ class linearizer {
   positions deepest_done_{};
 };
 
-[[nodiscard]] inline check_result check(const history& h) { return linearizer{h}.run(); }
+// A batch as the calls it is made of: one element each, all with the interval of the batch.
+[[nodiscard]] inline history per_element(const history& h) {
+  history out{h.capacity, h.promise, h.slack, {}};
+  for (const auto& log : h.threads) {
+    auto& single = out.threads.emplace_back();
+    for (const operation& op : log) {
+      if (op.count < 2) {
+        single.push_back(op);
+        continue;
+      }
+      for (std::size_t k = 0; k < op.count; ++k) {
+        operation one = op;
+        one.count = 1;
+        one.elements[0] = op.elements[k];
+        single.push_back(one);
+      }
+    }
+  }
+  return out;
+}
+
+[[nodiscard]] inline check_result check(const history& h) {
+  if (h.promise != contract::per_element) return linearizer{h}.run();
+  const history split = per_element(h);
+  return linearizer{split}.run();
+}
 
 }  // namespace stress
