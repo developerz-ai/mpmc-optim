@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <array>
-#include <barrier>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -23,6 +22,7 @@
 
 #include "chaos_backend.hpp"
 #include "linearize.hpp"
+#include "meeting.hpp"
 #include "payload.hpp"
 #include "probe.hpp"
 #include "rng.hpp"
@@ -212,8 +212,8 @@ template <class Q>
   h.threads.resize(p.threads + 1);  // the last one is this thread, draining
   std::unique_ptr<Q> q;
   std::vector<probe> probes(p.threads);
-  std::barrier edge{static_cast<std::ptrdiff_t>(p.threads) + 1};
-  bool stop = false;  // written between rounds, ordered by the barrier
+  meeting edge{p.threads + 1};
+  bool stop = false;  // written between rounds, ordered by the meeting
 
   char title[160];
   std::snprintf(title, sizeof title, "%.*s: %u threads, capacity %zu, seed %llu",

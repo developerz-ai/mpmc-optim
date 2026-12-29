@@ -56,10 +56,10 @@ namespace mpmc::inline v1::detail {
 
 template <class T>
 struct reclaim<recording<T>> {
-  static constexpr bool possible = true;
+  static constexpr bool possible = vm::discards;
   template <class Slot>
   static bool worth(const Slot*, std::size_t) noexcept {
-    return true;
+    return possible;
   }
   template <class Slot>
   static bool discard(Slot* s, std::size_t n) noexcept {

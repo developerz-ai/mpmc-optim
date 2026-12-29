@@ -6,10 +6,10 @@
 
 namespace stress {
 
-// A sleep that short lasts as long as the timer of the system likes, and outside Linux that is far
-// longer: most of a run went by in it (stress_scq on GitHub's macOS arm64 runner 526 s, on Linux
-// 19 s with four times the work, 2026-12-29). There the core is given away until the time is up,
-// which lets the same other threads run.
+// A sleep that short lasts as long as the timer of the system likes, and outside Linux that can be
+// far longer: stress_linearizability took 99 s with it on GitHub's Windows runner and takes 5 s
+// without (2026-12-29). There the core is given away until the time is up, which lets the same
+// other threads run.
 inline void nap(std::chrono::microseconds length) noexcept {
 #if defined(__linux__)
   std::this_thread::sleep_for(length);
