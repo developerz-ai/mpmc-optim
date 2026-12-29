@@ -20,9 +20,12 @@
 
 namespace mc {
 
+[[nodiscard]] inline std::string thread_name(int id) {
+  return std::string(1, static_cast<char>('A' + id));
+}
 [[nodiscard]] inline std::string event_name(const event& e) {
   if (e.thread == nobody) return "0";
-  return static_cast<char>('A' + e.thread) + std::to_string(e.index);
+  return thread_name(e.thread) + std::to_string(e.index);
 }
 
 // `steps`: the positions in `g` in the order they ran.

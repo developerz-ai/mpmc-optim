@@ -81,7 +81,7 @@ Checks: `c_api_mixed_park_test` and `c_api_mixed_park_first_test` (the C library
 
 ## Eventcount
 
-A condition variable for mutex-free code: the queue stays non-blocking; the eventcount adds the sleep ([Vyukov](https://www.1024cores.net/home/lock-free-algorithms/eventcounts), [folly `EventCount`](https://github.com/facebook/folly/blob/main/folly/synchronization/EventCount.h)). Shipped: [`detail/eventcount.hpp`](../../include/mpmc/detail/eventcount.hpp); the loop around it: [`detail/waiting.hpp`](../../include/mpmc/detail/waiting.hpp). Two per parking queue: `not_empty` (consumers sleep) and `not_full` (producers sleep).
+A condition variable for mutex-free code: the queue stays non-blocking; the eventcount adds the sleep ([Vyukov](https://www.1024cores.net/home/lock-free-algorithms/eventcounts), [folly `EventCount`](https://github.com/facebook/folly/blob/main/folly/synchronization/EventCount.h)). Shipped: [`detail/eventcount.hpp`](../../include/mpmc/detail/eventcount.hpp); the loop around it: [`detail/waiting.hpp`](../../include/mpmc/detail/waiting.hpp). Two per parking queue: `not_empty` (consumers sleep) and `not_full` (producers sleep). A sharded queue has one for all its consumers and one per shard for producers ([03-algorithms.md](03-algorithms.md), section E).
 
 | Step | Waiter | Notifier |
 |---|---|---|
@@ -122,7 +122,8 @@ Linux and Apple: a library `park_clock` that reads the system clock behind `stea
 | Bug | Cause | Check |
 |---|---|---|
 | Lost wakeup | Recheck missing, or publish/recheck not `seq_cst`. Passes on x86 by luck when the publish is already a locked RMW | The model checker (above) |
-| Lost wakeup across shards | Waiter parked on one shard's word, push went to another | One eventcount per sharded queue, or `futex_waitv` |
+| Lost wakeup across shards | Consumer parked on one shard's word, push went to another | One eventcount for the consumers of all shards, and a recheck that looks at every shard. Or `futex_waitv` |
+| Wake spent on the wrong shard | One eventcount shared by producers bound to different shards: a pop wakes one whose own shard is still full, it sleeps again, the wake is gone | One eventcount per shard for producers. Model checked: `tests/model/sharded_mutation_test.cpp` |
 | Thundering herd | `notify_all` per push | Wake one per element; wake all only on close |
 | Wake storm | Each push sees a waiter while the woken thread has not yet deregistered, and issues another syscall | Count `futex_wake` calls per push; hypothesis: a "wake pending" bit removes most |
 | Epoch wrap | A waiter sleeps through exactly 2^32 notifies | Accepted |

@@ -2,7 +2,7 @@
 
 **The fastest MPMC queue you can prove correct, plus the notes that let anyone rebuild it.** C++23, header-only core, every memory ordering justified, every performance claim reproducible.
 
-Status: the bounded queue is implemented (v0.1.0, [22-roadmap.md](22-roadmap.md)). Every number here is a target: nothing is benchmarked yet.
+Status: the bounded queue is implemented (v0.1.0); v0.2.0 adds a lock-free core, a sharded and an elastic queue ([22-roadmap.md](22-roadmap.md)). Every performance number here is a target: nothing is benchmarked yet.
 
 ## Problem
 
@@ -46,7 +46,8 @@ Use these words, with these meanings, in every doc.
 | **Ticket** | Monotonic 64-bit position claimed from a counter |
 | **Head / tail** | Consumer counter / producer counter |
 | **Lap** | One full pass over the ring: `ticket / capacity` |
-| **Segment** | One ring in a linked chain of rings (unbounded variant) |
+| **Segment** | One ring in a linked chain of rings (`elastic_queue`) |
+| **Shard** | One independent ring of a `sharded_queue` |
 | **Handle** | Per-thread RAII object holding cached state for one queue |
 | **Cache line** | Coherence unit. **Destructive size**: minimum spacing that avoids false sharing |
 | **Contended RMW** | Atomic read-modify-write on a line other cores also write |
@@ -79,7 +80,7 @@ Targets, to be replaced by measurements.
 
 | Metric | Target |
 |---|---|
-| Contended RMWs per uncontended push or pop | at most 1 on a shared counter, plus the slot hand-off |
+| Contended RMWs per uncontended push or pop, default queue | at most 1 on a shared counter, plus the slot hand-off |
 | Heap allocations per operation, bounded | 0 |
 | Throughput against the fastest comparable open-source queue, same machine and workload | at least equal in half the matrix cells, and the losses published |
 | p99.99 latency at 50% of saturation | reported for every result |

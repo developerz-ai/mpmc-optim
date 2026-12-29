@@ -18,6 +18,7 @@ export const affectsPackages = (files: readonly string[]) =>
 const FOLDER_LABELS: Readonly<Record<string, readonly string[]>> = {
   unit: ['unit'],
   stress: ['stress'],
+  sim: ['stress'],
   model: ['model', 'mutation'],
   fuzz: ['fuzz'],
   'compile-fail': ['compile-fail'],

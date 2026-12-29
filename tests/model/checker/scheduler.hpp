@@ -19,8 +19,8 @@ namespace mc {
 enum class failure : std::uint8_t {
   none,
   assertion,         // mc::require
-  data_race,         // two unordered accesses to one cell
-  lifetime,          // dead or doubly constructed object, or one never destroyed
+  data_race,         // unordered accesses to one cell, or an object used before it is constructed
+  lifetime,          // dead or doubly constructed object, freed memory, or something never released
   deadlock,          // a thread sleeps for ever: a lost wakeup
   livelock,          // a thread spins for ever on values that no longer change, or never ends
   nondeterministic,  // the program did not repeat itself: it reads a clock, an address or a global
@@ -81,6 +81,9 @@ class scheduler {
     int slow_pauses = 0;
     bool looked = false;                                     // at the clock, ever
     int ticks = 0;                                           // this thread's time
+    int objects = 0;                                         // atomics and cells it made
+    std::size_t arena_used = 0;                              // of its part of the arena
+    int refused_blocks = 0;                                  // by the allocator
     std::array<std::int16_t, max_thread_events> position{};  // of its events in the graph
   };
 
@@ -110,11 +113,14 @@ class scheduler {
       t.state = waiting::nothing;
       t.executed = t.size = t.round = t.previous_round = 0;
       t.spurious_cas = t.spurious_wakes = t.slow_pauses = t.ticks = 0;
+      t.objects = t.refused_blocks = 0;
+      t.arena_used = 0;
     }
     executed_.clear();
     has_turn_ = false;
     to_replay_ = 0;
-    for (int i = static_cast<int>(graph_.newest.size()); i < graph_.size(); ++i) {
+    for (int i = graph_.fixed; i < graph_.size(); ++i) {
+      if (graph_.at(i).thread == nobody) continue;  // the initial value of a thread's object
       thread& t = threads_[graph_.at(i).thread];
       t.position[static_cast<std::size_t>(t.size++)] = static_cast<std::int16_t>(i);
       ++to_replay_;

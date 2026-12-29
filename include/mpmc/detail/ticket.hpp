@@ -102,5 +102,85 @@ static_assert(pending(last, 4) == -3);
 static_assert(lap_ahead(advance(last, 2), last - 12, lap_mask(8)) && !lap_ahead(last, last, 1));
 static_assert(lap_mask(max_capacity) < word{1} << 62);
 
+// --- SCQ index rings (scq_index.hpp) ---------------------------------------------------------------
+//
+// A ring that holds C indices has 2C entries, so its laps are laps of 2C tickets and `m` below is
+// lap_mask(2C). Counter words are the tail and head words above. An entry word:
+//
+//   lap      e & ~m          the first lap whose tickets may write the entry. A ticket of lap L
+//                            leaves L + 2 * 2C behind, written or skipped
+//   unsafe   bit 2C          a consumer of a later lap has passed while an older index sat here
+//   field    e & (2C - 1)    0 vacant, i + 1 holds index i
+//
+// All bytes zero is a vacant, safe entry that lap 0 may write: a zero ring is an empty ring.
+namespace scq {
+
+inline constexpr std::size_t max_capacity = ticket::max_capacity / 2;
+inline constexpr std::size_t no_index = std::numeric_limits<std::size_t>::max();
+
+[[nodiscard]] constexpr word ring_mask(std::size_t capacity) noexcept {
+  return lap_mask(2 * capacity);
+}
+[[nodiscard]] constexpr word unsafe_bit(word m) noexcept { return (m >> 1) + 1; }
+[[nodiscard]] constexpr word field_mask(word m) noexcept { return m >> 1; }
+[[nodiscard]] constexpr bool is_vacant(word e, word m) noexcept { return (e & field_mask(m)) == 0; }
+[[nodiscard]] constexpr bool is_unsafe(word e, word m) noexcept { return (e & unsafe_bit(m)) != 0; }
+[[nodiscard]] constexpr std::size_t held_index(word e, word m) noexcept {
+  return static_cast<std::size_t>(e & field_mask(m)) - 1;
+}
+// Against ticket word `w`. Negative: an older lap left the entry, `w` may write it. 0: written or
+// skipped in the lap of `w`. Positive: a later lap has been here.
+[[nodiscard]] constexpr std::int64_t age(word e, word w, word m) noexcept {
+  return distance(e & ~m, seq_released(w, m));
+}
+// The entry after ticket `w` put `index` in it: safe again.
+[[nodiscard]] constexpr word occupied(word w, word m, std::size_t index) noexcept {
+  return seq_released(w, m) | (word{index} + 1);
+}
+// The vacant entry `e` after the consumer of ticket `w` passed it: the producer of `w` is too late.
+[[nodiscard]] constexpr word skipped(word e, word w, word m) noexcept {
+  return seq_released(w, m) | (e & unsafe_bit(m));
+}
+[[nodiscard]] constexpr word marked_unsafe(word e, word m) noexcept { return e | unsafe_bit(m); }
+// fetch_and with this takes the index out and keeps the lap and the unsafe bit.
+[[nodiscard]] constexpr word vacating(word m) noexcept { return ~field_mask(m); }
+// The head has passed ticket `w`: its consumer exists, and will not come back.
+[[nodiscard]] constexpr bool overtaken(word head, word w) noexcept {
+  return distance(head, without_closed(w)) > 0;
+}
+// The tail is not beyond the ticket after `h`: nothing is left for a consumer that failed at `h`.
+[[nodiscard]] constexpr bool caught_up(word tail, word h) noexcept {
+  return distance(without_closed(tail), advance(h, 1)) <= 0;
+}
+// `head` with the closed bit of the tail word it replaces.
+[[nodiscard]] constexpr word moved_tail(word tail, word head) noexcept {
+  return head | (tail & closed_bit);
+}
+// Failed consumer tickets an empty ring allows before it answers `empty` without a write: stored
+// as the count left, so zero bytes are "known empty". 3C - 1 tickets, the paper's threshold.
+[[nodiscard]] constexpr std::int64_t full_budget(std::size_t capacity) noexcept {
+  return static_cast<std::int64_t>(3 * capacity);
+}
+
+// The seal walk's word: the cells below it are sealed, or all of them are, for good.
+inline constexpr word all_sealed = ~word{0};
+
+// Capacity 1: two entries, one field bit. Capacity 4: the field holds 0..4 in three bits.
+static_assert(ring_mask(1) == 3 && unsafe_bit(3) == 2 && field_mask(3) == 1);
+static_assert(ring_mask(4) == 15 && unsafe_bit(15) == 8 && field_mask(15) == 7);
+static_assert(is_vacant(0, 15) && !is_unsafe(0, 15) && age(0, 0, 15) < 0 && age(0, 14, 15) < 0);
+static_assert(held_index(occupied(6, 15, 3), 15) == 3 && !is_unsafe(occupied(6, 15, 3), 15));
+static_assert(age(occupied(6, 15, 3), 6, 15) == 0 && age(occupied(6, 15, 3), 22, 15) < 0);
+static_assert(age(occupied(22, 15, 0), 6, 15) > 0);
+static_assert((occupied(6, 15, 3) & vacating(15)) == skipped(0, 6, 15));
+static_assert(is_unsafe(skipped(marked_unsafe(0, 15), 6, 15), 15));
+static_assert(overtaken(8, 6) && !overtaken(6, with_closed(6)) && caught_up(with_closed(8), 6));
+static_assert(!caught_up(10, 6) && moved_tail(with_closed(4), 8) == 9 && full_budget(4) == 12);
+// Wrap: the last lap writes entries that lap 0 may write again.
+static_assert(age(occupied(last, 15, 1), last, 15) == 0 && age(occupied(last, 15, 1), 0, 15) < 0);
+static_assert(occupied(last, 15, 1) == 2 && overtaken(0, last) && caught_up(0, last));
+
+}  // namespace scq
 }  // namespace ticket
+namespace scq = ticket::scq;
 }  // namespace mpmc::inline v1::detail

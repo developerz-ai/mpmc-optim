@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "mpmc/detail/backend.hpp"
+#include "nap.hpp"
 #include "probe.hpp"
 #include "rng.hpp"
 
@@ -101,7 +102,7 @@ class context {
     if (probe_ != nullptr) probe_->step();
     maybe_stall(s);
     if (random_.one_in(rates_.sleep)) {
-      std::this_thread::sleep_for(std::chrono::microseconds{50});
+      nap(std::chrono::microseconds{50});
     } else if (random_.one_in(rates_.yield)) {
       std::this_thread::yield();
     } else if (random_.one_in(rates_.spin)) {

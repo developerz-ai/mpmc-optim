@@ -1,0 +1,156 @@
+// Checks the checks of the elastic queue. Each hole that the design closes is opened again by a
+// segment with one step left out, and each ordering of the chain is weakened one step: the
+// programs of elastic_test.cpp must fail on every one. A survivor fails the test.
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <type_traits>
+#include <utility>
+
+#include "model/checker/checker.hpp"
+#include "model/elastic_mutants.hpp"
+#include "model/elastic_programs.hpp"
+#include "support/check.hpp"
+
+namespace {
+
+using namespace mc_test;
+
+// Runs programs until one fails, and remembers which one did.
+class hunt {
+  std::string caught_by_;
+  std::uint64_t executions_ = 0;
+
+ public:
+  template <class Body>
+  void with(const std::string& program, const Body& body) {
+    if (caught()) return;
+    const mc::result r = mc::check(body);
+    executions_ += r.executions;
+    if (r.ok()) return;
+    caught_by_ = std::string(mc::to_string(r.why)) + " (" + r.message + ") in \"" + program + "\"";
+    // Anything else is a broken harness, not a caught mutant.
+    MPMC_CHECK(r.why != mc::failure::misuse && r.why != mc::failure::nondeterministic);
+  }
+  [[nodiscard]] bool caught() const { return !caught_by_.empty(); }
+  bool must_be_caught(const std::string& mutant) const {
+    std::printf("  %-22s %s, %llu executions\n", mutant.c_str(),
+                caught() ? caught_by_.c_str() : "SURVIVED",
+                static_cast<unsigned long long>(executions_));
+    return MPMC_CHECK(caught());
+  }
+};
+
+template <class Cfg>
+void run(hunt& h, const elastic_shape& s) {
+  h.with(name_of(s), elastic_program<Cfg>(s));
+}
+
+template <broken B>
+using with_broken_segment =
+    model_config<policy::no_wait, detail::use_orders<broken_segment<B>::template orders>>;
+
+template <class Wait, elastic_member M>
+using weakened = model_config<Wait, detail::use_orders<weakened_elastic<M>::template orders>>;
+template <detail::room R>
+using silent = model_config<policy::park, detail::use_orders<silent_after<R>::template orders>>;
+
+// The shipped chain passes every program used below: elastic_test.cpp proves each of them.
+
+TEST("elastic: each hole of the first design, opened again") {
+  const auto broken_by = []<broken B>(std::type_identity<broken_segment<B>>, const char* name,
+                                      const elastic_shape& program) {
+    hunt h;
+    run<with_broken_segment<B>>(h, program);
+    h.must_be_caught(name);
+  };
+  using enum broken;
+  // Hole 1: a consumer acts on a segment that was reused under it.
+  broken_by(std::type_identity<broken_segment<pop_unguarded>>{}, "pop without guard",
+            stale_consumer);
+  broken_by(std::type_identity<broken_segment<empty_unguarded>>{}, "empty without guard",
+            reused_while_empty_is_decided);
+  broken_by(std::type_identity<broken_segment<same_ticket>>{}, "tickets reset on reuse",
+            stale_consumer);
+  broken_by(std::type_identity<broken_segment<same_generation>>{}, "generation forgotten",
+            head_comes_back);
+  // Hole 2: a producer does.
+  broken_by(std::type_identity<broken_segment<push_unguarded>>{}, "push without guard", late_claim);
+  broken_by(std::type_identity<broken_segment<never_closed>>{}, "link before close", growth);
+  // Hole 3: pages and slots are taken from under a consumer.
+  broken_by(std::type_identity<broken_segment<blind_discard>>{}, "discard without a look",
+            consumer_in_slot);
+  broken_by(std::type_identity<broken_segment<unready_reopen>>{}, "reopen without a look",
+            spare_not_ready);
+}
+
+// --- Each ordering of the chain, one step weaker (hole 4: a guard that reads an old ref) ----------
+
+// What a program here cannot reach: its segments all exist before its threads start, so no
+// thread claims a segment to create, installs or adopts a directory bucket, and no walk over the
+// spare stack meets a segment that was constructed after it began. The programs that do, and
+// these mutants: elastic_create_mutation_test.cpp.
+constexpr bool outside_the_model(elastic_member m) {
+  return m == elastic_member::directory_install || m == elastic_member::directory_adopt ||
+         m == elastic_member::link_publish || m == elastic_member::link_walk ||
+         m == elastic_member::create_claim || m == elastic_member::create_return;
+}
+// What a parking queue has at seq_cst. One step weaker is not yet the order of a queue that
+// does not park, which the other test weakens.
+constexpr bool for_the_handshake(elastic_member m) {
+  return m == elastic_member::chain_publish || m == elastic_member::chain_load ||
+         m == elastic_member::tail_observe;
+}
+
+template <class Wait>
+void weaken_each_chain_order() {
+  constexpr bool parks = std::same_as<Wait, policy::park>;
+  const auto one = [&]<std::size_t I>(std::integral_constant<std::size_t, I>) {
+    constexpr auto member = static_cast<elastic_member>(I);
+    const std::string name(elastic_member_names[I]);
+    if constexpr (weakened_elastic<member>::template changes_something<parks>) {
+      if (parks && !for_the_handshake(member)) return;
+      if (outside_the_model(member)) {
+        std::printf("  %-22s elsewhere: elastic_create_mutation_test.cpp\n", name.c_str());
+        return;
+      }
+      hunt h;
+      if (member == elastic_member::single_claim) {
+        // Only a single producer makes that store, and what reads it is a consumer's `empty`.
+        using one_producer =
+            model_config<Wait, policy::single_producer,
+                         detail::use_orders<weakened_elastic<member>::template orders>>;
+        run<one_producer>(h, reused_while_empty_is_decided);
+        h.must_be_caught(name + ", one producer");
+        return;
+      }
+      // Cheapest first: a mutant is caught by the first program that fails.
+      for (const elastic_shape& s : parks ? sleepers : reuse) run<weakened<Wait, member>>(h, s);
+      h.must_be_caught(name);
+    }
+  };
+  [&]<std::size_t... I>(std::index_sequence<I...>) {
+    (one(std::integral_constant<std::size_t, I>{}), ...);
+  }(std::make_index_sequence<elastic_member_names.size()>{});
+}
+
+TEST("elastic: each ordering of the chain, one step weaker") {
+  weaken_each_chain_order<policy::no_wait>();
+}
+TEST("elastic in a parking queue: each ordering of the handshake, one step weaker") {
+  weaken_each_chain_order<policy::park>();
+}
+
+// --- The notify after each thing that gives a producer room ---------------------------------------
+
+TEST("elastic in a parking queue: room without a notify") {
+  hunt link;
+  run<silent<detail::room::linked>>(link, woken_by_link);
+  link.must_be_caught("silent after a link");
+
+  // The other three (a retire, a spare that came back, reserve_segments) need more threads than
+  // a program here can have: tests/sim/sim_test.cpp says what finds each.
+}
+
+}  // namespace

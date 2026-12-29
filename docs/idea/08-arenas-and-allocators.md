@@ -9,7 +9,7 @@ As of 2026-11. Linux x86-64 first; other platforms are noted where they differ.
 | Memory | Size known | Allocated | Freed | Allocator |
 |---|---|---|---|---|
 | Ring (slots + sequences) | Construction | Constructor | Destructor | One aligned block or one mapping |
-| Segment (unbounded variant, not built) | Construction | Lazily, on first producer overflow | When drained, after reclamation ([06](06-progress-and-reclamation.md)) | Segment pool, then upstream |
+| Segment (`elastic_queue`) | Construction | First in the constructor; more by a push that finds no room, or `reserve_segments()` | Destructor only ([06](06-progress-and-reclamation.md#unbounded-type-stable-segments)) | Segment pool, then the queue's allocator |
 | Handle state | Construction | Handle constructor | Handle destructor | Inline in the handle, or caller's allocator |
 | User payload behind a pointer | User | Producer thread | **Consumer thread** | User's choice. This is the hard case. |
 
@@ -193,7 +193,7 @@ Page-fault cost in nanoseconds is not quoted: it depends on kernel, page size, c
 | Level | Lazy means | Cost when it fires |
 |---|---|---|
 | Pages | Ring reserved, pages faulted by first lap | One minor fault per page, once |
-| Segments | Unbounded variant creates the next segment only when a producer overflows | Allocation on a push path. Bound it: keep one spare segment so the fast path never waits on the allocator |
+| Segments | `elastic_queue` creates a segment only when a push finds the tail full and no spare | Allocation on a push path. `reserve_segments()` moves it to a chosen moment |
 | Slot elements | `T` is constructed at push, destroyed at pop; the ring never default-constructs `T` | None. This is also why `T` need not be default-constructible |
 
 ### Huge pages

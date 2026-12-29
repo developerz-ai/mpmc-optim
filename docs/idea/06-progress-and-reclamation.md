@@ -1,6 +1,6 @@
 # Progress and reclamation
 
-**The default bounded ring needs no reclamation and is not lock-free. Say "mutex-free". The unbounded variant needs reclamation; recommended default: hazard pointers held in the handle, one per side.** As of 2026-11.
+**The default bounded ring needs no reclamation and is not lock-free: say "mutex-free". `policy::lock_free` selects a core that is lock-free, for the operations and in the sense stated below. `elastic_queue` needs no reclamation scheme either: its segments are reused, and freed by the destructor only.** As of 2026-12.
 
 ## Progress, precisely
 
@@ -23,13 +23,47 @@ Candidates from [03-algorithms.md](03-algorithms.md). Sources in [02-prior-art.m
 |---|---|---|
 | A, sequence ring with CAS | blocking, mutex-free | Producer stopped between claim and publish: consumers can never pass its ticket. Vyukov says the same of the original |
 | B, FAA tickets | blocking | A ticket is an obligation; waiting loops are unbounded |
-| C, SCQ | lock-free (author's proof, sequential consistency assumed) | A stalled thread's entry is skipped by cycle bump |
+| C, SCQ (`policy::lock_free`) | lock-free: argument below, test `stress_progress` | A stalled thread's entry is skipped by a lap bump; nobody owns an entry between two steps |
 | wCQ | wait-free (authors' proof) | SCQ plus fast-path/slow-path helping; needs double-width CAS |
 | D, LCRQ / LPRQ | lock-free, given lock-free reclamation and allocation | Starving ring is closed, new one appended |
+| D as shipped, `elastic_queue` | blocking, mutex-free | Its segments are ring A |
 | SPSC | wait-free | No loops, no RMW |
 | Yang and Mellor-Crummey | claimed wait-free; reclamation can block (wCQ paper) | |
 
 Check: the stalled-thread tests in [17-testing-and-verification.md](17-testing-and-verification.md). A claim without that test is "mutex-free".
+
+## What `policy::lock_free` claims
+
+Code: [`detail/scq_ring.hpp`](../../include/mpmc/detail/scq_ring.hpp). Algorithm and its difference from the paper: [03-algorithms.md](03-algorithms.md), variant C.
+
+| Part | Claim | Argument |
+|---|---|---|
+| `try_push`, `try_pop`, `try_emplace`, `try_consume`, bulk forms | Lock-free | Below |
+| The element's constructor, move, destructor, and the caller's callback | Not covered | They run in the caller's thread between the claim and the hand-off. One that never returns holds one index |
+| `push`, `pop`, timed forms | The attempts inside are lock-free. The wait is not: a sleeper depends on one other thread | A thread stopped between its hand-off and its notify owes that wake: the sleeper stays asleep while a `try_pop` would find the element (or a `try_push` the room). True of every parking queue here, on every core: the default ring, `spsc_ring`, `policy::lock_free`, the elastic and the sharded queue. Bounded by a timed call, or by any later hand-off, which notifies again; `policy::spin` has no sleeper to strand |
+| `close()` | Wait-free: one `fetch_or` | |
+| `closed` from a pop | Waits for every committed push | By contract: `closed` means no element will ever come. A push stalled after its commit will deliver one. Until then pops answer `empty`, and blocking pops sleep and are woken by that push |
+
+A thread stopped at any step holds at most one index and one ticket:
+
+| Stopped | Holds | Others |
+|---|---|---|
+| Push, before it has an index | nothing | unaffected |
+| Push, with an index, before or after its commit | one index: capacity is `C − 1` | push and pop the rest. `full` comes one element early |
+| Push, between its ticket and its entry CAS | also a ticket of `used` | the consumer of that ticket bumps the entry's lap and goes on; the late CAS fails and the push takes a new ticket |
+| Pop, between its ticket and its entry | the element at that entry, if a push puts one there | later elements are popped past it. That one element is delivered when the thread resumes: order between it and later ones is then not FIFO **in time of delivery**, but still a legal linearization, since the stalled pop was called first |
+| Pop, with an index | one index, and the element it is taking | as a stalled push |
+
+Why some operation always completes (lock-freedom of the core):
+
+- A retry in `put` means the ticket was spent: a consumer passed the entry (its head ticket was taken), or an older index sits there. Producers hold distinct indices, at most `C` for `2C` entries, so tickets with a usable entry keep coming unless consumers keep taking tickets.
+- A consumer takes tickets only from the budget, or after a look saw an index at or beyond the head. Budget tickets are finite between refills, and a refill needs a completed put or such a sighting. A sighted index is consumed once the head has passed its ticket: a pop that completes.
+- The look's own retry happens only when the head moved: another consumer took a ticket, which the previous line bounds.
+- So an infinite run with no completed operation would need infinitely many consumer tickets with no index ever sighted or put, which the budget forbids.
+
+Not lock-free in a stronger sense: one thread can starve (a producer whose every ticket is passed by consumers of an empty queue). Wait-freedom is wCQ's subject, not ours.
+
+Test: [`tests/stress/progress_test.cpp`](../../tests/stress/progress_test.cpp) stops one thread after each of its atomic and cell steps, in push and in pop, and lets another thread push and pop more than two laps: no step blocks `policy::lock_free`; the default ring blocks from its claim to its hand-off. The model checker does not prove progress: it reports a livelock only when a thread repeats a read-only round.
 
 ## ABA
 
@@ -39,7 +73,7 @@ A CAS succeeds because the value is **equal**, not because nothing happened. Thr
 |---|---|---|
 | Ticket counters | Counter wraps to the same value | 64-bit tickets: no wrap in practice |
 | Slot sequence | Same slot index, different lap | Sequence carries the lap (`t`, `t+1`, `t+cap`) |
-| Segment or node pointers | Freed address reused by a new node | Reclamation scheme below, or a tag |
+| Segment or node pointers | Freed address reused by a new node | Reclamation scheme below, or a tag. `elastic_queue`: generation-tagged refs |
 
 ## Tags and double-width CAS
 
@@ -112,26 +146,28 @@ Problem: thread X reads pointer `p` from a shared location; thread Y unlinks and
 | Reference counting | RMW on a shared count per access | none | Coarse objects | Count is a contended line; acquiring the count races with the free unless split or deferred |
 | Deferred free at quiescence | 0 | until quiescence | Shutdown, or "free when no handles remain" | Never quiescent under load |
 
-Standard library, C++26: hazard pointers ([P2530R3](https://wg21.link/p2530r3), `<hazard_pointer>`) and RCU ([P2545R4](https://wg21.link/p2545r4), `<rcu>`). Neither header exists in the libstdc++ (GCC 16) or libc++ (Clang 22) installed here: tested, `file not found`. Plan on an in-tree implementation behind the standard's names.
+Standard library, C++26: hazard pointers ([P2530R3](https://wg21.link/p2530r3), `<hazard_pointer>`) and RCU ([P2545R4](https://wg21.link/p2545r4), `<rcu>`). Neither header exists in the libstdc++ (GCC 16) or libc++ (Clang 22) installed here: tested, `file not found`. Nothing shipped needs either.
 
 ## Stalled threads and memory bounds
 
 | Design | A thread stalls forever | Memory bound |
 |---|---|---|
 | Bounded ring A, B | Queue stops delivering past its ticket | Fixed at construction |
-| SCQ | One index leaks until it resumes | Fixed |
-| Unbounded + hazard pointers | Its 1 to 2 protected segments stay allocated | live elements + threads × protected segments |
-| Unbounded + epochs | No segment is ever freed again | none |
+| SCQ (`policy::lock_free`) | It holds one index, with its element if it has one, until it resumes: capacity is one less. `closed` waits for it if it is a committed push | Fixed |
+| `elastic_queue` | Stalled producer: consumers stop at its element and the chain grows behind it. Stalled consumer or spare holder: that segment is not reused | Segments up to the limit, kept until the destructor |
+| Alternative: unbounded + hazard pointers | Its 1 to 2 protected segments stay allocated | live elements + threads × protected segments |
+| Alternative: unbounded + epochs | No segment is ever freed again | none |
 
-## Default for the unbounded variant
+## Unbounded: type-stable segments
 
-Recommended, not yet measured:
+**Shipped: a segment is never freed while the queue lives. It is reused, under refs that carry a generation, and released by the destructor.** Code: [`detail/chain.hpp`](../../include/mpmc/detail/chain.hpp), [`detail/segment_ref.hpp`](../../include/mpmc/detail/segment_ref.hpp). Protocol and the holes it closes: [03-algorithms.md](03-algorithms.md), variant D.
 
-- Hazard pointer **per handle side** (one for the head segment, one for the tail segment), kept across operations. Fast path: compare the cached segment pointer with the queue's (one acquire load). The store-load barrier is paid only when the segment changes, once per segment, not once per element. folly `UnboundedQueue` uses hazard pointers for the same job.
-- Retired segments go to a small per-queue spare list first; freed only above a watermark. Allocation stays off the common path.
-- Never follow `next` from a segment that is not protected **and** re-validated against the queue's pointer.
-- Goes wrong: an idle handle pins one segment. Bound is handles × segment size; document it, and release on handle destruction (RAII: [10-raii-and-lifetime.md](10-raii-and-lifetime.md)).
-- Opt-in alternative: epochs, for users who guarantee no thread blocks inside an operation.
-- Alternative worth a prototype: crossbeam `SegQueue` frees blocks through per-slot `READ`/`DESTROY` bits with no global scheme.
+| Buys | Costs |
+|---|---|
+| Any ref can be followed: no hazard pointer, no epoch, no per-handle state, no store-load barrier for reclamation | Memory never shrinks below the high-water mark in segments: segment objects and the address space of their slots stay until the destructor |
+| An idle handle pins nothing; no thread has to announce itself | A late thread can still look at a reused segment, so every claim is guarded by a second look at the ref |
+| A reused segment needs no allocation | A generation wraps after 2^40 tenures (argued, not checked: `segment_ref.hpp`) |
 
-Check: ASan leak check at shutdown; high-water test with one thread suspended mid-operation; model-check protect/validate/retire on a 2-segment chain.
+Pages are not the same as segments. When a segment retires, the idle spare below it gives its slot pages back (`MADV_DONTNEED`), if its allocator maps them: the default allocator for slot arrays of 1 MiB and more, `memory::mapped_allocator` without prefault or hugetlb pages. The spare used next stays warm. Rules: [`detail/reclaim.hpp`](../../include/mpmc/detail/reclaim.hpp).
+
+The alternatives in the scheme table above would return memory, at a cost on every segment change and a dependency on threads making progress or announcing it. folly `UnboundedQueue` takes hazard pointers ([02-prior-art.md](02-prior-art.md)).

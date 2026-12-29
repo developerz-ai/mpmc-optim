@@ -156,9 +156,9 @@ inline std::uint64_t mask_for(std::uint64_t capacity) noexcept {
 |---|---|
 | Untrusted capacity | Validate through the checked function above with an explicit maximum; return an error, never round up silently |
 | Address-space reservation | Lazy commit means a huge capacity succeeds at construction and fails at first touch. Cap it, or prefault on request ([08](08-arenas-and-allocators.md)) |
-| Unbounded variant | Needs a segment limit; without one a slow consumer is an out-of-memory |
+| `elastic_queue` | The segment limit has no default; `unlimited_segments` turns a stalled consumer into out-of-memory |
 | Spinning | Every wait loop has a bounded spin then parks ([07-waiting.md](07-waiting.md)) |
-| Stalled producer | Blocks consumers in a ticket ring. State it in the API docs as blocking, not lock-free |
+| Stalled producer | Blocks consumers in a ticket ring. State it in the API docs as blocking, not lock-free (`policy::lock_free` is the exception) |
 
 ## API misuse resistance
 

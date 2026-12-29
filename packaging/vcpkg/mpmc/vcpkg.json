@@ -1,7 +1,7 @@
 {
   "name": "mpmc",
   "version-string": "@MPMC_VERSION@",
-  "description": "Bounded C++23 multi-producer multi-consumer FIFO queue, header-only",
+  "description": "C++23 multi-producer multi-consumer queues: bounded, lock-free, sharded and elastic, header-only",
   "homepage": "https://github.com/developerz-ai/mpmc-optim",
   "license": "MIT",
   "dependencies": [

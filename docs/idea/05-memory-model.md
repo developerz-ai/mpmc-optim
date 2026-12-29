@@ -132,3 +132,70 @@ The standard forbids relaxed loads from inventing values that justify themselves
 ## How orderings are checked
 
 Every ordering above has a mutant in the in-repo model checker: [17-testing-and-verification.md](17-testing-and-verification.md). TSan validates the happens-before pairs of the schedules that ran, on x86 too; it does not explore weak-memory reorderings. A litmus run against hardware models (herd7) has not been done.
+
+## Orderings of the lock-free core
+
+Source of truth: `scq_orders` in [`detail/orders.hpp`](../../include/mpmc/detail/orders.hpp), used by [`detail/scq_index.hpp`](../../include/mpmc/detail/scq_index.hpp) and [`detail/scq_ring.hpp`](../../include/mpmc/detail/scq_ring.hpp). Algorithm: [03-algorithms.md](03-algorithms.md), variant C. The same orders with and without parking.
+
+**Rule: everything starts at `seq_cst`, because the published proof assumes sequential consistency. A member is weaker only if the model programs still pass and either its mutant one step below dies, or nothing weaker exists and the argument is in this table.** "Killed by" is what [`tests/model/scq_mutation_test.cpp`](../../tests/model/scq_mutation_test.cpp) reported on 2026-12-28 after weakening the member one step (`seq_cst` load to `acquire`, store to `release`, RMW to `acq_rel`; anything else to `relaxed`). A survivor is kept at `seq_cst` and listed in that test with its reason, so the day a program catches it the test fails.
+
+| Member | Order | Operation, edge | Killed by, or why it stays |
+|---|---|---|---|
+| `ticket_take` | `seq_cst` | `fetch_add` of a head or tail: one owner per ticket. Store side of both store-load pairs below | deadlock "one consumer sleeps" |
+| `entry_publish` | `seq_cst` | producer's CAS puts the index. Store side against `look_entry` | deadlock "one consumer sleeps" |
+| `look_tail` | `seq_cst` | the look: "was a ticket handed to a producer?" against `ticket_take` | deadlock "one consumer sleeps" |
+| `look_entry` | `seq_cst` | the look: "is an index in place?" against `entry_publish` | deadlock "one consumer sleeps" |
+| `look_head` | `seq_cst` | the look starts and ends at the same head: exact at its tail load | **survives** as an ordering. The second load itself is needed: without it a look that spans a hand-over (element 2 in, then element 1 out, between its tail load and its entry load) says `empty` with an element inside throughout. Red without it: `mpmc_unit` "a look that spans a hand-over" |
+| `tail_check` | `seq_cst` | after a failed ticket `h`: `tail <= h + 1` is `empty`. Store-load against the producer's `ticket_take` | **survives**. Witness: a stalled producer's ticket in front of another's element, and a consumer that sleeps; "two pushes, one sleeper" is cut off at 100 000 executions before it |
+| `head_check` | `seq_cst` | producer of an unsafe entry: "has my consumer a ticket?" against the consumer's `ticket_take` | **survives**, with the next three: the unsafe-entry pattern. A consumer takes ticket `w` and leaves an unsafe, occupied entry unwritten; the older index is consumed; the producer of `w` reads the entry, then the head. No write of the consumer orders the two, only the total order. Smallest witness: three laps of one entry |
+| `entry_observe` | `seq_cst` | first load of an entry, by either side | **survives**: unsafe-entry pattern |
+| `entry_retry` | `seq_cst` | failure order of the entry CASes: the next observe | **survives**: unsafe-entry pattern |
+| `entry_consume` | `seq_cst` | consumer's `fetch_and` takes the index out | **survives**: unsafe-entry pattern |
+| `entry_skip` | `seq_cst` | consumer's CAS: lap bump or unsafe mark | **survives**. Release and acquire through the RMWs on the entry may be enough; not relaxed, nothing would tell |
+| `tail_catch_up`, `catch_up_retry` | `seq_cst` | CAS that moves the tail up to the head, and its failure | **survive**, as `entry_skip` |
+| `budget_check`, `budget_spend`, `budget_refill` | relaxed | the budget of failed tickets is a hint: spent, a consumer looks instead of taking a ticket | none weaker. `empty` is never concluded from it, so any value read is safe. Red before that was true: "more poppers than slots", "more pushers than slots" |
+| `fresh_check`, `fresh_take`, `fresh_retry` | `seq_cst` | indices never used: a CAS gives each one first owner; the seal reads the count | **survive**. The edge a seal needs runs through the `used` tail (the push's ticket, the close, the sealer's `close_observe`); not relaxed, nothing would tell |
+| `close_publish` | `seq_cst` | `fetch_or` of the closed bit in the `used` tail | deadlock "close wakes a producer" |
+| `close_observe` | `seq_cst` | reads `close_publish`: a `closed` result happens-after `close()` | deadlock "close wakes a producer" |
+| `commit` | relaxed | push's `fetch_add` on its cell state: the claim | none weaker. It and `seal` are RMWs on one word: one is first. A refused commit undoes itself with `commit_done`, which reads the seal and so carries the edge to `closed` |
+| `seal` | `acq_rel` | consumer's CAS, open to sealed, after it read the closed bit | assertion "closed without a close" in "close" |
+| `seal_refused` | `seq_cst` | failure of `seal`: a push is in flight. Load side against `commit_done` | deadlock "close with a push in flight" |
+| `commit_done` | `seq_cst` | push's `fetch_sub` after its publish. Store side against `seal_refused`; also the undo of a refused commit | deadlock "close with a push in flight" |
+| `sealed_publish`, `sealed_observe` | `seq_cst` | word: the cells below it are sealed, or all are for good; later pops resume or skip the walk | **survive**. Release and acquire are needed: a pop that reads the flag must see every element a committed push has put. Witness: two pushes in flight, two poppers, a close |
+| `hint`, `quiescent` | relaxed | `size_approx()` (I7); constructor and destructor | none |
+
+- What the survivors cost: not measured. Known: none is a plain store on a hot path, and on x86-64 a `seq_cst` load or RMW is the same instruction as its weaker form (table below).
+- What the checker cannot say: it has no load buffering, and its programs are two to four threads with one to five operations each. The unsafe-entry pattern is beyond it, as an ordering. As steps it is tested: with the head check answered from a head one lap old, or the unsafe mark left out ([`tests/support/scq_steps.hpp`](../../tests/support/scq_steps.hpp)), the linearizability suite on real threads fails within a few thousand rounds (`stress_scq`, "broken on purpose"). That shows the steps are needed and reached; it does not show that `seq_cst` on them is.
+- The paper's threshold is not an ordering question: see 03, "The threshold is unsound here".
+
+
+## Orderings of the segment chain
+
+Source of truth: `elastic_orders<CanBlock>` in [`detail/elastic_orders.hpp`](../../include/mpmc/detail/elastic_orders.hpp), used by [`detail/chain.hpp`](../../include/mpmc/detail/chain.hpp), [`detail/segment.hpp`](../../include/mpmc/detail/segment.hpp), [`detail/segment_pool.hpp`](../../include/mpmc/detail/segment_pool.hpp) and [`detail/segment_table.hpp`](../../include/mpmc/detail/segment_table.hpp). The slots inside a segment keep `ring_orders`. Algorithm: [03-algorithms.md](03-algorithms.md), variant D.
+
+**Rule: a thread may hold the ref of an earlier tenure of a segment. Its second look at the ref (`guard`) must not return that old ref once the segment was reused, and it does not because of one chain: the ref moved on (`chain_publish`), the segment was retired and taken (`chain_publish`, `chain_load`), `reopen()` published the new counters (`tenure_publish`), and the late thread loaded a counter (`tail_observe`, `head_observe`) before it looked.** A claim CAS is relaxed and still carries the chain: an RMW continues the release sequence of the store before it. A single producer advances the tail with a store, which ends that sequence, and consumers read the tail of a segment to answer `empty`: in a segment that store is `single_claim`, release (the bounded ring keeps its relaxed `owner_claim`). An earlier version of this page said that a single side needs no edge; the review that found it showed `empty` with elements inside. The head needs none: nobody decides on a head word read through an old ref.
+
+"Killed by" is what [`elastic_mutation_test.cpp`](../../tests/model/elastic_mutation_test.cpp) and, for `link_*`, `create_*` and `directory_*`, [`elastic_create_mutation_test.cpp`](../../tests/model/elastic_create_mutation_test.cpp) reported on 2026-12-29 after weakening the member one step; program names are the checker's (segments x slots, setup, one word per thread: [`elastic_programs.hpp`](../../tests/model/elastic_programs.hpp), [`elastic_create_programs.hpp`](../../tests/model/elastic_create_programs.hpp)).
+
+| Member | `CanBlock` false | `CanBlock` true | Edge | If weaker | Killed by; parking |
+|---|---|---|---|---|---|
+| `chain_publish` | release | `seq_cst` | CAS on the head ref, the tail ref, `next`, the spare stack; read by `chain_load` | a segment is used before its owner's writes are seen; parking: a consumer's recheck misses the link or the close | assertion in "3 x 1, after uuu: x oou" (a spare is lost from the stack); deadlock in "2 x 1, after u: PP u" |
+| `chain_load` | acquire | `seq_cst` | reads `chain_publish` and, on `next`, `tenure_publish`; `closed` happens-after `close()` | same | same two programs |
+| `chain_retry` | relaxed | relaxed | the value a failed CAS hands back is not used | | none |
+| `guard` | relaxed | relaxed | the second look: coherence after the counter load is enough | | none. Leaving the look out: "pop without guard", "push without guard", "empty without guard" |
+| `tail_observe` | acquire | `seq_cst` | reads `tenure_publish` and the ring's `close_publish`; parking: the load of a parked producer's recheck | a producer claims in a spare that is open and not linked (hole 2); parking: a producer sleeps through `close()` | assertion (element lost) in "2 x 1, after u: u uou c"; deadlock in "1 x 1, after u: b c" |
+| `head_observe` | acquire | acquire | reads `tenure_publish` | a consumer claims in a reused segment that is not the head (hole 1) | assertion (`empty` with an element inside) in "3 x 1, after uuu: x oou"; taken alone it also fails "2 x 1, after uu: o oouu" (out of order) |
+| `tenure_publish` | release | release | `reopen()`: `next`, head, tail of the new tenure | both of the above | the same program |
+| `single_claim` | release | release | a single producer's tail store; read by `tail_observe` and by the ring's `close_observe` in a consumer's `empty` | a consumer reads the tail of the next tenure, still sees the old head ref, and says `empty` with elements inside | assertion (`empty` with an element inside) in "3 x 1, after uuu: x oou" with `single_producer` |
+| `owned` | relaxed | relaxed | words of a segment that its holder writes and the put onto the spare stack publishes (tenure, discarded, unchecked); read through a stack word or a link, each loaded with an edge | | none |
+| `link_publish` | release | release | the link of the spare stack; read by `link_walk` | a walk over the stack follows the link to a segment that was constructed after the walk began, and reads it without the edge from its construction: a data race | data race (construction not visible) in "3 x 1, after uunu: a u ro, 2 exist"; also ThreadSanitizer, "a walk over the spares meets a segment that was created under it" |
+| `link_walk` | acquire | acquire | reads `link_publish` | same | same |
+| `index_claim` | relaxed | relaxed | RMW atomicity: one owner per segment index | | none |
+| `create_claim` | acquire | acquire | CAS on the count of segments that exist or are being created, below the limit: atomicity bounds the word. Reads `create_return` | a creator asks for memory before the refused segment of another is free: one slot array more than the limit, for an allocator that counts with relaxed atomics | data race on the plain counter of an allocator in "2 x 1, after u: u u, 1 exist, ledger" |
+| `create_return` | release | release | gives the claim back after a refusal, once the memory is free; read by `create_claim` | same | same |
+| `create_look` | relaxed | relaxed | a look at that count that claims nothing. Not part of a sleeper's handshake: the turned-away producer read the tail ref and the spare stack before, and the creator's link or put is a write to one of them | | none |
+| `directory_entry` | relaxed | relaxed | an entry is written before any ref, stack word or link names its index, and each of those is loaded with an edge | | none |
+| `directory_install` | release | release | CAS that installs a directory bucket, read by `directory_adopt` | another creator writes an entry into a bucket whose construction it does not see | data race (construction not visible) in "10 x 1: r r, 8 exist" |
+| `directory_adopt` | acquire | acquire | reads `directory_install` | same | same |
+
+In a parking queue only the three members that parking raised to `seq_cst` are weakened again (to `acq_rel` or acquire); below that they are the row of the queue that does not park.

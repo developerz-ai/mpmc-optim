@@ -20,9 +20,8 @@
 #include "concepts.hpp"
 #include "detail/checked.hpp"
 #include "detail/config.hpp"
-#include "detail/ring.hpp"
+#include "detail/core.hpp"
 #include "detail/side.hpp"
-#include "detail/spsc_ring.hpp"
 #include "detail/ticket.hpp"
 #include "detail/transfer.hpp"
 #include "detail/waiting.hpp"
@@ -90,7 +89,8 @@ class producer_ops {
         [&](auto& cell) noexcept { cell.construct(std::forward<Args>(args)...); });
   }
 
-  /// Moves from a prefix of `items` and returns its length. Shorter than `items`: full or closed.
+  /// Moves from a prefix of `items` and returns its length. Shorter than `items`: full, closed,
+  /// or as many as one call moves: capacity(), in an elastic_queue the rest of a segment.
   [[nodiscard]] std::size_t try_push_bulk(this mutable_self auto&& self,
                                           std::span<T> items) noexcept {
     return transfer::push_n(
@@ -271,8 +271,7 @@ template <element T, class Cfg>
 class MPMC_EMPTY_BASES basic_queue : public detail::producer_ops<T, Cfg>,
                                      public detail::consumer_ops<T, Cfg>,
                                      public detail::common_ops {
-  using core_type = std::conditional_t<Cfg::single_producer && Cfg::single_consumer,
-                                       detail::spsc_ring<T, Cfg>, detail::ring<T, Cfg>>;
+  using core_type = detail::core_for<T, Cfg>;
   using side = detail::side;
   static constexpr bool is_dynamic = std::same_as<typename Cfg::capacity, policy::dynamic_capacity>;
 
@@ -336,7 +335,7 @@ class MPMC_EMPTY_BASES basic_queue : public detail::producer_ops<T, Cfg>,
 };
 
 /// The queue with its policies in any order. Defaults: spin_then_park, compact, dynamic_capacity,
-/// multi_producer, multi_consumer.
+/// multi_producer, multi_consumer, mutex_free.
 template <class T, class... Policies>
 using queue = basic_queue<T, detail::make_config<Policies...>>;
 

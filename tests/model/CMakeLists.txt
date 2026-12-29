@@ -32,3 +32,22 @@ mpmc_add_model_test(model_queue SOURCES queue_test.cpp LABELS model TIMEOUT 600)
 mpmc_add_model_test(model_mutation SOURCES mutation_test.cpp LABELS mutation TIMEOUT 300)
 target_compile_definitions(model_mutation
                            PRIVATE MPMC_INCLUDE_DIR="${PROJECT_SOURCE_DIR}/include/mpmc")
+
+# The sharded queue: programs, then its mutants.
+mpmc_add_model_test(model_sharded SOURCES sharded_test.cpp LABELS model TIMEOUT 600)
+mpmc_add_model_test(model_sharded_mutation SOURCES sharded_mutation_test.cpp LABELS mutation
+                    TIMEOUT 300)
+
+# The lock-free core (scq_ring): programs, then its mutants.
+mpmc_add_model_test(model_scq SOURCES scq_test.cpp LABELS model TIMEOUT 900)
+mpmc_add_model_test(model_scq_mutation SOURCES scq_mutation_test.cpp LABELS mutation TIMEOUT 900)
+
+# The elastic queue: its segment chain, then the mutants of the chain.
+mpmc_add_model_test(model_elastic SOURCES elastic_test.cpp LABELS model TIMEOUT 900)
+mpmc_add_model_test(model_elastic_reuse SOURCES elastic_reuse_test.cpp LABELS model TIMEOUT 1800)
+mpmc_add_model_test(model_elastic_mutation SOURCES elastic_mutation_test.cpp LABELS mutation
+                    TIMEOUT 900)
+# The same with segments and directory buckets that threads create.
+mpmc_add_model_test(model_elastic_create SOURCES elastic_create_test.cpp LABELS model TIMEOUT 900)
+mpmc_add_model_test(model_elastic_create_mutation SOURCES elastic_create_mutation_test.cpp
+                    LABELS mutation TIMEOUT 300)

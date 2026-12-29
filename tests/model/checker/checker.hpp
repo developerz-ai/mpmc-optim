@@ -11,7 +11,8 @@
 // The body runs once per execution, so it must do the same thing every time: no clocks, no random
 // numbers, no state kept between runs except to record results. Threads share data only through
 // atomics and cells. Heap memory comes from mc::allocator or p.make: a run that a failure or a
-// dead end cuts short is dropped, not unwound.
+// dead end cuts short is dropped, not unwound. A thread may make atomics and cells of its own, in
+// memory from mc::allocator: another thread may use one only where its construction happens before.
 //
 // check() visits every execution of the model in memory_model.hpp: a pass is a proof for that program, at
 // that size, under the model. sample() draws random ones: a pass there only means "none found".
@@ -34,7 +35,7 @@
 namespace mc {
 
 struct options : limits {
-  std::vector<std::string> names;  // for the trace: atomics and cells in order of construction
+  std::vector<std::string> names;  // for the trace: what the setup constructs, in that order
   void (*visit)(const engine&, void*) = nullptr;  // called after each complete execution
   void* visit_context = nullptr;
 };
@@ -134,7 +135,7 @@ result explore(const options& opts, driver* walk, const Body& body) {
       case ending::failed:
         out.why = run.why();
         out.message = run.message();
-        out.trace = trace_of(run.execution(), run.executed_order(), opts.names);
+        out.trace = trace_of(run.execution(), run.made(), run.executed_order(), opts.names);
         out.schedule = schedule_of(run.execution(), run.executed_order());
         break;
     }

@@ -1,10 +1,10 @@
 # The queue types of the policy matrix, compiled once for every scenario that runs over them.
-add_library(mpmc_unit_matrix STATIC matrix_mm.cpp matrix_ms.cpp matrix_sm.cpp matrix_ss.cpp)
+add_library(mpmc_unit_matrix STATIC matrix_mm.cpp matrix_ms.cpp matrix_sm.cpp matrix_ss.cpp matrix_lf.cpp)
 target_link_libraries(mpmc_unit_matrix PUBLIC mpmc::mpmc mpmc_test_support PRIVATE mpmc_warnings)
 
 mpmc_add_test(mpmc_unit
   SOURCES matrix_test.cpp api_test.cpp queue_test.cpp bulk_test.cpp payload_test.cpp
-          capacity_test.cpp layout_test.cpp ring_test.cpp
+          capacity_test.cpp layout_test.cpp ring_test.cpp scq_ring_test.cpp
   LABELS unit)
 # Compares against a std::deque; shares its interpreter with the fuzz target.
 mpmc_add_test(mpmc_unit_model SOURCES model_test.cpp LABELS unit)
@@ -27,7 +27,7 @@ endif()
 # Portable parking is what an unknown system gets, and no preset is such a system: the waiting
 # tests once more with MPMC_PARK_PORTABLE, over their own copy of the matrix. A queue type names
 # its parking, so a copy built the other way would not link.
-add_library(mpmc_unit_matrix_portable STATIC matrix_mm.cpp matrix_ms.cpp matrix_sm.cpp matrix_ss.cpp)
+add_library(mpmc_unit_matrix_portable STATIC matrix_mm.cpp matrix_ms.cpp matrix_sm.cpp matrix_ss.cpp matrix_lf.cpp)
 target_link_libraries(mpmc_unit_matrix_portable PUBLIC mpmc::mpmc mpmc_test_support
                                                 PRIVATE mpmc_warnings)
 mpmc_add_test(mpmc_unit_wait_portable SOURCES wait_test.cpp deadline_test.cpp LABELS unit stress
@@ -49,3 +49,19 @@ endforeach()
 mpmc_add_test(mpmc_unit_no_exceptions SOURCES no_exceptions_test.cpp LABELS unit)
 target_compile_options(mpmc_unit_no_exceptions PRIVATE
   "$<IF:$<BOOL:${MSVC}>,/EHs-c-;/GR-,-fno-exceptions;-fno-rtti>")
+
+# The sharded queue and the shard-count helper.
+mpmc_add_test(mpmc_unit_sharded SOURCES sharded_queue_test.cpp topology_test.cpp LABELS unit)
+# `stress` as well: threads share the queue, and the tsan preset runs only that label.
+mpmc_add_test(mpmc_unit_sharded_wait SOURCES sharded_wait_test.cpp LABELS unit stress PROCESSORS 4)
+if(NOT WIN32) # death.hpp forks
+  mpmc_add_test(mpmc_unit_sharded_handle SOURCES sharded_handle_test.cpp LABELS unit)
+endif()
+
+# The elastic queue: its API on one thread, then scripted schedules with several.
+mpmc_add_test(mpmc_unit_elastic SOURCES elastic_queue_test.cpp LABELS unit)
+mpmc_add_test(mpmc_unit_elastic_threads SOURCES elastic_threads_test.cpp LABELS unit stress
+              PROCESSORS 4 TIMEOUT 300)
+mpmc_add_test(mpmc_unit_elastic_cost SOURCES elastic_cost_test.cpp LABELS unit)
+mpmc_add_test(mpmc_unit_elastic_limit SOURCES elastic_limit_test.cpp LABELS unit stress
+              PROCESSORS 4 TIMEOUT 300)

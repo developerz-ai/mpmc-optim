@@ -15,6 +15,7 @@ test('a test folder affects its own label', () => {
     'unit',
   ]);
   expect(affectedLabels(['tests/model/litmus_test.cpp'])).toEqual(['model', 'mutation']);
+  expect(affectedLabels(['tests/sim/sim_test.cpp'])).toEqual(['stress']);
 });
 
 test('everything else affects everything, and so does an empty diff', () => {

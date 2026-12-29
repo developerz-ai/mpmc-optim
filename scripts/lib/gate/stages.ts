@@ -15,7 +15,7 @@ import {
 
 /** No test runs them, so they are built by name. The harness needs Linux. */
 const OWN_BENCHMARKS =
-  process.platform === 'linux' ? ['bench_mpmc', 'bench_mutex', 'bench_selftest'] : [];
+  process.platform === 'linux' ? ['bench_own', 'bench_mutex', 'bench_selftest'] : [];
 
 /** Every check of the repository. bin/check picks a tier, CI spreads the same stages over jobs. */
 export const STAGES: readonly Stage[] = [

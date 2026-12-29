@@ -97,14 +97,16 @@ jobs:
           - { name: dev-clang-22, os: ubuntu-26.04, stages: dev, compiler: clang++-22 }
           - { name: release-gcc-15, os: ubuntu-26.04, stages: release, compiler: g++-15 }
           - { name: arm64-gcc-14, os: ubuntu-26.04-arm, stages: 'dev,release', compiler: g++-14 }
-          - { name: arm64-clang-20, os: ubuntu-26.04-arm, stages: 'dev,release,model', compiler: clang++-20 }
+          - { name: arm64-clang-20, os: ubuntu-26.04-arm, stages: 'dev,release', compiler: clang++-20 }
+          - { name: arm64-model, os: ubuntu-26.04-arm, stages: model, compiler: clang++-20 }
           - { name: asan-ubsan, os: ubuntu-26.04, stages: asan-ubsan }
           - { name: tsan, os: ubuntu-26.04, stages: tsan }
-          - { name: model, os: ubuntu-26.04, stages: 'model,mutation' }
+          - { name: model, os: ubuntu-26.04, stages: model }
+          - { name: mutation, os: ubuntu-26.04, stages: mutation }
           - { name: tidy, os: ubuntu-26.04, stages: 'tidy,tidy-tests' }
           - { name: rehearsal, os: ubuntu-26.04, stages: rehearsal }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -134,7 +136,7 @@ jobs:
             os: macos-26
             stages: dev,release,rehearsal
             compiler: clang++
-            stress: '0.25' # its short sleeps are long: what is new here is the parking, not the ring
+            stress: '0.25' # three cores: what is new here is the parking, not the ring
           - name: libc++
             os: ubuntu-26.04
             stages: libcxx

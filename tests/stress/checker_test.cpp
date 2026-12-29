@@ -123,6 +123,18 @@ TEST("not ready: which pop excuses a full depends on the order of two overlappin
                          {pop(6, 20, {slow})}}));
   }
 }
+TEST("not ready: a call lasts until its stores have left a core that stopped") {
+  // Both elements are popped by 5. The core of that consumer then stands still until 20, with the
+  // release of the slot still inside.
+  const auto refused_at = [](std::uint64_t from, std::uint64_t settled) {
+    operation last = pop(4, 5, {1, 2});
+    last.settled = settled;
+    return legal(2, {{push(0, 3, {1, 2}), push_says(outcome::full, from, from + 1)}, {last}});
+  };
+  MPMC_CHECK(refused_at(18, 20));
+  MPMC_CHECK(!refused_at(21, 20));
+  MPMC_CHECK(!refused_at(18, 0));
+}
 TEST("illegal: full with free room and nothing in flight") {
   MPMC_CHECK(!legal(2, {{push(0, 1, {1}), push_says(outcome::full, 2, 3)}, {pop(4, 5, {1})}}));
 }
@@ -183,6 +195,34 @@ TEST("slack: near ties between threads are concurrent, distant ones are not") {
   const threads ts{{push(0, 10, {1})}, {push(15, 20, {2})}, {pop(90, 91, {2}), pop(92, 93, {1})}};
   MPMC_CHECK(!legal(4, ts, contract::not_ready, 4));
   MPMC_CHECK(legal(4, ts, contract::not_ready, 5));
+}
+
+// 30 pushes that all overlap went in in one of 9 * 10^19 orders. The pops say which: the checker must
+// use that instead of trying the orders, or it gives up on a history like this one.
+TEST("many overlapping pushes: decided by the order of the pops") {
+  constexpr std::uint32_t producers = 6;
+  constexpr std::uint32_t each = 5;
+  const auto history_with = [](std::uint32_t first, std::uint32_t second) {
+    threads ts(producers + 1);
+    std::vector<std::uint32_t> popped;
+    for (std::uint32_t k = 0; k < each; ++k) {
+      for (std::uint32_t t = 0; t < producers; ++t) {
+        ts[t].push_back(push(k, 100 + k, {t * 100 + k}));
+        popped.push_back((producers - 1 - t) * 100 + k);
+      }
+    }
+    std::swap(popped[first], popped[second]);
+    std::uint64_t now = 1000;
+    for (const std::uint32_t e : popped) {
+      ts.back().push_back(pop(now, now + 1, {e}));
+      now += 2;
+    }
+    return ts;
+  };
+  MPMC_CHECK(legal(64, history_with(0, 0)));
+  MPMC_CHECK(legal(64, history_with(0, 1)));           // two producers' elements
+  MPMC_CHECK(!legal(64, history_with(0, producers)));  // one producer's, swapped
+  MPMC_CHECK(!legal(64, history_with(3 * producers, 4 * producers)));
 }
 
 }  // namespace

@@ -10,7 +10,7 @@ required_conan_version = ">=2.0"
 
 class MpmcConan(ConanFile):
     name = "mpmc"
-    description = "Bounded C++23 multi-producer multi-consumer FIFO queue"
+    description = "C++23 multi-producer multi-consumer queues: bounded, lock-free, sharded and elastic"
     license = "MIT"
     url = "https://github.com/developerz-ai/mpmc-optim"
     homepage = url

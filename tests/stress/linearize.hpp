@@ -20,9 +20,14 @@
 //                 one slot this push needs is claimed and not yet released
 //
 // "In flight": its own point has passed, its response has not, and another thread called it (a thread
-// always sees its own finished operations). Everything else stays illegal: a refusal while nothing is
+// always sees its own finished operations). The response counts from the moment the call's stores had
+// left its core: C++ says that a store becomes visible, not when. Everything else stays illegal: a refusal while nothing is
 // in flight, one excused by some other operation, any reordering, loss or duplication, `closed` while
 // an accepted element is inside, a push accepted after a close returned.
+//
+// What keeps the search small: the pops say in which order the elements went in. Of two elements the
+// one that was certainly popped first was pushed first, so an order of overlapping pushes that ends
+// in the wrong pop is left at the push, not at the pop.
 #pragma once
 
 #include <algorithm>
@@ -31,6 +36,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -38,51 +44,9 @@
 #include <utility>
 #include <vector>
 
+#include "operation.hpp"
+
 namespace stress {
-
-enum class action : std::uint8_t { push, pop, close };
-enum class outcome : std::uint8_t { ok, full, empty, closed, nothing };
-enum class contract : std::uint8_t { strict, not_ready };
-
-struct operation {
-  static constexpr std::size_t max_elements = 4;
-
-  action act;
-  outcome result;
-  std::uint8_t count = 0;  // elements moved, only with `ok`
-  std::array<std::uint32_t, max_elements> elements{};
-  std::uint64_t invoked = 0;
-  std::uint64_t returned = 0;
-};
-
-struct history {
-  std::size_t capacity = 1;
-  contract promise = contract::not_ready;
-  // Clocks of two threads are compared only beyond this distance; closer is concurrent. Covers clock
-  // skew and a release store that is still in the store buffer when its call has returned.
-  std::uint64_t slack = 0;
-  std::vector<std::vector<operation>> threads;  // each in program order
-};
-
-struct check_result {
-  enum class kind : std::uint8_t { linearizable, violation, undecided } verdict;
-  std::string why;
-  std::size_t states = 0;
-
-  [[nodiscard]] bool ok() const noexcept { return verdict == kind::linearizable; }
-};
-
-[[nodiscard]] inline std::string describe(const operation& op) {
-  static constexpr std::array<std::string_view, 3> actions{"push", "pop", "close"};
-  static constexpr std::array<std::string_view, 5> outcomes{"ok", "full", "empty", "closed",
-                                                            "nothing"};
-  std::string s{actions[static_cast<std::size_t>(op.act)]};
-  for (std::size_t i = 0; i < op.count; ++i)
-    s += (i == 0 ? " " : ",") + std::to_string(op.elements[i]);
-  s += " -> ";
-  s += outcomes[static_cast<std::size_t>(op.result)];
-  return s;
-}
 
 class linearizer {
  public:
@@ -101,7 +65,8 @@ class linearizer {
       r.verdict = check_result::kind::linearizable;
     } else if (visited_.size() >= state_limit_) {
       r.verdict = check_result::kind::undecided;
-      r.why = "gave up after " + std::to_string(visited_.size()) + " states";
+      r.why = "gave up after " + std::to_string(visited_.size()) +
+              " states. Longest legal prefix marked with *\n" + dump();
     } else {
       r.why = "no legal order. Longest legal prefix marked with *\n" + dump();
     }
@@ -117,6 +82,8 @@ class linearizer {
     std::size_t push_op = 0;
     std::size_t popped_by = none;
     std::size_t pop_op = 0;
+    std::size_t pop_place = 0;          // in a batch
+    std::vector<const element*> ahead;  // certainly popped before it, so pushed before it
   };
 
   // Loss shows up in the search, as a refusal nothing excuses. These two need no search.
@@ -149,10 +116,39 @@ class linearizer {
           if (it->second.popped_by != none) return "popped twice: " + describe(op);
           it->second.popped_by = t;
           it->second.pop_op = i;
+          it->second.pop_place = k;
         }
       }
     }
+    for (auto& [name, e] : elements_) {
+      for (const auto& [other_name, other] : elements_) {
+        if (popped_first(other, e)) e.ahead.push_back(&other);
+      }
+    }
     return {};
+  }
+  // `a` came out before `b` whatever the order of the calls that overlap. An element that never
+  // came out is behind all that did.
+  [[nodiscard]] bool popped_first(const element& a, const element& b) const {
+    if (a.popped_by == none || b.popped_by == none) return a.popped_by != none;
+    if (a.popped_by == b.popped_by) {
+      return std::pair{a.pop_op, a.pop_place} < std::pair{b.pop_op, b.pop_place};
+    }
+    return h_.threads[a.popped_by][a.pop_op].over() + h_.slack <
+           h_.threads[b.popped_by][b.pop_op].invoked;
+  }
+  // Every element that has to go in before those of `op` is in, or in front of them in `op`.
+  [[nodiscard]] bool in_turn(const operation& op) const {
+    for (std::size_t k = 0; k < op.count; ++k) {
+      for (const element* first : elements_.at(op.elements[k]).ahead) {
+        if (first->push_op < done_[first->pushed_by]) continue;
+        const auto before = std::span(op.elements).first(k);
+        const bool beside = std::ranges::any_of(
+            before, [&](std::uint32_t name) { return &elements_.at(name) == first; });
+        if (!beside) return false;
+      }
+    }
+    return true;
   }
 
   [[nodiscard]] const operation* next_of(std::size_t t) const noexcept {
@@ -170,22 +166,58 @@ class linearizer {
   }
   [[nodiscard]] bool in_flight(std::size_t thread, std::size_t op, std::size_t viewer,
                                std::uint64_t now) const noexcept {
-    return h_.promise == contract::not_ready && thread != viewer &&
-           h_.threads[thread][op].returned + h_.slack >= now;
+    return h_.promise != contract::strict && thread != viewer &&
+           h_.threads[thread][op].over() + h_.slack >= now;
   }
 
   [[nodiscard]] std::size_t size() const noexcept { return order_.size() - head_; }
+  // per_element: a call of another thread that `counts` overlaps the time left to `c` for its
+  // point, which is anywhere from now to its response.
+  template <class Counts>
+  [[nodiscard]] bool overlapped(std::size_t viewer, const operation& c, Counts counts) const {
+    const std::uint64_t now = now_with(c);
+    for (std::size_t t = 0; t < h_.threads.size(); ++t) {
+      if (t == viewer) continue;
+      for (const operation& op : h_.threads[t]) {
+        if (counts(op) && op.invoked <= c.over() + h_.slack && op.over() + h_.slack >= now) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  [[nodiscard]] bool slot_held(std::size_t viewer, const operation& c) const {
+    return overlapped(viewer, c, [](const operation& op) {
+      // A batch that moved nothing may have met the close with a slot in its hand.
+      if (op.act == action::close) return false;  // holds nothing
+      return op.result == outcome::ok ||
+             (op.act == action::push &&
+              (op.result == outcome::closed || op.result == outcome::nothing));
+    });
+  }
+  [[nodiscard]] bool accepted_push_in_flight(std::size_t viewer, const operation& c) const {
+    return h_.promise == contract::per_element && overlapped(viewer, c, [](const operation& op) {
+             return op.act == action::push && op.result == outcome::ok;
+           });
+  }
   [[nodiscard]] bool may_refuse_push(std::size_t t, const operation& op) const {
     if (closed_) return false;
     if (size() == h_.capacity) return true;
+    if (h_.promise == contract::per_element) return slot_held(t, op);
     if (order_.size() < h_.capacity) return false;
     const element& e = elements_.at(order_[order_.size() - h_.capacity]);
     return in_flight(e.popped_by, e.pop_op, t, now_with(op));  // popped: size() < capacity
   }
   [[nodiscard]] bool may_find_nothing(std::size_t t, const operation& op) const {
-    if (size() == 0) return !closed_;
-    const element& e = elements_.at(order_[head_]);
-    return in_flight(e.pushed_by, e.push_op, t, now_with(op));
+    const std::uint64_t now = now_with(op);
+    if (size() == 0) return !closed_ || accepted_push_in_flight(t, op);
+    // per_element: an element whose push is over is there to take, whatever is in front of it.
+    const std::size_t last = h_.promise == contract::per_element ? order_.size() : head_ + 1;
+    for (std::size_t i = head_; i < last; ++i) {
+      const element& e = elements_.at(order_[i]);
+      if (!in_flight(e.pushed_by, e.push_op, t, now)) return false;
+    }
+    return true;
   }
 
   [[nodiscard]] bool legal(std::size_t t, const operation& op) const {
@@ -193,7 +225,7 @@ class linearizer {
       case action::close: return true;
       case action::push:
         switch (op.result) {
-          case outcome::ok: return !closed_ && size() + op.count <= h_.capacity;
+          case outcome::ok: return !closed_ && size() + op.count <= h_.capacity && in_turn(op);
           case outcome::full: return may_refuse_push(t, op);
           case outcome::closed: return closed_;
           case outcome::nothing: return closed_ || may_refuse_push(t, op);
@@ -239,7 +271,7 @@ class linearizer {
     }
     std::uint64_t first_return = std::numeric_limits<std::uint64_t>::max();
     for (std::size_t t = 0; t < h_.threads.size(); ++t) {
-      if (const operation* op = next_of(t)) first_return = std::min(first_return, op->returned);
+      if (const operation* op = next_of(t)) first_return = std::min(first_return, op->over());
     }
     if (first_return == std::numeric_limits<std::uint64_t>::max()) return true;
     if (visited_.size() >= state_limit_ || !visited_.insert(key()).second) return false;
@@ -289,11 +321,13 @@ class linearizer {
     std::string out;
     for (const row& r : rows) {
       const operation& op = h_.threads[r.thread][r.index];
-      char line[160];
-      std::snprintf(line, sizeof line, "  %c T%zu [%9llu %9llu] %s\n",
+      const std::uint64_t late = op.over() - op.returned;
+      char line[200];
+      std::snprintf(line, sizeof line, "  %c T%zu [%9llu %9llu +%5llu] %s\n",
                     r.index < deepest_done_[r.thread] ? '*' : ' ', r.thread,
                     static_cast<unsigned long long>(op.invoked - start),
-                    static_cast<unsigned long long>(op.returned - start), describe(op).c_str());
+                    static_cast<unsigned long long>(op.returned - start),
+                    static_cast<unsigned long long>(late), describe(op).c_str());
       out += line;
     }
     return out;
@@ -315,6 +349,31 @@ class linearizer {
   positions deepest_done_{};
 };
 
-[[nodiscard]] inline check_result check(const history& h) { return linearizer{h}.run(); }
+// A batch as the calls it is made of: one element each, all with the interval of the batch.
+[[nodiscard]] inline history per_element(const history& h) {
+  history out{h.capacity, h.promise, h.slack, {}};
+  for (const auto& log : h.threads) {
+    auto& single = out.threads.emplace_back();
+    for (const operation& op : log) {
+      if (op.count < 2) {
+        single.push_back(op);
+        continue;
+      }
+      for (std::size_t k = 0; k < op.count; ++k) {
+        operation one = op;
+        one.count = 1;
+        one.elements[0] = op.elements[k];
+        single.push_back(one);
+      }
+    }
+  }
+  return out;
+}
+
+[[nodiscard]] inline check_result check(const history& h) {
+  if (h.promise != contract::per_element) return linearizer{h}.run();
+  const history split = per_element(h);
+  return linearizer{split}.run();
+}
 
 }  // namespace stress

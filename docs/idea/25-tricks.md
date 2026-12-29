@@ -71,8 +71,8 @@ Ordered by expected return per hour of work (ordering is a hypothesis, to be con
 | Reserve address space, commit on touch | Large capacity costs nothing until used | Capacity sized for the worst case | First touch faults on the hot path | Page-fault count | [08-arenas-and-allocators.md](08-arenas-and-allocators.md) |
 | Opt-in prefault | Moves faults to construction | Latency-critical users | Wastes memory for sparse use | Zero faults after start | [08-arenas-and-allocators.md](08-arenas-and-allocators.md) |
 | Huge pages for the ring | Fewer TLB misses | Ring far larger than TLB reach | Compaction stalls, conflicts with lazy commit | dTLB miss counters | [08-arenas-and-allocators.md](08-arenas-and-allocators.md) |
-| No allocation after construction | Invariant I5 | Bounded queue | Not possible for unbounded: pool segments instead | Allocation hook in tests | [08-arenas-and-allocators.md](08-arenas-and-allocators.md) |
-| Local list plus remote list for segment pools | Owner path has no atomics | Unbounded variant | Deferred collection strands memory | Peak RSS | [24-inspiration.md](24-inspiration.md) |
+| No allocation after construction | Invariant I5 | Bounded queue | Growth: pool segments instead (`elastic_queue`) | Allocation hook in tests | [08-arenas-and-allocators.md](08-arenas-and-allocators.md) |
+| Local list plus remote list for segment pools | Owner path has no atomics | Segment pools under contention (`elastic_queue` uses one tagged stack) | Deferred collection strands memory | Peak RSS | [24-inspiration.md](24-inspiration.md) |
 | Name the allocator in every payload benchmark | Producer-allocates, consumer-frees stresses allocators | Any heap payload | Never | Rerun with a second allocator | [19-benchmarking.md](19-benchmarking.md) |
 
 ## RAII and lifetime

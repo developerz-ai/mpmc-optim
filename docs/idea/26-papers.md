@@ -88,7 +88,7 @@ Reading paths: **algorithms** 2, 3, 4, 5, 7, 6. **Memory model** Boehm-Adve, Bat
 | [Timnat, Petrank: A practical wait-free simulation for lock-free data structures](https://doi.org/10.1145/2692916.2555261) | 2014, PPoPP | Mechanical lock-free to wait-free conversion | Opt-in variant route | M |
 | [Dechev, Pirkelbauer, Stroustrup: Understanding and effectively preventing the ABA problem in descriptor-based lock-free designs](https://doi.org/10.1109/isorc.2010.10) | 2010, ISORC | ABA analysis and prevention | Ticket width rule | M |
 
-## Reclamation (unbounded variant only)
+## Reclamation (`elastic_queue` uses none of these: it frees no segment)
 
 | Paper | Year, venue | St |
 |---|---|---|

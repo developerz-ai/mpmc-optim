@@ -103,6 +103,7 @@ class search {
     }
     kept_.events.clear();
     kept_.newest.assign(from.newest.size(), -1);
+    kept_.fixed = from.fixed;
     for (int i = 0; i < from.size(); ++i) {
       if (moved(i) < 0) continue;
       event e = from.at(i);
