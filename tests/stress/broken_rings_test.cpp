@@ -61,9 +61,9 @@ int until_the_oracle_objects(std::string_view name, plan p, int attempts) {
 }
 
 template <class Q>
-int until_the_checker_objects(std::string_view name) {
+int until_the_checker_objects(std::string_view name, std::uint64_t rounds = 300) {
   const stress::rounds_result r =
-      stress::check_rounds<Q>(name, {.threads = 4, .rounds = 300, .seed = seed()});
+      stress::check_rounds<Q>(name, {.threads = 4, .rounds = rounds, .seed = seed()});
   if (r.ok) return exit_clean;
   std::fprintf(stderr, "%s\n", r.why.c_str());
   return exit_checker;
@@ -160,7 +160,8 @@ int control(std::string_view name) {
 int order_across_producers(std::string_view name) {
   const plan p{.producers = 2, .consumers = 2, .per_producer = 500};
   if (until_the_oracle_objects<stress::two_lanes<wide>>(name, p, 2) != exit_clean) return 1;
-  return until_the_checker_objects<stress::two_lanes<wide>>(name);
+  // A dozen rounds do, unless the machine is so busy that the threads run one after the other.
+  return until_the_checker_objects<stress::two_lanes<wide>>(name, 30'000);
 }
 
 enum class caught_by : std::uint8_t {

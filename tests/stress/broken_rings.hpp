@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -295,8 +296,12 @@ class two_lanes {
 
   mpmc::status try_push(T&& v) { return lanes_[v.id().producer % 2].try_push(std::move(v)); }
   [[nodiscard]] mpmc::pop_result<T> try_pop() {
-    auto r = lanes_[1].try_pop();
-    return r ? std::move(r) : lanes_[0].try_pop();
+    auto first = lanes_[1].try_pop();
+    if (first) return first;
+    auto second = lanes_[0].try_pop();
+    // `closed` takes both: lane 1 was only empty, and may have got an element since.
+    if (second || first.error() == mpmc::status::closed) return second;
+    return std::unexpected(mpmc::status::empty);
   }
   void close() {
     lanes_[0].close();
