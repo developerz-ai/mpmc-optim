@@ -36,6 +36,9 @@ template <class T, std::size_t Shards, class... Ps>
 using chaotic_sharded = sharded<T, Shards, Ps..., faults>;
 
 TEST("4 shards, spin_then_park") { stress_matrix<chaotic_sharded<wide, 4>>("sharded 4"); }
+TEST("4 shards, compact, one-word elements") {
+  stress_matrix<chaotic_sharded<word, 4, policy::compact>>("sharded 4 compact word");
+}
 TEST("2 shards, contiguous, park, owning elements") {
   stress_matrix<chaotic_sharded<tracked, 2, policy::contiguous, policy::park>>(
       "sharded 2 park tracked");

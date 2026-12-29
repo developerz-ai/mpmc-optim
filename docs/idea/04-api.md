@@ -205,7 +205,7 @@ How many shards: `mpmc::topology::suggested_shards()`, one per last-level-cache 
 |---|---|---|---|
 | wait | `no_wait`, `spin`, `spin_then_park`, `park` | `spin_then_park` | [07-waiting.md](07-waiting.md) |
 | progress | `mutex_free`, `lock_free` | `mutex_free` | [`policy::lock_free`](#policylock_free) |
-| layout | `compact`, `contiguous`, `padded` | `compact` | [09-cache-friendly-allocation.md](09-cache-friendly-allocation.md) |
+| layout | `contiguous`, `compact`, `padded` | `contiguous`; `compact` where `lock_free` selects the lock-free core (not with both single roles) | [09-cache-friendly-allocation.md](09-cache-friendly-allocation.md) |
 | capacity | `dynamic_capacity`, `static_capacity<N>` | `dynamic_capacity` | this doc |
 | producers | `multi_producer`, `single_producer` | `multi_producer` | [03-algorithms.md](03-algorithms.md) |
 | consumers | `multi_consumer`, `single_consumer` | `multi_consumer` | same |

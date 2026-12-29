@@ -5,7 +5,8 @@ Undecided. Settle with the experiment, move the answer to the owning doc, delete
 | Question | Owner | Settled by |
 |---|---|---|
 | CAS or fetch-add tickets for the default ring (shipped: CAS) | [03-algorithms.md](03-algorithms.md) | Both under the workload matrix, including oversubscription and near-empty |
-| Keep `compact` (index remap) as the default layout, or `padded` / `contiguous` | [09-cache-friendly-allocation.md](09-cache-friendly-allocation.md) | `perf c2c` and throughput, payload 8 to 256 bytes |
+| Does `compact` beat the default `contiguous` with more than 4 CPUs, across L3 groups, or in blocking queues | [09-cache-friendly-allocation.md](09-cache-friendly-allocation.md#which-layout-is-the-default) | `bench.ts --full --filter ' mpmc(-compact)?$'` on 16 cores or more in two L3 groups, `perf c2c` |
+| Default layout of `policy::lock_free` (shipped: `compact`, unmeasured) | [09-cache-friendly-allocation.md](09-cache-friendly-allocation.md#which-layout-is-the-default) | `bench.ts --full --filter ' mpmc-lock-free'` |
 | Prefault by default (shipped: off, opt-in) | [08-arenas-and-allocators.md](08-arenas-and-allocators.md) | Fault cost in the p99.99 tail against resident memory |
 | Spin time before parking (shipped: 20 µs, a hypothesis) | [07-waiting.md](07-waiting.md) | Budget sweep per machine, throughput and p99.99 |
 | Where SIMD pays, if anywhere | [14-simd.md](14-simd.md) | Batch move by payload size against `memcpy` |

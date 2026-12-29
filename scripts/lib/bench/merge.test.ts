@@ -9,7 +9,7 @@ import { type Results, writeResults } from './output';
 import { CELL, contender, latencies, MACHINE, runs } from './testing';
 
 const OURS = contender('mpmc', { source: 'include/mpmc' });
-const CONTIGUOUS = contender('mpmc-contiguous', { source: 'include/mpmc' });
+const COMPACT = contender('mpmc-compact', { source: 'include/mpmc' });
 const RIVAL = contender('rival');
 const PAIR = { ...CELL, producers: 2, consumers: 2 };
 const FAST = [20, 21, 22, 23, 24];
@@ -148,7 +148,7 @@ test('a baseline is the other build of the same queue', async () => {
 
 test('two layouts that are the same code are not compared', async () => {
   const large = { ...CELL, payload: 64 } as const;
-  const both = (cell: typeof CELL) => [...runs(OURS, SLOW, cell), ...runs(CONTIGUOUS, FAST, cell)];
+  const both = (cell: typeof CELL) => [...runs(OURS, SLOW, cell), ...runs(COMPACT, FAST, cell)];
   const machines = await measured('layout', { A: [...both(CELL), ...both(large)] });
   expect(ratios(machines, 'mpmc').map((row) => row.split(', ')[2])).toEqual(['8 B']);
 });

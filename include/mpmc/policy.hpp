@@ -40,13 +40,14 @@ struct park {
   using category = wait_tag;
 };  // sleeps at once: threads outnumber cores
 
-// Slot placement.
-struct compact {
-  using category = layout_tag;
-};  // dense, neighbours remapped apart. Default
+// Slot placement: docs/idea/09-cache-friendly-allocation.md. With elements of 25 bytes and more,
+// contiguous and compact are the same code, except in the lock-free core.
 struct contiguous {
   using category = layout_tag;
-};  // dense, ticket order: large batches
+};  // dense, ticket order. Default
+struct compact {
+  using category = layout_tag;
+};  // dense, consecutive elements on different lines. Default of the lock-free core
 struct padded {
   using category = layout_tag;
 };  // one slot per destructive_size
@@ -183,19 +184,27 @@ struct config {
   using orders = typename Orders::template type<parks, lock_free>;
 };
 
+template <class DefaultLayout, class... Ps>
+using config_of = config<select_t<policy::wait_tag, policy::spin_then_park, Ps...>,
+                         select_t<policy::layout_tag, DefaultLayout, Ps...>,
+                         select_t<policy::capacity_tag, policy::dynamic_capacity, Ps...>,
+                         select_t<policy::producers_tag, policy::multi_producer, Ps...>,
+                         select_t<policy::consumers_tag, policy::multi_consumer, Ps...>,
+                         select_t<policy::checks_tag, policy::unchecked, Ps...>,
+                         select_t<policy::stats_tag, policy::no_stats, Ps...>,
+                         select_t<policy::allocator_tag, default_allocator, Ps...>,
+                         select_t<backend_tag, use_backend<native_backend>, Ps...>,
+                         select_t<orders_tag, shipped_orders, Ps...>,
+                         select_t<policy::progress_tag, policy::mutex_free, Ps...>>;
+
+// The default layout follows the core, not the tag: policy::lock_free with both single roles is not
+// the lock-free core. That core keeps the remap its paper asks for: contiguous was measured for the
+// sequence ring only.
 template <class... Ps>
   requires(known_policy<Ps> && ...)
-using make_config = config<select_t<policy::wait_tag, policy::spin_then_park, Ps...>,
-                           select_t<policy::layout_tag, policy::compact, Ps...>,
-                           select_t<policy::capacity_tag, policy::dynamic_capacity, Ps...>,
-                           select_t<policy::producers_tag, policy::multi_producer, Ps...>,
-                           select_t<policy::consumers_tag, policy::multi_consumer, Ps...>,
-                           select_t<policy::checks_tag, policy::unchecked, Ps...>,
-                           select_t<policy::stats_tag, policy::no_stats, Ps...>,
-                           select_t<policy::allocator_tag, default_allocator, Ps...>,
-                           select_t<backend_tag, use_backend<native_backend>, Ps...>,
-                           select_t<orders_tag, shipped_orders, Ps...>,
-                           select_t<policy::progress_tag, policy::mutex_free, Ps...>>;
+using make_config = config_of<std::conditional_t<config_of<policy::contiguous, Ps...>::lock_free,
+                                                 policy::compact, policy::contiguous>,
+                              Ps...>;
 
 }  // namespace detail
 }  // namespace mpmc::inline v2

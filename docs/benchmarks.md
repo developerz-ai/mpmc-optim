@@ -12,7 +12,7 @@ Its raw files (artifacts of the run, kept until 2027-03-29) predate two fields: 
 - **A throughput win with a Jain index near 0.5 is no win.** With two threads on a side, 0.5 means that one of them did all the work.
 - A wide interval can be two modes instead of noise around one value: the processes of `mpmc-sharded` split into a fast and a slow group in some cells, and the median lands in one of them.
 - `full-push` and `empty-poll` are loops of a few instructions, and code placement alone has moved them by 15% ([Layout noise](idea/19-benchmarking.md#layout-noise)).
-- `mpmc` and `mpmc-contiguous` are the same code from 25 bytes of payload up. Where both appear, their 64 B and 256 B cells say nothing about the layout.
+- `mpmc` has the default layout: `compact` in this run of v0.2.0, `contiguous` since then. Next to `mpmc-compact` it is the same code from 25 bytes of payload up: where both appear, their 64 B and 256 B cells say nothing about the layout.
 
 ## What 4 vCPUs cannot show
 

@@ -8,7 +8,8 @@ namespace {
 
 using namespace stress;
 
-TEST("compact, spin_then_park") { stress_matrix<chaotic<wide>>("default"); }
+TEST("the default") { stress_matrix<chaotic<wide>>("default"); }
+TEST("the default, one-word elements") { stress_matrix<chaotic<word>>("default word"); }
 TEST("contiguous, park, owning elements") {
   stress_matrix<chaotic<tracked, policy::contiguous, policy::park>>("contiguous park tracked");
 }
@@ -16,7 +17,7 @@ TEST("padded, no_wait") {
   stress_matrix<chaotic<wide, policy::padded, policy::no_wait>>("padded no_wait");
 }
 TEST("compact, spin, one-word elements") {
-  stress_matrix<chaotic<word, policy::spin>>("compact spin word");
+  stress_matrix<chaotic<word, policy::compact, policy::spin>>("compact spin word");
 }
 TEST("checked, counters, park") {
   stress_matrix<chaotic<wide, policy::checked, policy::counters, policy::park>>("checked counters");
@@ -28,6 +29,7 @@ TEST("static capacity 1 and 8") {
 }
 TEST("tickets across the wrap") {
   stress_matrix<ring_near_wrap<wide>>("ring near wrap");
+  stress_matrix<ring_near_wrap<word, policy::compact>>("compact ring near wrap");
   stress_matrix<ring_near_wrap<tracked, policy::padded>>("padded ring near wrap", {}, chaos::wild);
 }
 

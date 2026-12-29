@@ -82,7 +82,7 @@ Slot of ticket word `w`, `L` its lap base:
 | Consumers stop while elements exist | Producer stalled between claim and publish holds its ticket | By design: "mutex-free". Stated as a fact by [`tests/stress/progress_test.cpp`](../../tests/stress/progress_test.cpp) |
 | `empty`, queue not empty; `full`, queue not full | The same window, or a consumer between claim and release | Both mean "not ready". The exact-empty variant (re-read the opposite counter after a fence, as crossbeam `ArrayQueue` does) is not offered |
 | Slot never recovers | Constructor or move throws after the claim | Refused at compile time ([10-raii-and-lifetime.md](10-raii-and-lifetime.md)) |
-| False sharing | Small `T`: neighbours' sequences share a line | Index remap or padding, doc 09 |
+| False sharing | Small `T`: neighbours' sequences share a line | Accepted by default: it costs less than the remap. `compact` or `padded`, [09](09-cache-friendly-allocation.md#which-layout-is-the-default) |
 | CAS storm | Many producers retry | Backoff ([07-waiting.md](07-waiting.md)) or variant B |
 
 ## SPSC: two counters, no sequences (`spsc_ring`)
@@ -150,7 +150,7 @@ Nobody owns an entry between two steps. Cell states (who may touch the element):
 | Paper | Here | Why |
 |---|---|---|
 | Entries start as cycle 0, index `⊥`; `fq` starts holding every index | All bytes zero is two empty rings: lap is stored one ahead, the index field is `i + 1`, and a counter `fresh` hands out indices never used so far | No init pass: a mapped ring commits no page until it is used ([08-arenas-and-allocators.md](08-arenas-and-allocators.md)) |
-| `Cache_Remap` | The `swap_low_bits` of [`layout.hpp`](../../include/mpmc/detail/layout.hpp) on entries; off with `contiguous` | One remap in the library |
+| `Cache_Remap` | The `swap_low_bits` of [`layout.hpp`](../../include/mpmc/detail/layout.hpp) on entries; off with `contiguous`. Unlike in A it is the default here: `compact` | One remap in the library. The measurement that dropped it in A did not cover this core |
 | Cycles compared with `<` | Signed distance of modular words | Wrap-safe at 2^64, tested one lap before it |
 | Threshold `3n − 1`: below zero **is** `empty` | A budget of `3C` failed tickets that is only a hint. Spent, the consumer stops taking tickets and **looks**: head, tail, the entries of the tickets between, head again | Below |
 | No close | Closed bit in the `used` tail, a state word per cell | Exact `closed`, below |
@@ -183,11 +183,11 @@ Nobody owns an entry between two steps. Cell states (who may touch the element):
 | Shared RMWs, push + pop | 1 + 1 | 6 + 4 (two tickets, two entries, the cell state twice; two tickets, two entries) |
 | Memory per slot, besides `T` | 8 B sequence | 4 B state and 4 entries of 8 B |
 | Lines written per operation | counter, slot | counter block, two entries, the cell |
-| Instructions, one `try_push` and one `try_pop`, `no_wait` | 62 | 290 |
-| The same with `spin_then_park` | 97 | 337 |
+| Instructions, one `try_push` and one `try_pop`, `no_wait` | 45 (`compact`: 60) | 287 |
+| The same with `spin_then_park` | 70 | 330 |
 | `sizeof` the queue, `no_wait`, dynamic capacity | 384 | 640 |
 
-Instruction counts: guest instructions under `valgrind --tool=lackey`, difference between 0 and 10^6 pairs, one thread, no contention, `std::uint64_t` payload, capacity 1024, eight elements inside; x86-64 (AMD EPYC, virtual machine), GCC 16.0.1 `-O2 -DNDEBUG`, 2026-12-28. A count, so no spread; it says nothing about contended throughput, which is not measured. It moves with the compiler's inlining: the `spin_then_park` figure was 292 before the cell remap added 11 instructions, which pushed one lambda of the measuring loop out of line.
+Instruction counts: `valgrind --tool=callgrind`, difference between 0 and 10^5 pairs, one thread, no contention, `std::uint64_t` payload, capacity 1024, eight elements inside; x86-64 (AMD EPYC, virtual machine), GCC 16.0.1 `-O2 -DNDEBUG`, 2026-12-29. A count, so no spread; it says nothing about contended throughput, which is not measured. It moves with the compiler's inlining: the `spin_then_park` figure was 292 before the cell remap added 11 instructions, which pushed one lambda of the measuring loop out of line.
 
 - Goes wrong: relaxing an ordering on the strength of a green x86 run. The proof assumes sequential consistency; `scq_orders` says which members were relaxed and what killed their mutants.
 - Goes wrong: sizing by element count when threads stall inside the queue. Capacity is indices, and an operation in flight holds one.

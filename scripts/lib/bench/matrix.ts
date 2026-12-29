@@ -11,7 +11,8 @@ export type CacheSizes = { readonly l1d: number; readonly l2: number; readonly l
 
 /** Variants that answer a layout or token question. The quick run leaves them out. */
 export const FULL_ONLY_SUBJECTS: ReadonlySet<string> = new Set([
-  'mpmc-contiguous',
+  'mpmc-compact',
+  'mpmc-lock-free-contiguous',
   'mpmc-padded',
   'mpmc-default',
   'moodycamel-implicit',

@@ -1,4 +1,5 @@
 // What the types promise, checked by the compiler: this file passes by compiling.
+#include <mpmc/elastic_queue.hpp>
 #include <mpmc/queue.hpp>
 
 #include <chrono>
@@ -22,6 +23,25 @@ static_assert(std::same_as<queue<int, policy::padded, policy::no_wait>,
                            queue<int, policy::no_wait, policy::padded>>);
 static_assert(std::same_as<queue<int>, queue<int, policy::multi_consumer, policy::spin_then_park,
                                              policy::unchecked, policy::dynamic_capacity>>);
+// The default layout depends on the core. It is part of the type, so of the ABI.
+static_assert(std::same_as<queue<int>, queue<int, policy::contiguous>>);
+static_assert(
+    std::same_as<queue<int, policy::lock_free>, queue<int, policy::compact, policy::lock_free>>);
+static_assert(!std::same_as<queue<int>, queue<int, policy::compact>>);
+// With both single roles policy::lock_free does not select the lock-free core, in no queue.
+template <class... Ps>
+using default_layout_of = mpmc::detail::make_config<Ps...>::layout;
+static_assert(
+    std::same_as<default_layout_of<policy::lock_free, policy::single_producer>, policy::compact>);
+static_assert(
+    std::same_as<default_layout_of<policy::lock_free, policy::single_consumer>, policy::compact>);
+static_assert(std::same_as<default_layout_of<policy::lock_free, policy::single_producer,
+                                             policy::single_consumer>,
+                           policy::contiguous>);
+static_assert(std::same_as<mpmc::elastic_queue<int, policy::lock_free, policy::single_producer,
+                                               policy::single_consumer>,
+                           mpmc::elastic_queue<int, policy::contiguous, policy::lock_free,
+                                               policy::single_producer, policy::single_consumer>>);
 
 // Other threads hold its address.
 static_assert(!std::is_copy_constructible_v<queue<int>> &&

@@ -47,9 +47,12 @@ TEST("control: a locked queue is strictly linearizable") {
 }
 TEST("the default queue") {
   for (const std::size_t capacity : {1U, 2U, 4U}) {
-    linearizable<chaotic<wide>>("compact, spin_then_park", {.capacity = capacity});
+    linearizable<chaotic<wide>>("contiguous, spin_then_park", {.capacity = capacity});
   }
   linearizable<chaotic<wide>>("five threads", {.threads = 5, .operations = 5});
+}
+TEST("a queue that remaps its slots") {
+  linearizable<chaotic<word, policy::compact>>("compact, spin_then_park", {.capacity = 16});
 }
 TEST("a queue that only parks") {
   for (const std::size_t capacity : {1U, 2U}) {

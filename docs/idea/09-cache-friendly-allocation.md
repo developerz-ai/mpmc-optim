@@ -74,11 +74,11 @@ Layout asserts prove the layout. They do not prove absence of false sharing with
 | Padded to constructive size | 1 | None | 64 MiB | Wasteful but contiguous |
 | Padded to destructive size (128) | 1 | None, including line pairs | 128 MiB | Same |
 
-Memory figures are arithmetic (`2^20 × size`). Which wins on throughput depends on payload size, thread count and how full the ring runs: an open question with an experiment, not a default.
+Memory figures are arithmetic (`2^20 × size`). Shipped: dense in ticket order (`contiguous`), and the remap (`compact`) under `policy::lock_free`. Why: [Which layout is the default](#which-layout-is-the-default).
 
 ## Index remapping
 
-Shipped as the default layout, `compact`: swap the low index bits with the next ones, bits = log2(slots per 64-byte line); identity when a slot fills a line or capacity is below 2^(2N). `contiguous` and `spsc_ring` keep ticket order. Only the final array index is remapped. Whether `compact` should stay the default awaits measurement ([23](23-open-questions.md)).
+Shipped as `policy::compact`: swap the low index bits with the next ones, bits = log2(slots per 64-byte line); identity when a line holds only one slot (elements of 25 bytes and more) or capacity is below 2^(2N). `contiguous`, the default, and `spsc_ring` keep ticket order. Only the final array index is remapped.
 
 Goal: consecutive tickets touch different lines, without padding. Requires power-of-two capacity and a **bijection** on indices.
 
@@ -94,7 +94,7 @@ The shipped function is `swap_low_bits` in [`detail/layout.hpp`](../../include/m
 
 | Use when | Do NOT use when |
 |---|---|
-| Slot smaller than a line, many producers or many consumers, ring usually near empty or near full | Slot already ≥ destructive size (nothing to gain) |
+| Measured better on your machine. Candidates: slot of up to 32 bytes, ring usually near empty, many threads that poll it or that sit in different L3 groups (hypothesis, below) | Slot larger than half a line: the same code as `contiguous` |
 | | Batch push/pop that wants one contiguous run, or a SIMD scan over consecutive sequences ([14](14-simd.md)) |
 | | One producer, one consumer far apart in the ring: remap defeats the hardware stream prefetcher for nothing |
 
@@ -105,6 +105,43 @@ The shipped function is `swap_low_bits` in [`detail/layout.hpp`](../../include/m
 | Capacity smaller than 2^(2N): bit swap degenerates | Disable remap below the threshold, as atomic_queue does |
 | Even stride | Not a bijection. `static_assert(odd % 2 == 1)` |
 | Remap cost on the critical path | The index feeds the slot load. Inspect with `llvm-mca` ([20](20-profiling.md)) |
+
+### Which layout is the default
+
+**`contiguous`, since 2026-12-29. `compact` was the default up to v0.2.0. The lock-free core keeps `compact`: it was not measured. `policy::lock_free` with both single roles is not that core, and gets `contiguous`.**
+
+Compact to contiguous, median [95% bootstrap interval]; "tie": the intervals overlap.
+
+| Cell | EPYC 9V74 (Zen 4) | Xeon 6975P-C (Granite Rapids) | Arm, first machine | Arm, second machine |
+|---|---|---|---|---|
+| Throughput 1x1, M/s | 64.5 [63.5, 107] to 143 [136, 153] | 21.8 [17.3, 24.5] to 42.2 [41.1, 50.3] | 15.0 [14.0, 15.7] to 29.1 [28.4, 29.4] | 16.3 [15.4, 17.8] to 33.3 [30.8, 34.4] |
+| Throughput 2x2, M/s | 66.8 [65.9, 68.5] to 92.2 [90.7, 93.5] | 12.5 [12.1, 12.8] to 18.4 [17.6, 25.2] | 8.9 [7.6, 9.2] to 16.4 [14.1, 18.6] | 9.1 [8.3, 10.9] to 18.8 [17.3, 20.6] |
+| 2x2, batch 64, M/s | 147 [146, 147] to 164 [164, 165] | 82.6 [82.1, 82.9] to 140 [138, 141] | 133 [131, 136] to 144 [140, 148] | 133 [130, 134] to 145 [143, 147] |
+| 2x2, capacity 2^21, M/s | 95.5 [93.0, 102] to 128 [127, 129] | 10.3 [8.8, 11.2] to 15.8 [15.5, 17.8] | 15.1 [14.3, 16.7] to 23.2 [21.3, 26.3] | 15.0 [13.4, 17.8] to 24.2 [22.2, 26.1] |
+| 4x4, 8 threads on 4 CPUs, M/s | 32.9 [29.9, 34.2] to 46.1 [44.9, 50.0] | 8.1 [6.4, 9.6] to 13.6 [11.8, 20.7] | 4.5 [4.1, 4.9] to 6.6 [6.3, 6.9] | 5.0 [4.8, 5.4] to 6.7 [5.9, 8.1] |
+| Uncontended, M/s | 110 [107, 112] to 134 [131, 134] | 77.4 [77.3, 77.7] to 82.7 [82.4, 82.9] | 48.6 [48.6, 48.7] to 47.8 [47.7, 47.8] | 48.6 [48.6, 48.7] to 47.7 [47.7, 47.7] |
+| Ping-pong, p50 ns | 170 [170, 170] to 170 [170, 170] (tie) | 323 [319, 323] to 321 [319, 323] (tie) | 401 [401, 401] to 401 [393, 401] (tie) | 377 [377, 385] to 377 [377, 385] (tie) |
+| Latency 1x1, half load, p50 ns | 153 [153, 153] to 149 [149, 149] | 188 [188, 189] to 189 [188, 189] (tie) | 215 [215, 215] to 228 [228, 229] | 207 [207, 208] to 222 [221, 222] |
+| Latency 2x2, half load, p99 ns | 428031 [380927, 471039] to 380927 [286719, 419839] (tie) | 7487 [7039, 8383] to 6879 [6527, 7679] (tie) | 551 [527, 567] to 611 [587, 647] | 603 [575, 651] to 771 [711, 851] |
+
+GitHub runners (virtual machines, 4 CPUs, one L3 group; the two x86-64 ones are 2 cores with SMT), 2026-12-29: `bench.ts --full`, `mpmc::queue<T, no_wait>` polled with one pause per failure, 8 B elements, capacity 1024, batch 1 and `std::allocator` memory unless the row says otherwise, pinned one thread per CPU (4x4: not pinned), GCC 15.2 `-O3` (x86-64: `-march=x86-64-v3`), 11 processes per number of 500 ms each, interleaved.
+
+- Geometric mean over the 30 or 31 cells with 8 B elements: 1.28, 1.34, 1.32, 1.36, in the order of the columns.
+- With 64 B and 256 B elements both layouts are the same machine code. Those 20 ratios lie between 0.93 and 1.08: that is the noise of this table.
+- Why it wins: consecutive elements share a line, so while the two sides are a few elements apart one transfer moves up to four. The remap gets that only once they are 16 apart. It also costs instructions: a push and a pop take 60 with it and 45 without (one thread, `no_wait`, valgrind, GCC 16 `-O2`).
+- **Loses, on Arm:** one element at a time at half load, both rows above; at 80% load p50 the same way (1x1: 215 to 228 and 208 to 222; 2x2: 433 to 479 and 411 to 441). Likely cause, not confirmed with counters: a producer writes the line that a consumer still polls or releases. Uncontended single operations: 2%, not explained.
+- `padded` is no candidate: first lap of a fresh lazy mapping at 0.18 to 0.33 of the speed of `compact`, otherwise mixed (geometric means 0.99 to 1.16).
+
+Not measured: more than 4 CPUs, more than one L3 group or socket, `spin` and blocking queues, `elastic_queue`, `sharded_queue` and `lock_free` with one layout against the other, `perf c2c` (the runners have no PMU).
+
+**Hypothesis: `compact` wins where several cores write one line at once.** Claims go through one counter, so within one L3 group a claim costs about the transfer that the write of the slot costs, and few slots are open at a time, whatever the number of threads. Two things change that, and 4 CPUs show neither:
+
+| Regime | Why neighbours then collide |
+|---|---|
+| Producers or consumers in different L3 groups or sockets | A far core takes several times longer to write its slot than near cores take to claim the next ones: up to four writers on its line |
+| Many threads polling a ring that is nearly empty (or nearly full) | All of them hold a copy of the line of the next slots. Each write to a neighbour invalidates every copy, and each copy is fetched again. The losses on Arm may be this with one or two pollers |
+
+It cannot win beyond four writers per line (8 B elements; two with 16 and 24 B): then they share lines again. Experiment: at least 16 cores in two L3 groups, `bun scripts/bench.ts --full --filter ' mpmc(-compact)?$'`, then the same pinned inside one group; `perf c2c` for HITM on the slot array. It holds if `compact` wins half-load latency or throughput across groups with intervals apart, and is refuted if `contiguous` still wins there.
 
 ## AoS, SoA, AoSoA for slots
 

@@ -7,9 +7,9 @@ namespace {
 namespace policy = mpmc::policy;
 
 template <class T, wait_mode W>
-using compact = mpmc_queue<T, waiting_t<W>>;
+using by_default = mpmc_queue<T, waiting_t<W>>;
 template <class T, wait_mode W>
-using contiguous = mpmc_queue<T, waiting_t<W>, policy::contiguous>;
+using compact = mpmc_queue<T, waiting_t<W>, policy::compact>;
 template <class T, wait_mode W>
 using padded = mpmc_queue<T, waiting_t<W>, policy::padded>;
 template <class T, wait_mode W>
@@ -42,9 +42,11 @@ constexpr auto spin = wait_mode::spin;
 constexpr auto block = wait_mode::block;
 
 constexpr subject family[] = {
-    describe<compact, poll, spin, block>(
-        ours("mpmc", "compact layout; no_wait for poll, spin for spin, spin_then_park for block")),
-    describe<contiguous, poll>(ours("mpmc-contiguous", "no_wait, contiguous layout")),
+    describe<by_default, poll, spin, block>(
+        ours("mpmc",
+             "default layout (contiguous; compact up to v0.2.0); no_wait for poll, spin for "
+             "spin, spin_then_park for block")),
+    describe<compact, poll, spin, block>(ours("mpmc-compact", "as mpmc, with the compact layout")),
     describe<padded, poll>(ours("mpmc-padded", "no_wait, padded layout")),
     describe<parking, poll>(ours("mpmc-default", "queue<T>: try_* on a queue that can park")),
     describe<sleeping, block>(ours("mpmc-park", "park: sleeps at once")),

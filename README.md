@@ -144,7 +144,7 @@ Compile-time choices, in any order: `mpmc::queue<job, mpmc::policy::park, mpmc::
 | Exactly one producing or one consuming thread | `single_producer`, `single_consumer` |
 | The slots inside the queue object | `static_capacity<1024>` |
 | Neighbouring slots that never share a cache line | `padded` |
-| Mostly large batches | `contiguous` |
+| Elements of up to 24 bytes, consecutive ones on different cache lines. Measure it against the default | `compact` |
 | Even a small queue to take memory only as it fills. From 1 MiB on, every queue does | `lazy_memory` |
 | Page faults paid at construction, not by push and pop | `prefaulted_memory`, `huge_pages` |
 | Misuse caught at run time: roles, handles, re-entry | `checked` |

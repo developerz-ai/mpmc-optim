@@ -334,8 +334,8 @@ class MPMC_EMPTY_BASES basic_queue : public detail::producer_ops<T, Cfg>,
   MPMC_NO_UNIQUE_ADDRESS detail::role_checks<Cfg> checks_;
 };
 
-/// The queue with its policies in any order. Defaults: spin_then_park, compact, dynamic_capacity,
-/// multi_producer, multi_consumer, mutex_free.
+/// The queue with its policies in any order. Defaults: spin_then_park, contiguous,
+/// dynamic_capacity, multi_producer, multi_consumer, mutex_free.
 template <class T, class... Policies>
 using queue = basic_queue<T, detail::make_config<Policies...>>;
 
