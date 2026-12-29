@@ -33,12 +33,18 @@ struct watched : mpmc::detail::native_backend {
     sleeps.notify_all();
     return mpmc::detail::native_backend::park(word, expected, deadline);
   }
-  // Returns when `count` more sleeps have begun than at the last call. A thread counted here
-  // has announced itself and rechecked: whatever the test does next reaches it as a wake.
-  static void wait_for(int count) {
-    static int seen = 0;
-    seen += count;
-    for (int now = sleeps.load(); now < seen; now = sleeps.load()) sleeps.wait(now);
+};
+// The sleeps that begin after it was made: before the threads that are to sleep.
+class sleepers {
+  int before_ = watched::sleeps.load();
+
+ public:
+  // Returns when `count` of them have begun. A thread counted here has announced itself and
+  // rechecked: whatever the test does next reaches it as a wake.
+  void wait_for(int count) const {
+    for (int now = watched::sleeps.load(); now < before_ + count; now = watched::sleeps.load()) {
+      watched::sleeps.wait(now);
+    }
   }
 };
 using watching = mpmc::detail::use_backend<watched>;
@@ -130,8 +136,9 @@ TEST("elastic: a push that waits at the limit is woken by the pop that makes roo
     mpmc::elastic_queue<int, watching> q(2, limit);
     const int most = static_cast<int>(q.capacity());
     for (int i = 0; i < most; ++i) MPMC_CHECK_EQ(q.try_push(i), status::ok);
+    const sleepers asleep;
     std::jthread producer([&] { MPMC_CHECK_EQ(q.push(most), status::ok); });
-    watched::wait_for(1);
+    asleep.wait_for(1);
     // One segment's worth: with more than one segment the room comes from the retire.
     for (int i = 0; i < 3; ++i) MPMC_CHECK_EQ(q.pop(), i);
     producer.join();
@@ -144,6 +151,7 @@ TEST("elastic: a pop that waits is woken across a growth, and close wakes every 
   mpmc::elastic_queue<int, watching> q(1, 4);
   std::atomic<int> got{0};
   {
+    const sleepers asleep;
     std::vector<std::jthread> consumers;
     for (int t = 0; t < 3; ++t) {
       consumers.emplace_back([&] {
@@ -151,7 +159,7 @@ TEST("elastic: a pop that waits is woken across a growth, and close wakes every 
         MPMC_CHECK_EQ(q.pop(), closed);
       });
     }
-    watched::wait_for(3);
+    asleep.wait_for(3);
     for (int i = 0; i < 40; ++i) MPMC_CHECK_EQ(q.push(i), status::ok);
     q.close();
   }
@@ -175,8 +183,9 @@ TEST("elastic: a producer that waits for a segment takes the emptied head segmen
   stop.wait_entered();  // it holds the one slot of the second segment, unpublished
   memory.fail.store(true);
 
+  const sleepers asleep;
   std::jthread waiting([&] { MPMC_CHECK_EQ(q.push(gated(2)), status::ok); });
-  watched::wait_for(1);
+  asleep.wait_for(1);
   MPMC_CHECK_EQ(q.segments(), 2);
   MPMC_CHECK_EQ(take(q), 0);
   waiting.join();
@@ -196,10 +205,12 @@ TEST("elastic: reserve_segments wakes a producer that waits for a segment") {
   queue q(1, mpmc::unlimited_segments, switch_allocator<std::byte>(memory));
   MPMC_CHECK_EQ(q.try_push(0), status::ok);
   memory.fail.store(true);
+  const sleepers asleep;
   std::jthread waiting([&] { MPMC_CHECK_EQ(q.push(1), status::ok); });
-  watched::wait_for(1);
+  asleep.wait_for(1);
   memory.fail.store(false);
-  MPMC_CHECK_EQ(q.reserve_segments(2), 2);
+  // 3 if the system woke the producer for nothing at that moment, and it made one itself.
+  MPMC_CHECK(q.reserve_segments(2) >= 2);
   waiting.join();
   MPMC_CHECK_EQ(q.try_pop(), 0);
   MPMC_CHECK_EQ(q.try_pop(), 1);
