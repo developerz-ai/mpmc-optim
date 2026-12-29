@@ -35,7 +35,7 @@ string(REGEX MATCHALL "MPMC_API [^(\n]*[ *]mpmc_[a-z_]+\\(" declarations "${text
 list(TRANSFORM declarations REPLACE ".*[ *](mpmc_[a-z_]+)\\(" "\\1" OUTPUT_VARIABLE declared)
 list(SORT declared)
 list(LENGTH declared count)
-if(count LESS 18)
+if(count LESS 21)
   message(FATAL_ERROR "found only ${count} functions in ${HEADER}: ${declared}")
 endif()
 

@@ -1,6 +1,6 @@
 # 🔗 C interface
 
-**Not a second queue: the C library is the C++ queue instantiated for a few blob sizes, behind a table of functions.** The contract of every call is the comment in [`include/mpmc/mpmc.h`](../../include/mpmc/mpmc.h); this doc owns the decisions. Code: [`src/`](../../src), tests: [`tests/c_api/`](../../tests/c_api). C++ contract: [04-api.md](04-api.md).
+**Not a second queue: the C library is the C++ queues instantiated for a few blob sizes, behind a table of functions.** The contract of every call is the comment in [`include/mpmc/mpmc.h`](../../include/mpmc/mpmc.h); this doc owns the decisions. Code: [`src/`](../../src), tests: [`tests/c_api/`](../../tests/c_api). C++ contract: [04-api.md](04-api.md).
 
 ## Contract decisions
 
@@ -13,15 +13,61 @@
 | Failure is the return value: `errno` preserved, nothing printed or thrown | Built `-fno-exceptions -fno-rtti`; allocation failure is `MPMC_NO_MEMORY` |
 | Timed calls report `MPMC_TIMEOUT`, never full or empty | One meaning per code |
 | Wait modes: sleep (spin, then park) and spin | A spinning queue never looks for sleepers. There is no never-wait mode: use the `try_` calls |
-| Memory: lazy (`calloc`), prefault, huge | One allocation per queue, holding the object and its slots ([08](08-arenas-and-allocators.md)) |
+| Memory: lazy (`calloc`), prefault, huge | One allocation per queue, holding the object and everything it uses ([08](08-arenas-and-allocators.md)). Nothing is allocated after `mpmc_create` and `mpmc_open_*` |
+
+## Kinds
+
+`mpmc_options.kind` selects the C++ queue, `parts` its segments or shards. `capacity` counts one part; `mpmc_capacity` is all parts.
+
+| `MPMC_KIND_` | C++ | `parts` | `MPMC_SINGLE_*` |
+|---|---|---|---|
+| `BOUNDED` (0) | `mpmc::queue` | must be 0 | both: `spsc_ring` |
+| `LOCK_FREE` | `mpmc::queue` with `policy::lock_free` | must be 0 | both: `spsc_ring`, which is wait-free |
+| `ELASTIC` | `mpmc::elastic_queue` | most segments, 1 to 4096; 0 is invalid | accepted, change nothing |
+| `SHARDED` | `mpmc::sharded_queue` | shards, 1 to 4096; 0 is `topology::suggested_shards()` | invalid: a promise about one thread, for a queue that is there for many |
+
+- **Elastic: `mpmc_create` reserves every segment.** Without exceptions, an allocator that refuses ends the process inside the push ([`raise.hpp`](../../include/mpmc/detail/raise.hpp)), and a C library must not do that. So the refusal moves to `mpmc_create`, before there is a queue, and no push allocates.
+  - Gained: no failure for memory after `mpmc_create`, no system call in a push that grows.
+  - Price: address space for the whole limit (Windows: commit charge), about 1 KiB of written memory per segment, and pages of a burst stay until `mpmc_destroy`.
+  - Kept: with `MPMC_MEMORY_LAZY` a segment's slots are not touched before its first use. Measured as of 2026-12 with `mincore`, Linux x86-64, 4 KiB pages, 64 segments of 1 MiB: 11 of 16,512 pages exist after `mpmc_create`, 768 while a backlog of one to two segments moves through, all after a burst. [`memory_test.c`](../../tests/c_api/memory_test.c) checks it. A block small enough to come from the heap is zeroed at once.
+- **No default for elastic `parts`.** It bounds the memory, and only the caller knows the bound.
+- `mpmc_parts` returns the number in use: the only way to learn what 0 became.
+
+## Ends
+
+`mpmc_open_producer` and `mpmc_open_consumer` give one thread's access in one direction: the C++ handle. An end is an `mpmc_queue*`, so there is no second family of push and pop functions.
+
+```c
+mpmc_queue* end;
+if (mpmc_open_producer(queue, &end) != MPMC_OK) return 1;
+mpmc_push(end, &item);
+mpmc_destroy(end);   /* the end; mpmc_close(end) would close the queue */
+```
+
+| Decision | Why |
+|---|---|
+| Sharded: required. A push or pop on the queue itself is `MPMC_INVALID` | It has no shard and no order to give |
+| Other kinds: optional, one indirect call dearer | One code path in the caller for every kind |
+| The wrong direction is `MPMC_INVALID` | The function table of an end has the other half filled with refusals: no check on the path that works |
+| The queue and its ends are counted; the last one destroyed frees the memory | Garbage collectors run finalisers in any order. The alternative, undefined behaviour, costs a host language a registry of ends |
+| `mpmc_close`, `mpmc_capacity`, `mpmc_size_approx` on an end: the whole queue | One meaning per function |
+
+The count has the only two orderings of the C library, `holder_orders` in [`object.hpp`](../../src/object.hpp):
+
+| Operation | Order | Pairs with |
+|---|---|---|
+| open: `fetch_add` | relaxed | Nothing. The caller holds an object that is counted already, and nothing is published |
+| destroy: `fetch_sub` | acq_rel | Itself: what each holder did happens before the last one frees the block. Weakened to relaxed, `c_api_threads_test` fails under TSan |
 
 ## Size classes
 
 | Fact | Detail |
 |---|---|
-| Classes | blobs of 8, 16, 32, 64, 128, 256, 512, 1024 bytes; the next power of two at or above `element_size` |
-| Instantiations | size x wait mode x (one-to-one or not) |
-| Copy | Exactly `element_size` bytes, straight between caller and slot. A blocking call that has to wait goes through a blob on the stack |
+| Bounded | blobs of 8, 16, 32, 64, 128, 256, 512, 1024 bytes; the smallest that holds `element_size` |
+| Other kinds | 8, 32, 128, 1024. A 16-byte element costs 40 bytes instead of 24 |
+| Instantiations | kind x size x wait mode, and one-to-one x size x wait mode |
+| Library size | Stripped `libmpmc.so`, `-O3`, x86-64, as of 2026-12: 240 KB with the bounded kind alone, 568 KB with all four (GCC 16; Clang 22: 252 and 576). Eight sizes for every kind would be 920 |
+| Copy | Exactly `element_size` bytes, straight between caller and slot. A pop that has to wait goes through a blob on the stack |
 | Roles | `spsc_ring` only when **both** single flags are set. One flag alone is accepted and changes nothing: it would double the library to save one uncontended CAS |
 
 ## Linking
@@ -29,7 +75,7 @@
 | Rule | Detail |
 |---|---|
 | Targets | `mpmc::c` (static), `mpmc::c_shared` ([21](21-build-and-toolchain.md)) |
-| No C++ runtime | On Linux the shared library links with `-nostdlib++`, so C, Rust, Go, Python or Bun hosts need no libstdc++ or libc++. The futex clock avoids `steady_clock::now()` for this ([07](07-waiting.md#which-clock)) |
+| No C++ runtime | On Linux the shared library links with `-nostdlib++`, so C, Rust, Go, Python or Bun hosts need no libstdc++ or libc++. The futex clock avoids `steady_clock::now()` for this ([07](07-waiting.md#which-clock)). On Windows the DLL contains the Visual C++ runtime (`/MT`); the static library uses `/MD`, as the program it goes into does by default |
 | Symbols | Hidden visibility; only `mpmc_*` exported. [`symbols.cmake`](../../tests/c_api/symbols.cmake) reads the symbol table and fails otherwise |
 
 ## ABI promise
@@ -39,8 +85,13 @@
 | Before 1.0 | A minor release may break the ABI; the soname carries `major.minor` |
 | From 1.0 | Nothing declared in `mpmc.h` changes: no value, field or signature. Additions raise `MPMC_ABI_VERSION`; soname 1 |
 
+| `MPMC_ABI_VERSION` | Added |
+|---|---|
+| 1 | The bounded queue. `mpmc_options` has 32 bytes |
+| 2 | `kind` and `parts` (40 bytes), `mpmc_open_producer`, `mpmc_open_consumer`, `mpmc_parts` |
+
 A host checks `mpmc_abi_version() >= MPMC_ABI_VERSION`. Struct sizes, offsets and constants are pinned by [`abi_test.c`](../../tests/c_api/abi_test.c).
 
 ## Undefined behaviour
 
-Destroying a queue another thread is inside; breaking a `MPMC_SINGLE_*` promise; using a queue in a forked child except to destroy it; calling from a signal handler. A thread killed inside a call can leave the queue stuck ([06](06-progress-and-reclamation.md)).
+Destroying a queue or an end another thread is inside; two threads at once pushing or popping through one end; breaking a `MPMC_SINGLE_*` promise; using a queue in a forked child except to destroy it; calling from a signal handler. A thread killed inside a call can leave the queue stuck ([06](06-progress-and-reclamation.md)).

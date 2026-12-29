@@ -1,7 +1,6 @@
 // The element type of the C queue: raw bytes in a few fixed sizes.
 #pragma once
 
-#include <bit>
 #include <cstddef>
 #include <cstring>
 
@@ -10,11 +9,6 @@
 namespace mpmc_c {
 
 inline constexpr std::size_t smallest_blob = 8;
-
-// The blob an element of `size` bytes lives in: the next power of two.
-[[nodiscard]] constexpr std::size_t blob_size(std::size_t size) noexcept {
-  return size <= smallest_blob ? smallest_blob : std::bit_ceil(size);
-}
 
 // The first and the last `Width` bytes. They overlap unless size == 2 * Width, so any size from
 // Width to 2 * Width is copied exactly, without a loop or a branch.
@@ -25,12 +19,16 @@ MPMC_ALWAYS_INLINE inline void copy_ends(std::byte* to, const std::byte* from,
   std::memcpy(to + size - Width, from + size - Width, Width);
 }
 
-// Copies `size` bytes, where blob_size(size) == Size. Every memcpy has a constant size, so a small
-// element is a few moves and not a call into libc.
-template <std::size_t Size>
+// Copies `size` bytes, where Above < size <= Size. Every memcpy has a constant size, so a small
+// element is a few moves and not a call into libc, and one branch for each doubling from Above to
+// Size, the first of them free.
+template <std::size_t Size, std::size_t Above>
 MPMC_ALWAYS_INLINE inline void copy_element(std::byte* to, const std::byte* from,
                                             std::size_t size) noexcept {
   if constexpr (Size > smallest_blob) {
+    if constexpr (Size / 2 > Above) {
+      if (size <= Size / 2) return copy_element<Size / 2, Above>(to, from, size);
+    }
     copy_ends<Size / 2>(to, from, size);
   } else if (size == 8) [[likely]] {
     std::memcpy(to, from, 8);
@@ -67,12 +65,14 @@ class source_iterator {
   source at_;
 };
 
-template <std::size_t Size>
+// Holds an element of more than Above and at most Size bytes.
+template <std::size_t Size, std::size_t Above>
 struct blob {
-  // Only the first `size` bytes are ever written or read.
-  explicit blob(source from) noexcept { copy_element<Size>(bytes, from.bytes, from.size); }
+  // Only the first `size` bytes are ever written or read. Not explicit: the queue converts a source
+  // in the slot, once it has one.
+  blob(source from) noexcept { copy_element<Size, Above>(bytes, from.bytes, from.size); }
   void copy_to(std::byte* to, std::size_t size) const noexcept {
-    copy_element<Size>(to, bytes, size);
+    copy_element<Size, Above>(to, bytes, size);
   }
 
   alignas(8) std::byte bytes[Size];

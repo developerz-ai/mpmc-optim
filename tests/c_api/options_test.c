@@ -43,6 +43,27 @@ static void arguments_are_checked(void) {
   REJECTED(wait, 2, MPMC_INVALID);
   REJECTED(memory, 3, MPMC_INVALID);
   REJECTED(reserved, 1, MPMC_INVALID);
+  REJECTED(kind, 4, MPMC_INVALID);
+  REJECTED(kind, UINT32_MAX, MPMC_INVALID);
+  REJECTED(parts, 1, MPMC_INVALID); /* a bounded queue has none to count */
+
+  good.kind = MPMC_KIND_LOCK_FREE;
+  CHECK(try_create(&good) == MPMC_OK);
+  REJECTED(parts, 1, MPMC_INVALID);
+
+  good.kind = MPMC_KIND_ELASTIC;
+  CHECK(try_create(&good) == MPMC_INVALID); /* the limit has no default */
+  good.parts = MPMC_PARTS_MAX;
+  CHECK(try_create(&good) == MPMC_OK);
+  REJECTED(parts, MPMC_PARTS_MAX + 1, MPMC_INVALID);
+  REJECTED(parts, UINT32_MAX, MPMC_INVALID);
+
+  good.kind = MPMC_KIND_SHARDED;
+  CHECK(try_create(&good) == MPMC_OK);
+  REJECTED(parts, MPMC_PARTS_MAX + 1, MPMC_INVALID);
+  REJECTED(flags, MPMC_SINGLE_PRODUCER, MPMC_INVALID);
+  REJECTED(flags, MPMC_SINGLE_CONSUMER, MPMC_INVALID);
+  REJECTED(flags, MPMC_SINGLE_PRODUCER | MPMC_SINGLE_CONSUMER, MPMC_INVALID);
 #undef REJECTED
 }
 
@@ -64,6 +85,13 @@ static void impossible_capacities_are_no_memory(void) {
           CHECK(errno == 1234);
         }
       }
+    }
+  }
+  /* capacity * parts wraps to a small number: 2^52 * 2^12. */
+  for (uint32_t kind = MPMC_KIND_ELASTIC; kind <= MPMC_KIND_SHARDED; ++kind) {
+    for (int bit = 45; bit < 64; ++bit) {
+      const mpmc_options options = kind_of(kind, UINT64_C(1) << bit, 1, MPMC_PARTS_MAX);
+      CHECK(try_create(&options) == MPMC_NO_MEMORY);
     }
   }
 }
@@ -94,8 +122,26 @@ static void a_version_1_caller_is_served(void) {
   CHECK(mpmc_create((const mpmc_options*)(const void*)(exact + 1), &queue) == MPMC_OK);
   CHECK(mpmc_capacity(queue) == 8);
   CHECK(mpmc_element_size(queue) == 3);
+  CHECK(mpmc_parts(queue) == 1);
+  mpmc_destroy(queue);
+
+  /* Nor is what lies behind the 32 bytes taken for a kind: here a caller lies about its size. */
+  options.kind = MPMC_KIND_ELASTIC;
+  options.parts = 7;
+  queue = create(&options);
+  CHECK(mpmc_parts(queue) == 1);
   mpmc_destroy(queue);
   free(exact);
+}
+
+/* Each length between two versions is one field more, and the rest is 0. */
+static void a_struct_that_ends_in_the_middle_is_served(void) {
+  mpmc_options options = kind_of(MPMC_KIND_SHARDED, 4, 8, 3);
+  options.struct_size = 36; /* the kind, without the parts: the library picks */
+  mpmc_queue* queue = create(&options);
+  CHECK(mpmc_parts(queue) >= 1 && mpmc_parts(queue) <= 64);
+  CHECK(mpmc_capacity(queue) == UINT64_C(4) * mpmc_parts(queue));
+  mpmc_destroy(queue);
 }
 
 static void every_combination_works(void) {
@@ -127,6 +173,7 @@ int main(void) {
   impossible_capacities_are_no_memory();
   a_newer_caller_is_served_or_refused();
   a_version_1_caller_is_served();
+  a_struct_that_ends_in_the_middle_is_served();
   every_combination_works();
   mpmc_destroy(NULL);
   return 0;

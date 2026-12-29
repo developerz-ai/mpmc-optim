@@ -10,7 +10,8 @@
 // Linux: sysfs, sched_getaffinity and the cgroup v2 files. Elsewhere, or when a file is missing
 // or malformed: std::thread::hardware_concurrency() and one cache group. Nothing here throws, and
 // nothing allocates but the C library's own buffer for an open file. The parsers take text and the
-// reader takes a root directory, so both can be tested without the machine.
+// reader takes a root directory, so both can be tested without the machine. Everything but detect()
+// does without the C++ runtime library: the C interface (src/) links without one.
 #pragma once
 
 #include <array>
@@ -60,11 +61,20 @@ struct cpu_facts {
 
 namespace parse {
 
+// text.substr(from, count), but nothing where substr would throw. No caller goes past the end: this
+// is for the linker. substr, and in libc++ starts_with, bring in the function that throws.
+[[nodiscard]] constexpr std::string_view cut(std::string_view text, std::size_t from,
+                                             std::size_t count = std::string_view::npos) noexcept {
+  if (from > text.size()) return {};
+  const std::size_t left = text.size() - from;
+  return {text.data() + from, count < left ? count : left};
+}
+
 [[nodiscard]] constexpr std::string_view trimmed(std::string_view text) noexcept {
   constexpr std::string_view blank = " \t\r\n";
   const std::size_t first = text.find_first_not_of(blank);
   if (first == text.npos) return {};
-  return text.substr(first, text.find_last_not_of(blank) - first + 1);
+  return cut(text, first, text.find_last_not_of(blank) - first + 1);
 }
 
 // A decimal number that fills `text`. False for anything else, and for one that overflows.
@@ -88,15 +98,15 @@ namespace parse {
   cpu_set found;
   while (!text.empty()) {
     const std::size_t comma = text.find(',');
-    const std::string_view range = text.substr(0, comma);
-    text = comma == text.npos ? std::string_view{} : text.substr(comma + 1);
+    const std::string_view range = cut(text, 0, comma);
+    text = comma == text.npos ? std::string_view{} : cut(text, comma + 1);
     if (comma != text.npos && text.empty()) return false;  // ends in a comma
     const std::size_t dash = range.find('-');
     std::uint64_t first = 0;
     std::uint64_t last = 0;
-    if (!number(range.substr(0, dash), first)) return false;
+    if (!number(cut(range, 0, dash), first)) return false;
     last = first;
-    if (dash != range.npos && !number(range.substr(dash + 1), last)) return false;
+    if (dash != range.npos && !number(cut(range, dash + 1), last)) return false;
     if (last < first) return false;
     for (std::uint64_t cpu = first; cpu <= last && cpu < max_cpus; ++cpu) {
       found.add(static_cast<std::size_t>(cpu));
@@ -114,7 +124,7 @@ namespace parse {
   if (space == text.npos) return 0;
   std::uint64_t quota = 0;
   std::uint64_t period = 0;
-  if (!number(text.substr(0, space), quota) || !number(trimmed(text.substr(space)), period)) {
+  if (!number(cut(text, 0, space), quota) || !number(trimmed(cut(text, space)), period)) {
     return 0;
   }
   if (quota == 0 || period == 0) return 0;
@@ -125,9 +135,9 @@ namespace parse {
 [[nodiscard]] constexpr std::string_view cgroup_path(std::string_view text) noexcept {
   while (!text.empty()) {
     const std::size_t end = text.find('\n');
-    const std::string_view line = text.substr(0, end);
-    text = end == text.npos ? std::string_view{} : text.substr(end + 1);
-    if (line.starts_with("0::/")) return trimmed(line.substr(3));
+    const std::string_view line = cut(text, 0, end);
+    text = end == text.npos ? std::string_view{} : cut(text, end + 1);
+    if (cut(line, 0, 4) == "0::/") return trimmed(cut(line, 3));
   }
   return {};
 }
@@ -188,6 +198,9 @@ class file_text {
  public:
   explicit file_text(const path_text& path) noexcept {
     if (path.c_str() == nullptr) return;
+#if defined(_MSC_VER)
+#pragma warning(suppress : 4996)  // an error under /sdl, which a new Visual Studio project sets
+#endif
     std::FILE* const file = std::fopen(path.c_str(), "r");
     if (file == nullptr) return;
     size_ = std::fread(text_.data(), 1, text_.size(), file);
@@ -238,7 +251,7 @@ class file_text {
     const std::size_t cpus = parse::cpu_max(limit.view());
     if (cpus != 0 && (tightest == 0 || cpus < tightest)) tightest = cpus;
     if (group.empty()) return tightest;
-    group = group.substr(0, group.rfind('/'));
+    group = parse::cut(group, 0, group.rfind('/'));
   }
 }
 
@@ -272,9 +285,9 @@ class file_text {
   return facts;
 }
 
-// The facts of this machine, for the calling thread.
-[[nodiscard]] inline cpu_facts detect() noexcept {
-  cpu_facts facts;
+// The facts of this machine, for the calling thread, as far as system files and the affinity mask
+// tell them: none outside Linux.
+[[nodiscard]] inline cpu_facts read_this_machine() noexcept {
 #if defined(__linux__)
   // Room for max_cpus bits: a plain cpu_set_t ends at 1024, and the call fails on a larger mask.
   cpu_set_t mask[max_cpus / (8 * sizeof(cpu_set_t))];
@@ -283,18 +296,25 @@ class file_text {
     for (std::size_t cpu = 0; cpu < max_cpus; ++cpu) {
       if (CPU_ISSET_S(cpu, sizeof mask, mask)) allowed.add(cpu);
     }
-    facts = read("", &allowed);
-  } else {
-    facts = read("");
+    return read("", &allowed);
   }
+  return read("");
+#else
+  return {};
 #endif
+}
+
+// The same, with std::thread::hardware_concurrency() where no file told the number of CPUs.
+[[nodiscard]] inline cpu_facts detect() noexcept {
+  cpu_facts facts = read_this_machine();
   if (facts.cpus == 0) facts.cpus = std::thread::hardware_concurrency();  // 0 when unknown
   return facts;
 }
 
-// shard_count(detect()): at least 1.
+// shard_count(detect()): at least 1. Without the fallback for the number of CPUs, which cannot
+// change the result: where that number is unknown, so are the cache groups, and the count is 1.
 [[nodiscard]] inline std::size_t suggested_shards(std::size_t most = 64) noexcept {
-  return shard_count(detect(), most);
+  return shard_count(read_this_machine(), most);
 }
 
 }  // namespace mpmc::inline v1::topology

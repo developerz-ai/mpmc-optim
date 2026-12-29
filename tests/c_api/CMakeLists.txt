@@ -25,8 +25,18 @@ endfunction()
 c_api_test(c_api_abi_test SOURCE abi_test.c LABEL unit)
 c_api_test(c_api_options_test SOURCE options_test.c LABEL unit)
 c_api_test(c_api_queue_test SOURCE queue_test.c LABEL unit)
+c_api_test(c_api_kinds_test SOURCE kinds_test.c LABEL unit)
+c_api_test(c_api_ends_test SOURCE ends_test.c LABEL unit)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+  # Counts pages and takes the address space away. A sanitizer needs both for itself, and so does
+  # Valgrind, which runs the unit label.
+  c_api_test(c_api_memory_test SOURCE memory_test.c LABEL memory)
+endif()
 if(CMAKE_USE_PTHREADS_INIT)
   c_api_test(c_api_threads_test SOURCE threads_test.c LABEL stress PROCESSORS 4)
+  if(NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize=thread") # it holds a signal back until the next call
+    c_api_test(c_api_progress_test SOURCE progress_test.c LABEL stress PROCESSORS 2)
+  endif()
 endif()
 
 # The C library comes first on the link line, so that its symbols win where names collide.
