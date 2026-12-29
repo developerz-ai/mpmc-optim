@@ -4,10 +4,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseFlags } from '../lib/args';
-import { requireCompilers } from '../lib/compilers';
 import { CHECKSUMS, sourceTarball } from '../lib/release/assets';
 import { download } from '../lib/release/download';
 import { REPO_URL } from '../lib/release/files';
+import { releaseCompilers } from '../lib/release/toolchain';
 import { type TryOptions, tryRelease } from '../lib/release/try-all';
 import { report, runScript } from '../lib/report';
 import { ScriptError } from '../lib/script-error';
@@ -20,7 +20,7 @@ await runScript(async (argv) => {
   const [tag] = positionals;
   if (!tag) throw new ScriptError('MPMC_USAGE', 'no tag given', USAGE);
   const version = tag.slice(1);
-  const compilers = requireCompilers();
+  const compilers = releaseCompilers();
   const options: TryOptions = {
     compilers,
     routes: values.packages ? ['files', 'packages'] : ['files'],

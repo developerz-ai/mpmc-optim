@@ -55,6 +55,7 @@ jobs:
           - { platform: linux-x64, os: ubuntu-24.04, cxx: g++-14 }
           - { platform: linux-arm64, os: ubuntu-24.04-arm, cxx: g++-14 }
           - { platform: macos-arm64, os: macos-26, cxx: clang++ }
+          - { platform: windows-x64, os: windows-2025 } # Visual C++, which CMake finds by itself
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
@@ -124,8 +125,12 @@ jobs:
           - { os: ubuntu-26.04, cxx: clang++-22 g++-15, packages: --packages }
           - { os: ubuntu-26.04-arm, cxx: clang++-22 g++-15 }
           - { os: macos-26, cxx: clang++ }
+          - { os: windows-2025 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash # on Windows too, where the default would not expand "$TAG"
     env:
       MPMC_CXX: ${{ matrix.cxx }}
     steps:

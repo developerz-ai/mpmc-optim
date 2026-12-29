@@ -102,7 +102,8 @@ export async function writeReleaseFiles(root: string, tag: string, out: string):
   git('archive', '--format=tar.gz', `--prefix=${prefix}`, `--output=${source}`, tag);
   // Outside a git checkout this file is all CMake has to learn the version from.
   const member = `${prefix}cmake/archive-version.txt`;
-  const stamped = run(['tar', '-xzOf', source, member], { cwd: root }).trim();
+  // By its bare name: GNU tar, which Git for Windows brings, takes the C: of a path for a host.
+  const stamped = run(['tar', '-xzOf', tarball, member], { cwd: out }).trim();
   if (stamped !== tag) {
     throw new ScriptError(
       'MPMC_TARBALL_VERSION',

@@ -126,11 +126,24 @@ What NOT to enable: `-ffast-math`, `-march=native` in anything published, `-fno-
 - Install: config package, `SameMinorVersion` before 1.0 and `SameMajorVersion` after; `ARCH_INDEPENDENT` when the C libraries are off; `mpmc.pc` for the headers ([`cmake/MpmcInstall.cmake`](../../cmake/MpmcInstall.cmake)).
 - When not top-level, no tests, benchmarks, examples or C libraries are built.
 - Also shipped: single-header amalgamation, vcpkg overlay port and Conan recipe ([`packaging/`](../../packaging)).
+- Prebuilt C library: `mpmc-c-<platform>.tar.gz` holds the install tree, `LICENSE` and a `README.txt` for people without CMake. The rehearsal and the release run the commands in that file ([`usage.ts`](../../scripts/lib/release/usage.ts)).
 - Each CMake and pkg-config route has a consumer test in [`tests/consumer/`](../../tests/consumer), built with `-fno-exceptions -fno-rtti -Werror`.
+
+### The Windows archive
+
+| Decision | Why |
+|---|---|
+| `mpmc.dll` contains the Visual C++ runtime (`/MT`), unless `CMAKE_MSVC_RUNTIME_LIBRARY` is set | With `/MD` it needs `msvcp140.dll` (`steady_clock`) and `vcruntime140.dll`, and a host in another language may not bring them. Two runtimes in a process are safe while no file, no memory to free and no other runtime object [crosses the boundary](https://learn.microsoft.com/en-us/cpp/c-runtime-library/potential-errors-passing-crt-objects-across-dll-boundaries); none does in `mpmc.h`. The price: a fix in that runtime reaches users with our next release |
+| `mpmc_static.lib` is a release build with `/MD` | CMake's default. [Every object in a program](https://learn.microsoft.com/en-us/cpp/build/reference/md-mt-ld-use-run-time-library) has to agree on this option, so a debug or `/MT` program takes the DLL or compiles the amalgamated source |
+| The static library needs a linker as new as its compiler (Visual Studio 2026, as of 2026-12) | Microsoft's [rule](https://learn.microsoft.com/en-us/cpp/porting/binary-compat-2015-2017). It says that the import library of a DLL with C exports can work with an older one; not tested here |
+| `.tar.gz`, not `.zip` | Windows has `tar` [since Windows 10 build 17063](https://devblogs.microsoft.com/commandline/tar-and-curl-come-to-windows/). One name scheme and one packer, which writes the same bytes for the same tree |
+| The Visual Studio generator, not Ninja | Outside a developer prompt Ninja builds with whatever MinGW is in `PATH` |
+
+[`prebuilt.ts`](../../scripts/lib/release/prebuilt.ts) refuses a DLL that imports the runtime: a CI machine has it installed, so no test program would notice.
 
 ## Supported compilers and CI
 
-GCC 14 and Clang 20 are the oldest supported; GCC 15 and Clang 22 the newest in CI ([`ci.yml`](../../.github/workflows/ci.yml); tiers: [17](17-testing-and-verification.md#ci-tiers)). MSVC is a reporting job: it has not built the library yet (As of 2026-12).
+GCC 14 and Clang 20 are the oldest supported; GCC 15 and Clang 22 the newest in CI ([`ci.yml`](../../.github/workflows/ci.yml); tiers: [17](17-testing-and-verification.md#ci-tiers)). MSVC 19.52 is graded too, on x64 ([what runs there](17-testing-and-verification.md#windows)); older ones are untested (As of 2026-12).
 
 | Rule | Why |
 |---|---|

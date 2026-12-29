@@ -93,7 +93,7 @@ int main() {
 
 ## 📦 Install
 
-Needs C++23. CI builds with GCC 14 and 15, Clang 20 and 22 and Apple Clang, on x86-64 and Arm. Windows is not supported yet. While the version is 0.x, a minor release may change the API.
+Needs C++23. CI builds with GCC 14 and 15, Clang 20 and 22 and Apple Clang, on x86-64 and Arm, and with Visual C++ 19.52 (Visual Studio 2026) on x86-64. On Windows the tests run but the model checker and the simulator do not: [what runs there](docs/idea/17-testing-and-verification.md#windows). While the version is 0.x, a minor release may change the API.
 
 **One header**
 
@@ -102,6 +102,8 @@ curl -fL --create-dirs -o include/mpmc/mpmc.hpp \
   https://github.com/developerz-ai/mpmc-optim/releases/latest/download/mpmc.hpp
 c++ -std=c++23 -pthread -Iinclude main.cpp
 ```
+
+With Visual C++ the last line is `cl /std:c++latest /EHsc /Iinclude main.cpp`.
 
 **CMake.** Each [release](https://github.com/developerz-ai/mpmc-optim/releases) repeats these lines with its own version.
 
@@ -173,9 +175,9 @@ int main(void) {
 }
 ```
 
-Take a prebuilt `mpmc-c-<platform>.tar.gz` from the release, or compile the one source file in `mpmc-c-amalgamated.tar.gz`. In CMake, link `mpmc::c` or `mpmc::c_shared`. FetchContent builds them after `set(MPMC_BUILD_C_API ON)`.
+Take a prebuilt `mpmc-c-<platform>.tar.gz` from the release (Linux x64 and arm64, macOS arm64, Windows x64; its `README.txt` has the compiler commands), or compile the one source file in `mpmc-c-amalgamated.tar.gz`. In CMake, link `mpmc::c` or `mpmc::c_shared`. FetchContent builds them after `set(MPMC_BUILD_C_API ON)`.
 
-The library needs no C++ runtime, so anything that can call C can load it. There are [short programs](examples/ffi) in C, Python, TypeScript (Bun) and Rust, and untested ones in Go and Zig. The contract is in [`mpmc.h`](include/mpmc/mpmc.h).
+The shared library needs no C++ runtime installed, so anything that can call C can load it. There are [short programs](examples/ffi) in C, Python, TypeScript (Bun) and Rust, and untested ones in Go and Zig. The contract is in [`mpmc.h`](include/mpmc/mpmc.h).
 
 ## 🛡️ Why believe it
 

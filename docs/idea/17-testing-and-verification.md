@@ -307,6 +307,17 @@ Source: [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml).
 | When | Contents |
 |---|---|
 | Every PR | Repo checks and snippets (x86-64, arm64); `dev` and `release` builds on GCC 14, GCC 15, Clang 20, Clang 22, arm64 included; ASan+UBSan; TSan; model and mutation; clang-tidy; release rehearsal |
-| main, tags, weekly; PRs touching platform code or CI | macOS arm64, libc++, Windows (reports only) |
+| main, tags, weekly; PRs touching platform code or CI | macOS arm64, libc++, [Windows](#windows) |
 | main, tags, weekly; PRs touching packaging, install rules, release code or CI | vcpkg and Conan package routes |
 | Not on PRs | Valgrind, long stress (x86-64, arm64), TSan arm64, long fuzz |
+
+### Windows
+
+As of 2026-12: Windows Server 2025, x64 only, MSVC 19.52. Graded like macOS.
+
+| Runs | Does not run |
+|---|---|
+| Tests labelled `unit`, `stress` and `fuzz`: the queues, waiting on `WaitOnAddress` and on the portable path, mapped memory, the C interface, a replay of the fuzz corpus | Model checker, mutants, simulator: their stack switch is not written for Windows |
+| The release rehearsal: the single header and the amalgamated C source with `cl /sdl`; FetchContent; the prebuilt C library through `find_package`, with plain `cl`, and loaded by Bun, whose Workers share a queue | Tests that `fork` (misuse caught at run time) or need pthreads (C threads); `compile-fail` and `consumer`, which pass GCC's flags; sanitizers, Valgrind, the search for new fuzz inputs |
+
+So nothing there can see a weak ordering: x86 hides it. That proof is the model checker's, TSan's and Arm's, on the same headers.

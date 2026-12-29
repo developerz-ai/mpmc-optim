@@ -2,7 +2,7 @@ import { type Captured, capture } from './run';
 
 /** Where the library, the build or CI depends on the platform. A diff here needs every platform. */
 const PLATFORM =
-  /^(\.github\/(workflows|actions)\/|cmake\/|CMake(Lists\.txt|Presets\.json)$|src\/|tests\/(c_api|memory)\/|include\/mpmc\/(mpmc\.h|(memory|detail\/(backend|config|park|vm))\.hpp)$)/;
+  /^(\.github\/(workflows|actions)\/|cmake\/|CMake(Lists\.txt|Presets\.json)$|src\/|scripts\/(lib\/)?release\/|tests\/(c_api|memory)\/|include\/mpmc\/(mpmc\.h|(memory|topology|detail\/(backend|config|park|vm|vm_region|vm_windows))\.hpp)$)/;
 
 export const affectsPlatforms = (files: readonly string[]) =>
   !files.length || files.some((file) => PLATFORM.test(file));

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { run } from '../run';
 import { scratchGit } from '../scratch-git';
+import { PLATFORMS, prebuilt } from './assets';
 import { commitsFor, pack, sealRelease, stamp, writeReleaseFiles } from './files';
 import { checkSums } from './try';
 
@@ -114,11 +115,9 @@ test('an incomplete release is not sealed', async () => {
   const out = join(dir, 'out');
   expect(await writeReleaseFiles(root, 'v0.3.0', out)).toContain('mpmc-c-amalgamated.tar.gz');
   await expect(sealRelease(root, '0.3.0', out)).rejects.toThrow('missing mpmc-c-linux-x64.tar.gz');
-  for (const name of ['linux-x64', 'linux-arm64', 'macos-arm64']) {
-    writeFileSync(join(out, `mpmc-c-${name}.tar.gz`), name);
-  }
+  for (const platform of PLATFORMS) writeFileSync(join(out, prebuilt(platform)), platform);
   await sealRelease(root, '0.3.0', out);
-  expect(readFileSync(join(out, 'SHA256SUMS'), 'utf8')).toContain('mpmc-c-macos-arm64.tar.gz');
+  expect(readFileSync(join(out, 'SHA256SUMS'), 'utf8')).toContain('mpmc-c-windows-x64.tar.gz');
   writeFileSync(join(out, 'leftover.txt'), '');
   await expect(sealRelease(root, '0.3.0', out)).rejects.toThrow('unexpected leftover.txt');
 });
