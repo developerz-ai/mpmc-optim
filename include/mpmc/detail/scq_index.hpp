@@ -46,7 +46,7 @@
 #include "layout.hpp"
 #include "ticket.hpp"
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 template <class Cfg>
 struct scq_index {
@@ -211,4 +211,4 @@ struct scq_index {
   }
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

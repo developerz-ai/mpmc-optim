@@ -150,7 +150,7 @@ No assert macros. What the library does instead:
 | Include what you use | Transitive includes differ between libstdc++ and libc++ |
 | Macros: `MPMC_` prefix, defined in one config header, none in the public interface | Macros ignore namespaces |
 | Any macro that changes layout or behaviour must be identical in every TU | ODR. Includes the destructive-size override ([09](09-cache-friendly-allocation.md#do-not-put-the-std-constant-in-a-layout)) |
-| Version the ABI with an inline namespace (`mpmc::v1`) | Mixed versions fail at link time, not at run time |
+| Version the ABI with an inline namespace. When to bump it: [04-api.md](04-api.md#abi-and-versioning) | Mixed versions fail at link time, not at run time |
 | No `using namespace` and no anonymous namespace in headers | The second gives each TU its own entity |
 | Keep `<iostream>`, `<regex>`, `<functional>` out of the core header | Compile time; measure with `-ftime-report` (GCC) or `-ftime-trace` (Clang) |
 | Explicit `memory_order` on every atomic call | CLAUDE.md preventive rule |

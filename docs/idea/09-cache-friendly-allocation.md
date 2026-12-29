@@ -45,7 +45,7 @@ Shipped: [`detail/layout.hpp`](../../include/mpmc/detail/layout.hpp), [`detail/s
 
 | Piece | Layout |
 |---|---|
-| Ring object | Three `block_of<>`: read-mostly (slot pointer, masks), tail, head. Each aligned to and a multiple of `destructive_size`, pinned by `static_assert` |
+| Ring object | Three `block_of<>`: read-mostly (slot pointer, masks), tail, head. The head's block also holds `closing`, which only consumers read and `close()` writes once. Each aligned to and a multiple of `destructive_size`, pinned by `static_assert` |
 | `spsc_ring` | Same, with each counter beside its owner's cached copy of the other counter |
 | Slot | `{sequence, cell}`: one line per operation for a small `T`. `padded` aligns each slot to `destructive_size` |
 | Slot array | Inside the object with `static_capacity<N>`, else one allocation, alignment checked |

@@ -17,7 +17,7 @@
 #include "elastic_orders.hpp"
 #include "segment_ref.hpp"
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 // Where the small blocks of an elastic queue come from: segment objects and directory buckets.
 // The queue's allocator, except under the library's own mapped allocators, which give every
@@ -144,4 +144,4 @@ class segment_table {
   MPMC_NO_UNIQUE_ADDRESS typename Cfg::allocator allocator_;
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

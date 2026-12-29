@@ -24,7 +24,7 @@ __declspec(dllimport) int __stdcall VirtualFree(void* address, unsigned long siz
 #endif
 }
 
-namespace mpmc::inline v1::detail::vm {
+namespace mpmc::inline v2::detail::vm {
 
 // Every Windows architecture has 4 KiB pages; addresses are handed out in 64 KiB steps.
 inline std::size_t page_size() noexcept { return 4096; }
@@ -86,6 +86,6 @@ inline void unmap(const region& r) noexcept {
   return r;
 }
 
-}  // namespace mpmc::inline v1::detail::vm
+}  // namespace mpmc::inline v2::detail::vm
 
 #endif

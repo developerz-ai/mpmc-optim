@@ -36,7 +36,7 @@ All words are 64-bit and modular. `2 * capacity` divides 2^64, so wrap needs no 
 push:  w = tail                                pop:  h = head
   closed bit set: return closed                  d = slot[h].seq - (L(h) + 1)
   d = slot[w].seq - L(w)                         d == 0: CAS head h -> h+2; take T; destroy; seq = L(h)+2C
-  d == 0: CAS tail w -> w+2; build; seq = L+1    d <  0: return closed if tail == h|1, else empty
+  d == 0: CAS tail w -> w+2; build; seq = L+1    d <  0: return closed if closing and tail == h|1, else empty
   d <  0: return full                            d >  0: stale guess, reload h
   d >  0: stale guess, reload w
 ```
@@ -69,9 +69,10 @@ Slot of ticket word `w`, `L` its lap base:
 
 ### Close and `closed`
 
-- `close()` is `tail.fetch_or(1)` (a plain store with `single_producer`, so it belongs to the producer). Every later claim CAS fails: no ticket is claimed after the bit is set, and the tail is frozen.
+- `close()` raises `closing`, a word beside the head, then does `tail.fetch_or(1)` (a plain store with `single_producer`, so it belongs to the producer). Every later claim CAS fails: no ticket is claimed after the bit is set, and the tail is frozen.
 - `closed` from a pop is exact: it is returned only when the slot at the head is not full **and** `tail == head | 1`. A push that claimed before the close and has not published yet keeps pops at `empty` until it does.
-- A separate `closed` flag beside the ticket could not give this: a producer could pass the check, be preempted, and publish after consumers saw "closed and drained". crossbeam keeps a mark bit in its tail for the same reason ([array.rs](https://github.com/crossbeam-rs/crossbeam/blob/master/crossbeam-channel/src/flavors/array.rs)).
+- `closing` is a hint that decides nothing. While it is down the closed bit was not set yet, so a pop that found its slot not full says `empty` without loading the tail, the producers' line ([12-cpu-and-cache.md](12-cpu-and-cache.md#failed-polls)). Hint first, bit second, and every answer that says or implies closed carries the edge from `close()` (`is_closed()`, a refused push, a `push_n` that meets the bit): whoever got one finds the hint up. Without either, a pop says `empty` to a thread that knows better ([`close_test.cpp`](../../tests/model/close_test.cpp); "closed bit before the hint" and "refused push_n without close_observe" in [`mutation_test.cpp`](../../tests/model/mutation_test.cpp)). A segment of an elastic queue does not use it: there the tail also carries the edge of the tenure.
+- A `closed` flag in place of the bit could not give an exact answer: a producer could pass the check, be preempted, and publish after consumers saw "closed and drained". crossbeam keeps a mark bit in its tail for the same reason ([array.rs](https://github.com/crossbeam-rs/crossbeam/blob/master/crossbeam-channel/src/flavors/array.rs)).
 - Ordering of a `closed` result: [05-memory-model.md](05-memory-model.md#closed-needs-its-own-edge).
 
 ### Where it fails
@@ -327,7 +328,7 @@ Proved by, as of 2026-12-28: [`tests/model/sharded_test.cpp`](../../tests/model/
 |---|---|
 | `push_publish`, `pop_observe`, `announce`, `look`, `epoch_bump`, `epoch_read` one step weaker | deadlock, "a push races a scan" |
 | `pop_release`, `push_observe` one step weaker | deadlock, "a pop races a waiting producer" |
-| `close_publish`, `close_observe` one step weaker | deadlock, "close races a scan" |
+| `close_publish`, `close_observe`, `closing_publish`, `closing_observe` one step weaker | deadlock, "close races a scan" |
 | The scan leaves out a shard | deadlock, "a push races a scan"; `closed` before the last element, "close races a scan" |
 | One eventcount for the producers of every shard | deadlock, "a wake reaches the shard with room" |
 | No recheck; `close()` wakes nobody; no wake chaining; chaining for the home shard only | deadlock |

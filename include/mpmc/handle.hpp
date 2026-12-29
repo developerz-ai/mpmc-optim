@@ -8,7 +8,7 @@
 #include "detail/side.hpp"
 #include "stats.hpp"
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 // How an operation finds the queue and the tally of the object it was called on.
 struct access {
@@ -62,4 +62,4 @@ class MPMC_EMPTY_BASES handle : public Ops... {
   MPMC_NO_UNIQUE_ADDRESS tally<config::stats> tally_obj_;
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

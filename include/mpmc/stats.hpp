@@ -6,7 +6,7 @@
 
 #include "status.hpp"
 
-namespace mpmc::inline v1 {
+namespace mpmc::inline v2 {
 
 // What one handle did, with policy::counters. Elements, not calls, for pushed and popped.
 struct handle_stats {
@@ -40,4 +40,4 @@ struct tally<true> {
 };
 
 }  // namespace detail
-}  // namespace mpmc::inline v1
+}  // namespace mpmc::inline v2

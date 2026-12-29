@@ -54,7 +54,7 @@
 #include "storage.hpp"
 #include "ticket.hpp"
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 // One element's storage and the word that close() and a push in flight agree through.
 template <class T, class Backend, class Layout>
@@ -390,4 +390,4 @@ class scq_ring {
   mutable block_of<typename index::budget_word> free_budget_{};
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

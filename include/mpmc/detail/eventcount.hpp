@@ -5,9 +5,9 @@
 //   notifier:  publish to the queue;  notify(n)
 //
 // No lost wakeup. Four seq_cst operations form a store-load (Dekker) pair with one total order S:
-// the notifier's publish P (Cfg::orders: push_publish, pop_release, close_publish), then its load
-// N of the waiter count; the waiter's increment A, then its recheck R (the ring's own try
-// operation, whose loads are the Cfg::orders observes).
+// the notifier's publish P (Cfg::orders: push_publish, pop_release, closing_publish and
+// close_publish), then its load N of the waiter count; the waiter's increment A, then its recheck R
+// (the ring's own try operation, whose loads are the Cfg::orders observes).
 //   N before A: P < N < A < R, so R sees the publish and the waiter does not sleep.
 //   A before N: N counts the waiter, so the notifier bumps the epoch and wakes. A key read before
 //     the bump: the kernel compares epoch and key under its queue lock, so the waiter refuses to
@@ -26,7 +26,7 @@
 #include "config.hpp"
 #include "park.hpp"
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 struct eventcount_orders {
   // The waiter's half of the Dekker pair: announce, then the caller rechecks.
@@ -86,4 +86,4 @@ class alignas(destructive_size) eventcount {
   word waiters_{};
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

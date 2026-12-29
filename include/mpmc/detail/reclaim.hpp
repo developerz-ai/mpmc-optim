@@ -20,7 +20,7 @@
 #include <sys/mman.h>
 #endif
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 namespace vm {
 
@@ -97,4 +97,4 @@ struct reclaim<memory::mapped_allocator<T, Options>> {
   }
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

@@ -1,6 +1,6 @@
 # mpmc-optim
 
-Header-only C++23 MPMC queues, bounded, lock-free, sharded and elastic (`include/mpmc`, CMake target `mpmc::mpmc`, `namespace mpmc::inline v1`), a C ABI over it, and the notes that justify both. Correct on Arm and x86-64 first, proved by checkers; then fast. No runtime dependency. v0.x: the API may still break, on purpose and named in the PR.
+Header-only C++23 MPMC queues, bounded, lock-free, sharded and elastic (`include/mpmc`, CMake target `mpmc::mpmc`, `namespace mpmc::inline v2`), a C ABI over it, and the notes that justify both. Correct on Arm and x86-64 first, proved by checkers; then fast. No runtime dependency. v0.x: the API may still break, on purpose and named in the PR.
 
 ## Response rules
 - Lead with the answer. Terse. Paths and commands exact.

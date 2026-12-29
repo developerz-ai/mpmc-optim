@@ -131,7 +131,7 @@ struct broken_segment {
 
 }  // namespace mc_test
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 template <class Cfg>
   requires requires { Cfg::orders::silent_room; }
@@ -229,4 +229,4 @@ class segment<T, Cfg> : public segment<T, mc_test::model_config<typename Cfg::wa
   }
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

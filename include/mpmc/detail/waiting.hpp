@@ -32,7 +32,7 @@
 #include "side.hpp"
 #include "spin.hpp"
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 // How long a call may wait: not at all, without limit, or until a deadline.
 struct no_waiting {};
@@ -209,4 +209,4 @@ class waiting {
   MPMC_NO_UNIQUE_ADDRESS sleepers<Cfg> sleepers_;
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

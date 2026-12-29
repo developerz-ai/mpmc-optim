@@ -44,14 +44,16 @@
 #include "segment_ref.hpp"
 #include "ticket.hpp"
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 // The parts of a ring that a segment builds its guarded operations from. The ring names this
 // struct as a friend, and nothing else uses it.
 struct ring_access {
   [[nodiscard]] MPMC_ALWAYS_INLINE static auto where(const auto& r) noexcept { return r.where(); }
   [[nodiscard]] MPMC_ALWAYS_INLINE static auto& tail(auto& r) noexcept { return r.tail_.value; }
-  [[nodiscard]] MPMC_ALWAYS_INLINE static auto& head(auto& r) noexcept { return r.head_.value; }
+  [[nodiscard]] MPMC_ALWAYS_INLINE static auto& head(auto& r) noexcept {
+    return r.head_.value.head;
+  }
   [[nodiscard]] MPMC_ALWAYS_INLINE static bool claim_tail(auto& r, ticket::word& guess,
                                                           std::size_t n) noexcept {
     return r.claim_tail(guess, n);
@@ -384,4 +386,4 @@ class segment {
   std::size_t index_ = 0;
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

@@ -30,7 +30,7 @@
 #include "stats.hpp"
 #include "status.hpp"
 
-namespace mpmc::inline v1 {
+namespace mpmc::inline v2 {
 
 namespace detail {
 
@@ -339,4 +339,4 @@ class MPMC_EMPTY_BASES basic_queue : public detail::producer_ops<T, Cfg>,
 template <class T, class... Policies>
 using queue = basic_queue<T, detail::make_config<Policies...>>;
 
-}  // namespace mpmc::inline v1
+}  // namespace mpmc::inline v2

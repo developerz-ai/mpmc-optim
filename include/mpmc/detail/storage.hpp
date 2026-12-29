@@ -17,7 +17,7 @@
 #include "ticket.hpp"
 #include "zeroed.hpp"
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 template <class Slot, class Capacity, class Allocator>
 class storage;
@@ -87,4 +87,4 @@ class storage<Slot, policy::dynamic_capacity, Allocator> {
   [[nodiscard]] std::size_t capacity() const noexcept { return capacity_; }
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

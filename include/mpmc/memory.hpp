@@ -17,7 +17,7 @@
 #include "detail/zeroed.hpp"
 #include "policy.hpp"
 
-namespace mpmc::inline v1 {
+namespace mpmc::inline v2 {
 namespace memory {
 
 // One mapping per allocation, so it suits a ring and nothing small. Stateless: deallocate rebuilds
@@ -78,4 +78,4 @@ using huge_pages =
                                                    .prefault = memory::prefault_kind::populate}>>;
 
 }  // namespace policy
-}  // namespace mpmc::inline v1
+}  // namespace mpmc::inline v2

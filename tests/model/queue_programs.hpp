@@ -22,8 +22,8 @@ namespace mc_test {
 using detail::side;
 
 // Names for a trace: the ring, then the two eventcounts of a parking queue.
-inline std::vector<std::string> queue_names(std::size_t capacity) {
-  std::vector<std::string> names = ring_names(capacity);
+inline std::vector<std::string> queue_names(std::size_t capacity, bool has_hint = true) {
+  std::vector<std::string> names = ring_names(capacity, has_hint);
   for (const char* const count : {"not_empty", "not_full"}) {
     for (const char* const word : {".epoch", ".sleep_queue", ".waiters", ".unused"}) {
       names.push_back(std::string(count) + word);

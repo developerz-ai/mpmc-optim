@@ -85,11 +85,13 @@ A condition variable for mutex-free code: the queue stays non-blocking; the even
 
 | Step | Waiter | Notifier |
 |---|---|---|
-| 1 | `prepare()`: increment the waiter count **[S]**, read `epoch` | publish to the ring **[S]** (`push_publish`, `pop_release`, `close_publish`) |
+| 1 | `prepare()`: increment the waiter count **[S]**, read `epoch` | publish to the ring **[S]** (`push_publish`, `pop_release`, `closing_publish` then `close_publish`) |
 | 2 | **recheck**: a whole try operation **[S]** | `notify(n)`: load the waiter count **[S]**; zero: return |
 | 3 | success: `cancel()`. Failure: `wait(key)`, sleep while `epoch == key` | bump `epoch`, then wake up to `n` |
 
 Only the four **[S]** operations are `seq_cst` (a store-load pair, one total order). If the notifier's load comes before the increment, the recheck comes after the publish and sees it. If after, the notifier sees the waiter and bumps the epoch: a waiter not yet asleep fails the kernel's compare, a sleeping one is woken. A key read after the bump is an acquire read of the release bump, which orders the publish before the recheck. So the epoch needs only release/acquire.
+
+A close is two publishes, and a consumer's recheck may see neither, the first or both. It loads the hint (`closing_observe` **[S]**), and the tail (`close_observe` **[S]**) only if the hint is up ([03-algorithms.md](03-algorithms.md#close-and-closed)). Hint down: that load comes before `closing_publish` in the total order, so the announce comes before the closer's look, and `notify_all` finds the waiter. Hint up, bit not set: the same with the tail load and `close_publish`. Both: `closed`.
 
 `eventcount_orders`, with what [`mutation_test.cpp`](../../tests/model/mutation_test.cpp) reported on 2026-12-28 for each one weakened:
 

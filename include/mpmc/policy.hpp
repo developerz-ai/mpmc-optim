@@ -12,7 +12,7 @@
 #include "detail/backend.hpp"
 #include "detail/orders.hpp"
 
-namespace mpmc::inline v1 {
+namespace mpmc::inline v2 {
 
 namespace policy {
 
@@ -198,4 +198,4 @@ using make_config = config<select_t<policy::wait_tag, policy::spin_then_park, Ps
                            select_t<policy::progress_tag, policy::mutex_free, Ps...>>;
 
 }  // namespace detail
-}  // namespace mpmc::inline v1
+}  // namespace mpmc::inline v2

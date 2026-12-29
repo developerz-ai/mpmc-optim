@@ -22,7 +22,7 @@
 #include "mpmc/detail/reclaim.hpp"
 #include "mpmc/detail/waiting.hpp"
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 // A discard under the checker: every sequence reads as zero afterwards, and the element storage
 // is written, so that a consumer still inside a slot is a data race or a dead object.
@@ -44,7 +44,7 @@ struct reclaim<mc::allocator<T>> {
   }
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail
 
 namespace mc_test {
 

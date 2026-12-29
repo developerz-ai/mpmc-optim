@@ -25,7 +25,7 @@
 #include <sched.h>
 #endif
 
-namespace mpmc::inline v1::topology {
+namespace mpmc::inline v2::topology {
 
 // CPU numbers from here on are ignored.
 inline constexpr std::size_t max_cpus = 4096;
@@ -329,4 +329,4 @@ using word_buffer = file_buffer<64>;
   return shard_count(read_this_machine(), most);
 }
 
-}  // namespace mpmc::inline v1::topology
+}  // namespace mpmc::inline v2::topology

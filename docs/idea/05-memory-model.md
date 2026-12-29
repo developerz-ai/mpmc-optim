@@ -6,7 +6,7 @@
 
 Source of truth: [`detail/orders.hpp`](../../include/mpmc/detail/orders.hpp), one struct, `ring_orders<CanBlock>`. Algorithms name orderings only through it. `CanBlock` is true when the queue parks (`spin_then_park`, `park`). Slot protocol: [03-algorithms.md](03-algorithms.md).
 
-"Killed by" is what [`tests/model/mutation_test.cpp`](../../tests/model/mutation_test.cpp) reported on 2026-12-28 after weakening that member one step (`seq_cst` load to `acquire`, `seq_cst` store to `release`, `acquire`/`release` to `relaxed`). Program names are the checker's. "Parking" rows run the waiting programs, so a lost wakeup shows as a deadlock. "none": relaxed already, nothing weaker to try.
+"Killed by" is what [`tests/model/mutation_test.cpp`](../../tests/model/mutation_test.cpp) reported on 2026-12-28 (`closing_*`: 2026-12-29) after weakening that member one step (`seq_cst` load to `acquire`, `seq_cst` store to `release`, `acquire`/`release` to `relaxed`). Program names are the checker's. "Parking" rows run the waiting programs, so a lost wakeup shows as a deadlock. "none": relaxed already, nothing weaker to try.
 
 | Member | `CanBlock` false | `CanBlock` true | Edge | If weaker | Killed by: `ring` / `spsc_ring`; parking `ring` / `spsc_ring` |
 |---|---|---|---|---|---|
@@ -22,6 +22,8 @@ Source of truth: [`detail/orders.hpp`](../../include/mpmc/detail/orders.hpp), on
 | `pop_release` | release | `seq_cst` | publishes "destroyed" to `push_observe` | as `push_observe` | data race "two laps" / same; parking: deadlock "one producer sleeps" / same |
 | `close_publish` | release | `seq_cst` | sets the closed bit (`fetch_or`, or a store by a single producer) | `closed` not ordered after `close()`; parking: a waiter misses it | data race "close" / same; parking: deadlock "producer closes" / same |
 | `close_observe` | acquire | `seq_cst` | reads `close_publish`, so a `closed` result happens-after `close()` | same | data race "close" / "is_closed"; parking: deadlock "producer closes" / **survives** |
+| `closing_publish` | relaxed | `seq_cst` | raises the hint that a close has begun, before `close_publish`. Nothing is published through it: `closed` comes from `close_observe`, and whoever happens-after the bit happens-after the hint | parking: a consumer's recheck reads the hint down, says `empty`, and sleeps through the close | none / not used; parking: deadlock "producer closes" / not used |
+| `closing_observe` | relaxed | `seq_cst` | reads `closing_publish`; up, the pop loads the tail with `close_observe` | same | none / not used; parking: deadlock "producer closes" / not used |
 | `claim_retry` | relaxed | relaxed | the word a failed CAS returns is only the next guess | | none |
 | `owner_load` | relaxed | relaxed | a single side reads back its own counter | | none |
 | `owner_claim` | relaxed | relaxed | a single side advances its counter; the sequence publishes | | none |
@@ -30,13 +32,13 @@ Source of truth: [`detail/orders.hpp`](../../include/mpmc/detail/orders.hpp), on
 
 The surviving mutant is deliberate: in a parking `spsc_ring` only `is_closed()` uses `close_observe` (the recheck before a sleep reads the tail with `pop_observe`), so acquire would be enough there; relaxed is not, as the non-parking row shows. The test asserts that it survives.
 
-Two more mutants break the algorithm, not an ordering: construct-after-publish (data race "two laps") and `closed` without its edge (below). A third test fails if a header declares a `memory_order` constant that has no mutant.
+Four more mutants break the algorithm, not an ordering: construct-after-publish (data race "two laps"), `closed` without its edge from a push and from a `push_n` (below), and the hint of a close raised after the closed bit (assertion "is_closed, then pop"). A third test fails if a header declares a `memory_order` constant that has no mutant.
 
 ### `closed` needs its own edge
 
 Found by the model checker in this library. `push` can see the closed bit in a word it got from the relaxed `tail_guess` or from a failed CAS (`claim_retry`). Returning `closed` on that word had no happens-before with `close()`: a caller could see `closed` and still read stale data written before the close. Fix, on the cold path only: one more load of the tail with `close_observe` before reporting (the tail is frozen once closed, so it reads the same word). x86 hides the bug: every load there is already acquire. A single producer closed the ring itself and needs no edge. Killed by "closed push without close_observe".
 
-`push_n` returns a count, not a status: 0 means full or closed and carries no edge. Call `is_closed()`, which does.
+`push_n` returns a count, not a status: 0 means full or closed, and `is_closed()` tells which. When it met the closed bit it makes the same second load, so that 0 carries the edge too. It needs it although it does not say `closed`: the caller knows that a push into an empty ring was refused, and without the edge its next pop may miss the hint (`closing_observe`) and say `empty`. Killed by "refused push_n without close_observe". When the ring was full, 0 carries nothing.
 
 ## Acquire/release versus `seq_cst`
 

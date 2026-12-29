@@ -2,7 +2,7 @@
 
 **Count an operation in cache-line ownership transfers, not instructions.** An uncontended atomic RMW costs 8 to 23 cycles; the same RMW on a line another core just wrote costs 100 to 400. Everything else on this page is a second-order effect.
 
-Status: design. Cycle counts are cited from public measurements with their hardware. Nothing here was measured on this project's code. As of 2026-11.
+Cycle counts are cited from public measurements with their hardware. Measured on this project's code: only [Failed polls](#failed-polls). As of 2026-12.
 
 Owned elsewhere: orderings and fences ([05-memory-model.md](05-memory-model.md)), layout, false sharing, destructive size and 4K aliasing ([09-cache-friendly-allocation.md](09-cache-friendly-allocation.md)), spin and park policy ([07-waiting.md](07-waiting.md)), sockets and CCXs ([13-numa-and-topology.md](13-numa-and-topology.md)), `perf c2c` and top-down ([20-profiling.md](20-profiling.md)).
 
@@ -12,6 +12,7 @@ Owned elsewhere: orderings and fences ([05-memory-model.md](05-memory-model.md))
 - Prefer an RMW that always succeeds (`fetch_add`, `exchange`) over a CAS loop on a contended word. A failed CAS pays the full line transfer and does no work.
 - Never load a shared word and then RMW it without a reason: that is two coherence transactions (Shared, then upgrade). Use the RMW alone, or prefetch for write first.
 - Cache remote counters in the handle. Re-read the shared line only when the cached value says "full" or "empty".
+- A failed poll touches no line that the other side writes, except the slot it waits for: [Failed polls](#failed-polls).
 - Batch: one `fetch_add(k)` claims k tickets.
 - Spin-loop bodies MUST contain a pause hint ([07-waiting.md](07-waiting.md)). Reason: [memory-ordering machine clears](#store-buffer-forwarding-and-machine-clears).
 - Every `std::atomic` MUST be naturally aligned and inside one cache line. A lock-prefixed op that straddles two lines is a [split lock](#split-locks).
@@ -271,6 +272,38 @@ Rules for counting:
 - State the count for the uncontended case and for the contended case. They differ by row 4.
 
 Worked shape, not a design decision: a ring that claims with one RMW on a shared counter and hands off through a per-slot sequence costs one row-1 item, plus the slot line (rows 2 and 3 on the same line), plus an occasional refresh of the cached opposite counter. That is the target in [01-vision.md](01-vision.md). Which algorithm meets it: [03-algorithms.md](03-algorithms.md).
+
+## Failed polls
+
+**A thread that waits polls many times per hand-off, so a poll that finds nothing must cost the other side nothing.** It may load its own counter, read-mostly words, and the one slot it waits for.
+
+Up to v0.2.0 a pop that found its slot empty also loaded the tail, to tell `empty` from `closed`. Per hand-off that is two transfers more than the slot needs:
+
+| Transfer | By | Why |
+|---|---|---|
+| Tail, Modified to Shared | the consumer's next failed poll | the producer's last claim wrote it. The consumer waits for this miss while the element may already be published |
+| Tail, Shared to Modified | the producer's next claim | the consumer holds a copy, so the CAS starts with an RFO |
+
+Now `close()` raises a hint in the consumers' block, and only then does a failed pop look at the tail ([03-algorithms.md](03-algorithms.md#close-and-closed)). Instructions per failed poll: 28 against 27; data reads: 7 in both (valgrind, GCC 15.2 `-O3 -march=x86-64-v3`, `uint64_t`, `no_wait`, `compact` layout, 2026-12-29).
+
+Round trip through two queues, p50 in ns, median [95% CI]:
+
+| Machine | v0.2.0 | With the hint |
+|---|---|---|
+| AMD EPYC 9V45 (Zen 5) | 230 [230, 240] | 110 [110, 111] |
+| Intel Xeon 8370C (Ice Lake) | 459 [421, 503] | 283 [283, 289] |
+| Arm, 4 cores, first machine | 595 [587, 615] | 447 [445, 449] |
+| Arm, 4 cores, second machine | 651 [623, 655] | 477 [477, 481] |
+
+GitHub runners (virtual machines, 4 CPUs), 2026-12-29: `bench.ts --quick --baseline v0.2.0`, ping-pong 1x1, 8 B, capacity 1024, batch 1, `compact` layout, `no_wait` polled with one pause per failure, pinned one thread per core, GCC 15.2 `-O3` (x86-64: `-march=x86-64-v3`), 5 processes per number, interleaved.
+
+- Loses: open loop 2x2 at half load on the Ice Lake machine, same runs, p50 251 [241 to 252 over the 5 processes] to 289 [287 to 289]. Not on Zen 5 (138 to 130) or the Arm machines (417 to 407, 437 to 441). Hypothesis: two consumers that poll faster meet at the same slot and the same claim more often.
+- Goes wrong: a counter, a statistic or a state check added to the path that fails. It is not a slow path while somebody waits on it.
+- Check: `tests/unit/failed_poll_test.cpp` counts the loads of the other side's counter: none.
+- Still load the tail on a failed pop:
+  - `lock_free`: the look that proves `empty` compares the head with the tail, and the closed bit is in that same tail word ([`scq_index.hpp`](../../include/mpmc/detail/scq_index.hpp)). A failed push looks at the ring of free indices the same way, whose tail the consumers write.
+  - `elastic_queue`: a segment answers `empty` from its tail, which carries the edge of its tenure ([05-memory-model.md](05-memory-model.md#orderings-of-the-segment-chain)).
+  - `spsc_ring`: it has no slot sequence, so the tail is the hand-off. It pays for the line only when its copy of the tail is used up.
 
 ## How to check
 

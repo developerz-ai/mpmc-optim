@@ -25,7 +25,7 @@ inline detail::waiting<Cfg>* the_one_room = nullptr;
 
 }  // namespace mc_test
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 // The shipped shard, except that `room` is the first shard's for all of them: one eventcount for
 // the producers of the whole queue.
@@ -57,7 +57,7 @@ struct shard<T, Cfg> {
   explicit shard(const RingArgs&... ring_args) : core(ring_args...) {}
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail
 
 namespace {
 
@@ -135,6 +135,9 @@ TEST("sharded: each ordering of the handshake, one step weaker") {
   ring(std::integral_constant<ring_member, push_observe>{});   // the producer's look at its shard
   ring(std::integral_constant<ring_member, close_publish>{});  // each shard's close
   ring(std::integral_constant<ring_member, close_observe>{});  // `closed`, from the scan
+  // What sends the scan to a shard's tail.
+  ring(std::integral_constant<ring_member, closing_publish>{});
+  ring(std::integral_constant<ring_member, closing_observe>{});
 
   const auto eventcount = [&]<eventcount_member M>(std::integral_constant<eventcount_member, M>) {
     hunt h;

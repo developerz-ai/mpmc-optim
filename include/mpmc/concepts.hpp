@@ -3,7 +3,7 @@
 
 #include <type_traits>
 
-namespace mpmc::inline v1 {
+namespace mpmc::inline v2 {
 
 // Nothrow is not negotiable: a claimed ticket cannot be handed back, so an exception between claim
 // and publish would leave a slot no consumer can pass.
@@ -18,4 +18,4 @@ concept trivial_element = element<T> && std::is_trivially_copyable_v<T>;
 template <class F, class T>
 concept sink = std::is_nothrow_invocable_v<F&, T&&>;
 
-}  // namespace mpmc::inline v1
+}  // namespace mpmc::inline v2

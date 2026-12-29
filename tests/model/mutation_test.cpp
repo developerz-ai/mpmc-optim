@@ -71,6 +71,11 @@ void run_ring_programs(hunt& h) {
   h.with("bulk", ring_program<ring>({2, {2}, {2}, closing::never, 2, 2}));
   h.with("close", ring_program<ring>({1, {1}, {2}, closer}));
   h.with("is_closed", closed_flag_program<ring>());
+  if constexpr (!Cfg::single_producer) {
+    h.with("is_closed, then pop", closed_then_pop_program<ring>(told_by::is_closed));
+    h.with("refused push, then pop", closed_then_pop_program<ring>(told_by::push));
+    h.with("refused push_n, then pop", closed_then_pop_program<ring>(told_by::push_n));
+  }
 }
 template <class Cfg>
 void run_waiting_programs(hunt& h) {
@@ -98,8 +103,13 @@ void weaken_each_ring_order() {
   const auto one = [&]<std::size_t I>(std::integral_constant<std::size_t, I>) {
     constexpr auto member = static_cast<ring_member>(I);
     using mutant = weakened_ring<member>;
-    // spsc_ring has one producer and so no guess of the tail.
-    if (sizeof...(Roles) != 0 && member == ring_member::tail_guess) return;
+    // spsc_ring has one producer and so no guess of the tail. Its head and tail are the hand-off, so
+    // its pops read the tail anyway and it has no hint of a close.
+    if (sizeof...(Roles) != 0 &&
+        (member == ring_member::tail_guess || member == ring_member::closing_publish ||
+         member == ring_member::closing_observe)) {
+      return;
+    }
     if constexpr (mutant::template changes_something<parks>) {
       hunt h;
       run_programs<mutated<Wait, mutant::template orders, Roles...>>(h);
@@ -218,6 +228,22 @@ TEST("ring: publish before construct, and closed without its edge") {
   };
   pushes_into_closed(std::type_identity<policy::no_wait>{}, "closed push without close_observe");
   pushes_into_closed(std::type_identity<policy::park>{}, "the same in a parking queue");
+
+  // A push_n has no `closed` to report, but its caller pops next.
+  hunt bulk;
+  bulk.with(
+      "refused push_n, then pop",
+      closed_then_pop_program<detail::ring<item, on_backend<closed_without_edge, policy::no_wait>>>(
+          told_by::push_n));
+  bulk.must_be_caught("refused push_n without close_observe");
+}
+
+TEST("ring: the hint of a close raised after the closed bit") {
+  hunt seen;
+  seen.with("is_closed, then pop",
+            closed_then_pop_program<detail::ring<item, on_backend<late_hint, policy::no_wait>>>(
+                told_by::is_closed));
+  seen.must_be_caught("closed bit before the hint");
 }
 
 // A new ordering in a header must come with a mutant, and an ordering written out in an algorithm

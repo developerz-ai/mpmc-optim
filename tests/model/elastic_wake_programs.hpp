@@ -45,7 +45,7 @@ using watched =
 
 }  // namespace mc_test
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 template <element T, class Cfg>
   requires requires { Cfg::orders::forgets_what_was_set_aside; }
@@ -66,7 +66,7 @@ class segment_pool<T, Cfg> : public segment_pool<T, mc_test::model_config<typena
   }
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail
 
 namespace mc_test {
 

@@ -24,7 +24,7 @@
 #define MPMC_EMPTY_BASES
 #endif
 
-namespace mpmc::inline v1 {
+namespace mpmc::inline v2 {
 
 // Spacing that keeps two independently written objects from false sharing. Library-owned on purpose:
 // std::hardware_destructive_interference_size changes with -mtune, and a layout must not.
@@ -58,4 +58,4 @@ inline void cpu_relax() noexcept {
 }
 
 }  // namespace detail
-}  // namespace mpmc::inline v1
+}  // namespace mpmc::inline v2

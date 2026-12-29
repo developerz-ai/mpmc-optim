@@ -22,6 +22,8 @@
 // `closed` is exact. close() sets a bit in the tail word, so no claim made after it succeeds and
 // the tail is frozen. A pop reports closed only when that frozen tail equals its head: a push that
 // claimed before the close and has not published yet keeps pops at `empty` until it does.
+// `closing` is a hint beside the head, raised by close() before it sets the bit. While it is down a
+// failed pop says `empty` without a load of the tail, the producers' line. Up, the tail decides.
 #pragma once
 
 #include <algorithm>
@@ -40,7 +42,7 @@
 #include "storage.hpp"
 #include "ticket.hpp"
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 template <element T, class Cfg>
 class ring {
@@ -51,6 +53,7 @@ class ring {
   using slot_type = slot<T, backend, typename Cfg::layout>;
   using storage_type = storage<slot_type, typename Cfg::capacity, typename Cfg::allocator>;
   using map_type = index_map<typename Cfg::layout, typename Cfg::capacity, sizeof(slot_type)>;
+  using geometry = slot_view<slot_type, map_type, orders>;
   static constexpr bool is_dynamic = std::same_as<typename Cfg::capacity, policy::dynamic_capacity>;
 
  public:
@@ -77,7 +80,7 @@ class ring {
   ~ring() {
     if (std::is_trivially_destructible_v<T>) return;
     const geometry at = where();
-    for (word h = head_.value.load(orders::quiescent);; h = ticket::advance(h, 1)) {
+    for (word h = head_.value.head.load(orders::quiescent);; h = ticket::advance(h, 1)) {
       slot_type& s = at.slot(h);
       const word full = ticket::seq_full(h, at.lap_mask());
       if (ticket::distance(s.seq.load(orders::quiescent), full) != 0) return;
@@ -114,7 +117,7 @@ class ring {
 
   // `build(cell&, std::size_t i)`, i ascending from 0. Claims the run of free slots at the tail, up
   // to `max`, with one claim, and never claims past a slot it has not seen free. Returns the count.
-  // 0 means full or closed: ask is_closed(), which carries the edge from close().
+  // 0 means full or closed: is_closed() tells which. Closed, it carries the edge from close().
   template <class Build>
   std::size_t push_n(std::size_t max, Build&& build) noexcept {
     if (max == 0) return 0;
@@ -122,7 +125,7 @@ class ring {
     max = std::min(max, at.map.capacity());
     word w = load_tail();
     for (claim_backoff<backend> pause;;) {
-      if (ticket::is_closed(w)) return 0;
+      if (saw_closed(w)) return 0;
       std::size_t n = 0;
       std::int64_t d = 0;
       while (n < max && (d = at.distance_to_empty(ticket::advance(w, n))) == 0) ++n;
@@ -171,6 +174,8 @@ class ring {
 
   // True for the call that closed the ring. Role: see the header comment.
   bool close() noexcept {
+    // closing_publish: before the bit, so whoever saw the ring closed sees the hint.
+    head_.value.closing.store(1, orders::closing_publish);
     if constexpr (Cfg::single_producer) {
       const word w = tail_.value.load(orders::owner_load);
       if (ticket::is_closed(w)) return false;
@@ -209,7 +214,7 @@ class ring {
   // A hint (I7): the counters are read at different times, so the difference is clamped.
   [[nodiscard]] std::size_t size_approx() const noexcept {
     const word tail = tail_.value.load(orders::hint);
-    const word head = head_.value.load(orders::hint);
+    const word head = head_.value.head.load(orders::hint);
     const std::int64_t n = ticket::pending(tail, head);
     return n <= 0 ? 0 : std::min(static_cast<std::size_t>(n), capacity());
   }
@@ -233,27 +238,13 @@ class ring {
       fixed_.value.slots.data()[i].seq.store(origin, orders::quiescent);  // any order: all equal
     }
     tail_.value.store(origin, orders::quiescent);
-    head_.value.store(origin, orders::quiescent);
+    head_.value.head.store(origin, orders::quiescent);
   }
 
-  // The read-mostly block, copied into registers once per operation: a callback may write
-  // anywhere, and must not make the loop reload the slot pointer or the masks.
-  struct geometry {
-    slot_type* slots;
-    MPMC_NO_UNIQUE_ADDRESS map_type map;
-
-    [[nodiscard]] word lap_mask() const noexcept { return map.lap_mask(); }
-    [[nodiscard]] slot_type& slot(word w) const noexcept { return slots[map(w)]; }
-    [[nodiscard]] std::int64_t distance_to_empty(word w) const noexcept {
-      // push_observe: pairs with pop_release, so the last lap's destroy happens-before the build.
-      return ticket::distance(slot(w).seq.load(orders::push_observe),
-                              ticket::seq_empty(w, lap_mask()));
-    }
-    [[nodiscard]] std::int64_t distance_to_full(word h) const noexcept {
-      // pop_observe: pairs with push_publish, so the element's construction happens-before take.
-      return ticket::distance(slot(h).seq.load(orders::pop_observe),
-                              ticket::seq_full(h, lap_mask()));
-    }
+  // The consumers' block. `closing` is 0 or 1, and close() is all that writes it.
+  struct consumer_words {
+    counter head;
+    counter closing;
   };
   [[nodiscard]] geometry where() const noexcept {
     return {fixed_.value.slots.data(), fixed_.value.map};
@@ -265,7 +256,7 @@ class ring {
   }
   [[nodiscard]] word load_head() const noexcept {
     // head_guess: validated by the claim. owner_load: the consumer reads its own store.
-    return head_.value.load(Cfg::single_consumer ? orders::owner_load : orders::head_guess);
+    return head_.value.head.load(Cfg::single_consumer ? orders::owner_load : orders::head_guess);
   }
 
   // Claims n tickets from `guess`. On failure `guess` is the counter's current word.
@@ -283,13 +274,21 @@ class ring {
   MPMC_ALWAYS_INLINE bool claim_head(word& guess, std::size_t n) noexcept {
     if constexpr (Cfg::single_consumer) {
       // owner_claim: the only writer; the slot is released by the sequence.
-      head_.value.store(ticket::advance(guess, n), orders::owner_claim);
+      head_.value.head.store(ticket::advance(guess, n), orders::owner_claim);
       return true;
     } else {
       // pop_claim: RMW atomicity gives each ticket one owner.
-      return head_.value.compare_exchange_weak(guess, ticket::advance(guess, n), orders::pop_claim,
-                                               orders::claim_retry);
+      return head_.value.head.compare_exchange_weak(guess, ticket::advance(guess, n),
+                                                    orders::pop_claim, orders::claim_retry);
     }
+  }
+
+  // True: `w` is closed, and the caller has the edge from close(). `w` itself is a relaxed guess;
+  // the closed tail is frozen, so is_closed() reads it again. A single producer needs no edge.
+  MPMC_ALWAYS_INLINE bool saw_closed(word w) const noexcept {
+    if (!ticket::is_closed(w)) return false;
+    if constexpr (!Cfg::single_producer) static_cast<void>(is_closed());
+    return true;
   }
 
   // One try at the tail word `w`. True: `result` is final. False: another thread moved the tail
@@ -297,13 +296,7 @@ class ring {
   template <class Build>
   MPMC_ALWAYS_INLINE bool push_once(const geometry& at, word& w, Build& build,
                                     status& result) noexcept {
-    if (ticket::is_closed(w)) [[unlikely]] {
-      if constexpr (!Cfg::single_producer) {
-        // close_observe: pairs with close_publish. `w` came from a relaxed load or a failed
-        // claim; the tail is frozen once closed, so this load reads the closed word. A single
-        // producer closed the ring itself and needs no edge.
-        static_cast<void>(tail_.value.load(orders::close_observe));
-      }
+    if (saw_closed(w)) [[unlikely]] {
       result = status::closed;
       return true;
     }
@@ -356,7 +349,7 @@ class ring {
       return claim_head(h, 1);
     }
     if (d < 0) {
-      result = drained_at(h) ? status::closed : status::empty;
+      result = closing() && drained_at(h) ? status::closed : status::empty;
       return true;
     }
     h = load_head();
@@ -380,6 +373,12 @@ class ring {
     s.seq.store(ticket::seq_released(h, at.lap_mask()), orders::pop_release);
   }
 
+  // False: the closed bit was not set yet, so a pop that found nothing may say `empty`.
+  [[nodiscard]] bool closing() const noexcept {
+    // closing_observe: pairs with closing_publish.
+    return head_.value.closing.load(orders::closing_observe) != 0;
+  }
+
   // Call only after the slot at `h` was seen not full: the head is then still `h`, and a closed
   // tail is frozen, so tail == h is exact.
   [[nodiscard]] bool drained_at(word h) const noexcept {
@@ -391,10 +390,11 @@ class ring {
   static_assert(alignof(block_of<fixed>) >= destructive_size);
   static_assert(sizeof(block_of<fixed>) % destructive_size == 0);
   static_assert(sizeof(block_of<counter>) == destructive_size);
+  static_assert(sizeof(block_of<consumer_words>) == destructive_size);
 
   block_of<fixed> fixed_;
   block_of<counter> tail_{};
-  block_of<counter> head_{};
+  block_of<consumer_words> head_{};
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

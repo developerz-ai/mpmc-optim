@@ -31,7 +31,7 @@
 #include "segment_table.hpp"
 #include "ticket.hpp"
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 template <element T, class Cfg>
 class segment_pool {
@@ -318,4 +318,4 @@ class segment_pool {
   block_of<grown> grown_{};
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

@@ -20,9 +20,9 @@ using spinning = model_config<policy::spin>;
 using by_default = model_config<>;  // spin_then_park
 using spsc_parking = model_config<policy::park, policy::single_producer, policy::single_consumer>;
 
-mc::options with_queue_names(std::size_t capacity) {
+mc::options with_queue_names(std::size_t capacity, bool has_hint = true) {
   mc::options opts;
-  opts.names = queue_names(capacity);
+  opts.names = queue_names(capacity, has_hint);
   return opts;
 }
 
@@ -39,7 +39,9 @@ void prove_handshake(const mc::options& opts) {
   }
 }
 TEST("parking: one waiter and one waker") { prove_handshake<parking>(with_queue_names(1)); }
-TEST("parking: the same on spsc_ring") { prove_handshake<spsc_parking>(with_queue_names(1)); }
+TEST("parking: the same on spsc_ring") {
+  prove_handshake<spsc_parking>(with_queue_names(1, false));
+}
 TEST("parking: the same with one role single") {
   prove_handshake<model_config<policy::park, policy::single_producer>>(with_queue_names(1));
   prove_handshake<model_config<policy::park, policy::single_consumer>>(with_queue_names(1));
@@ -54,7 +56,8 @@ TEST("spinning: the same without any parking") { prove_handshake<spinning>(with_
 
 TEST("parking: both sides wait, two elements through one slot") {
   prove("capacity 1", one_consumer_sleeps<parking>(1, 2), with_queue_names(1));
-  prove("capacity 1, spsc_ring", one_consumer_sleeps<spsc_parking>(1, 2), with_queue_names(1));
+  prove("capacity 1, spsc_ring", one_consumer_sleeps<spsc_parking>(1, 2),
+        with_queue_names(1, false));
 }
 
 TEST("parking: a park that returns for no reason") {
@@ -171,7 +174,7 @@ TEST("queue: push, close and pop until closed, by default and with each wait pol
   prove("spinning", queue_program<queue<policy::spin>>(one), with_queue_names(1));
   prove("parking, single producer and consumer",
         queue_program<queue<policy::park, policy::single_producer, policy::single_consumer>>(one),
-        with_queue_names(1));
+        with_queue_names(1, false));
   prove("parking, checked and counted",
         queue_program<queue<policy::park, policy::checked, policy::counters>>(one),
         with_queue_names(1));

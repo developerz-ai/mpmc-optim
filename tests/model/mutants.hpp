@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 #include "model/checker/checker.hpp"
@@ -42,16 +43,20 @@ enum class ring_member : std::uint8_t {
   pop_release,
   close_publish,
   close_observe,
+  closing_publish,
+  closing_observe,
   claim_retry,
   owner_load,
   owner_claim,
   hint,
   quiescent,
 };
-inline constexpr std::array<std::string_view, 15> ring_member_names{
-    "tail_guess",  "push_observe", "push_claim",  "push_publish",  "head_guess",
-    "pop_observe", "pop_claim",    "pop_release", "close_publish", "close_observe",
-    "claim_retry", "owner_load",   "owner_claim", "hint",          "quiescent"};
+inline constexpr std::array<std::string_view, 17> ring_member_names{
+    "tail_guess",    "push_observe",  "push_claim",      "push_publish",
+    "head_guess",    "pop_observe",   "pop_claim",       "pop_release",
+    "close_publish", "close_observe", "closing_publish", "closing_observe",
+    "claim_retry",   "owner_load",    "owner_claim",     "hint",
+    "quiescent"};
 
 template <ring_member M>
 struct weakened_ring {
@@ -73,6 +78,10 @@ struct weakened_ring {
     // An RMW with many producers, a store with one: the step must be valid for both.
     static constexpr order close_publish = store(ring_member::close_publish, base::close_publish);
     static constexpr order close_observe = load(ring_member::close_observe, base::close_observe);
+    static constexpr order closing_publish =
+        store(ring_member::closing_publish, base::closing_publish);
+    static constexpr order closing_observe =
+        load(ring_member::closing_observe, base::closing_observe);
     static constexpr order claim_retry = load(ring_member::claim_retry, base::claim_retry);
     static constexpr order owner_load = load(ring_member::owner_load, base::owner_load);
     static constexpr order owner_claim = store(ring_member::owner_claim, base::owner_claim);
@@ -89,6 +98,7 @@ struct weakened_ring {
            a::head_guess != b::head_guess || a::pop_observe != b::pop_observe ||
            a::pop_claim != b::pop_claim || a::pop_release != b::pop_release ||
            a::close_publish != b::close_publish || a::close_observe != b::close_observe ||
+           a::closing_publish != b::closing_publish || a::closing_observe != b::closing_observe ||
            a::claim_retry != b::claim_retry || a::owner_load != b::owner_load ||
            a::owner_claim != b::owner_claim || a::hint != b::hint || a::quiescent != b::quiescent;
   }();
@@ -248,7 +258,8 @@ struct publishes_first : mc::backend {
 
 // Once a thread has read an odd word, its next load of the same atomic is relaxed. For a producer
 // that pushes once the only odd word is a closed tail, so this is ring::push without the
-// close_observe load before it reports `closed`: a bug this library had.
+// close_observe load before it reports `closed`, and ring::push_n without it before it returns 0:
+// two bugs this library had.
 struct closed_without_edge : mc::backend {
   template <class V>
   struct atomic : mc::atomic<V> {
@@ -277,9 +288,42 @@ struct closed_without_edge : mc::backend {
   };
 };
 
+// A store of 1 waits for the next fetch_or of the same thread. In a thread that only closes, that is
+// ring::close() raising its hint after the closed bit instead of before it.
+struct late_hint : mc::backend {
+  using word = mc::atomic<std::uint64_t>;
+  static inline std::array<word*, mc::max_threads> late{};
+  static word** mine() noexcept {
+    mc::engine& run = mc::engine::active();
+    return run.concurrent() ? &late[static_cast<std::size_t>(run.thread_id())] : nullptr;
+  }
+
+  template <class V>
+  struct atomic : mc::atomic<V> {
+    using base = mc::atomic<V>;
+    atomic() noexcept { late.fill(nullptr); }  // a run that was cut short may have left one behind
+    void store(V v, order o) noexcept {
+      if constexpr (std::is_same_v<base, word>) {
+        if (word** const p = mine(); p != nullptr && v == 1) {
+          *p = this;
+          return;
+        }
+      }
+      base::store(v, o);
+    }
+    V fetch_or(V v, order o) noexcept {
+      const V before = base::fetch_or(v, o);
+      if (word** const p = mine(); p != nullptr && *p != nullptr) {
+        std::exchange(*p, nullptr)->store(1, order::seq_cst);
+      }
+      return before;
+    }
+  };
+};
+
 }  // namespace mc_test
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 template <class Cfg>
   requires requires { typename Cfg::orders::template eventcount<typename Cfg::backend>; }
@@ -289,4 +333,4 @@ struct sleepers<Cfg, true> {
   eventcount_type not_full;
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

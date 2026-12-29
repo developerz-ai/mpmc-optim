@@ -10,7 +10,7 @@
 
 #include <atomic>
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 template <bool CanBlock>
 struct ring_orders {
@@ -37,6 +37,13 @@ struct ring_orders {
   static constexpr std::memory_order close_publish =
       CanBlock ? std::memory_order_seq_cst : std::memory_order_release;
   static constexpr std::memory_order close_observe = handshake_load;  // pairs with close_publish
+  // The hint that a close has begun, raised before the bit. Relaxed is enough: `closed` comes from
+  // close_observe, and whoever happens-after the bit happens-after the hint. Parking: the load is
+  // a parked consumer's recheck, against the look for waiters that follows the close.
+  static constexpr std::memory_order closing_publish =
+      CanBlock ? std::memory_order_seq_cst : std::memory_order_relaxed;
+  static constexpr std::memory_order closing_observe =
+      CanBlock ? std::memory_order_seq_cst : std::memory_order_relaxed;
 
   // The value a failed claim hands back is only the next guess.
   static constexpr std::memory_order claim_retry = std::memory_order_relaxed;
@@ -130,4 +137,4 @@ struct scq_orders {
   static constexpr std::memory_order quiescent = std::memory_order_relaxed;
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

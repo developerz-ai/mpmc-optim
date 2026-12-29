@@ -21,7 +21,7 @@
 #include "config.hpp"
 #include "park.hpp"
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 #if defined(__cpp_lib_atomic_ref)
 template <class V>
@@ -155,4 +155,4 @@ struct backend_over {
 };
 using native_backend = backend_over<park_implementation>;
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail
