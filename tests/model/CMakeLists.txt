@@ -50,5 +50,8 @@ mpmc_add_model_test(model_elastic_mutation SOURCES elastic_mutation_test.cpp LAB
                     TIMEOUT 900)
 # The same with segments and directory buckets that threads create.
 mpmc_add_model_test(model_elastic_create SOURCES elastic_create_test.cpp LABELS model TIMEOUT 900)
+# The shipped orders against seq_cst everywhere. MPMC_MODEL_ALL=1 runs every program.
+mpmc_add_model_test(model_elastic_differential SOURCES elastic_differential_test.cpp LABELS model
+                    TIMEOUT 3600)
 mpmc_add_model_test(model_elastic_create_mutation SOURCES elastic_create_mutation_test.cpp
                     LABELS mutation TIMEOUT 300)
