@@ -47,7 +47,7 @@ TEST("lock_free: a close that races pushes") {
   race_close<lock_free<wide, policy::padded, policy::no_wait>>("scq close race, no_wait");
 }
 // The paper's bound on failed tickets assumes no more threads than slots. Here each side has at
-// least 3 * capacity + 2: enough to spend a full budget behind the last hand-off.
+// least 3 * capacity + 2: enough to spend the paper's threshold behind the last hand-off.
 template <class Q>
 void crowd(std::string_view subject) {
   std::uint64_t cell = 0;

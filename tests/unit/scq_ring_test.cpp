@@ -61,7 +61,7 @@ TEST("scq_ring: fills to its capacity, drains in order, across the 64-bit wrap")
   MPMC_CHECK_EQ(tracked::live.load(), 0);
 }
 
-TEST("scq_ring: polling an empty ring far past its budget loses nothing") {
+TEST("scq_ring: polling an empty ring and pushing into a full one lose nothing") {
   ring<> r(2, {}, first_lap{1});
   for (int i = 0; i < 100; ++i) MPMC_CHECK_EQ(pop_nothing(r), status::empty);
   MPMC_CHECK_EQ(push(r, 1), status::ok);
@@ -147,26 +147,6 @@ TEST("scq_ring: closed waits for a committed push, wherever its cell is") {
   }
 }
 
-// The committed push is passed by a pop, the ring is closed, and pushes that the close refuses
-// arrive behind it: more than the budget of failed tickets. The element still comes out.
-TEST("scq_ring: pushes refused by the close do not hide a committed element") {
-  for (const int refused : {1, 7, 40}) {
-    ring<> r(2);
-    MPMC_CHECK_EQ(push(r, 0), status::ok);  // so that a pop of the empty ring takes a ticket
-    MPMC_CHECK_EQ(pop(r, 0), status::ok);
-    const status s = r.push([&](auto& cell) noexcept {
-      MPMC_CHECK_EQ(pop_nothing(r), status::empty);
-      MPMC_CHECK(r.close());
-      for (int i = 0; i < refused; ++i) MPMC_CHECK_EQ(push(r, 9), status::closed);
-      cell.construct(5);
-    });
-    MPMC_CHECK_EQ(s, status::ok);
-    MPMC_CHECK(r.pop_actionable());
-    MPMC_CHECK_EQ(pop(r, 5), status::ok);
-    MPMC_CHECK_EQ(pop_nothing(r), status::closed);
-  }
-}
-
 // --- A scripted schedule: one thread plays several, switching after a chosen load -----------------
 
 struct scripted : mpmc::detail::native_backend {
@@ -211,35 +191,30 @@ struct played_thread {
   }
 };
 
-// The reviewer's schedule for the look's second head load. Capacity 2, budget six failed tickets.
-// Six pops fail a ticket each and stop before they spend it; push 1 finds the budget full; the
-// six spend it. A seventh pop finds it spent and looks: it loads head and tail and stops. Push 2
-// goes in, then element 1 comes out: the ring holds an element at every instant of the seventh
-// pop, whose look reads the entry of element 1 only now. True: the pop succeeded.
+// The reviewer's schedule for the look's second head load. A push stops after its
+// commit and keeps the head's ticket unfilled; push 1 lands behind it. A pop loads the head, that
+// entry, the tail, and that entry again, and stops. Push 2 goes in, then element 1 comes out: the
+// ring holds an element at every instant of the stopped pop, whose look reads the entry of
+// element 1 only now. True: the pop succeeded.
 template <class Ring>
 bool look_spans_a_hand_over() {
-  Ring r(2, {}, first_lap{1});
-  MPMC_CHECK_EQ(push(r, 0), status::ok);  // both budgets full
-  MPMC_CHECK_EQ(pop(r, 0), status::ok);
-  const std::function<void(int)> fail_a_ticket = [&](int thread) {
-    if (thread == 6) return scripted::as(8, [&] { MPMC_CHECK_EQ(push(r, 1), status::ok); });
-    // A pop with budget left loads the budget, its entry and the tail, then spends.
-    scripted::after(3, [&, thread] { fail_a_ticket(thread + 1); });
-    scripted::as(thread, [&] { MPMC_CHECK_EQ(pop_nothing(r), status::empty); });
-  };
-  fail_a_ticket(0);
-  MPMC_CHECK(r.pop_actionable());
-
-  // A pop without budget loads the budget, then the look's head and tail.
-  scripted::after(3, [&] {
-    scripted::as(8, [&] { MPMC_CHECK_EQ(push(r, 2), status::ok); });
-    scripted::as(9, [&] { MPMC_CHECK_EQ(pop(r, 1), status::ok); });
+  Ring r(4, {}, first_lap{1});
+  status stopped = status::closed;
+  const status outer = r.push([&](auto& cell) noexcept {
+    scripted::as(8, [&] { MPMC_CHECK_EQ(push(r, 1), status::ok); });
+    scripted::after(4, [&] {
+      scripted::as(8, [&] { MPMC_CHECK_EQ(push(r, 2), status::ok); });
+      scripted::as(9, [&] { MPMC_CHECK_EQ(pop(r, 1), status::ok); });
+    });
+    scripted::as(
+        7, [&] { stopped = r.pop([](tracked& t) noexcept { MPMC_CHECK_EQ(t.value(), 2); }); });
+    MPMC_CHECK(!scripted::pending);
+    cell.construct(3);
   });
-  status seventh = status::closed;
-  scripted::as(7,
-               [&] { seventh = r.pop([](tracked& t) noexcept { MPMC_CHECK_EQ(t.value(), 2); }); });
-  MPMC_CHECK(!scripted::pending);
-  return seventh == status::ok;
+  MPMC_CHECK_EQ(outer, status::ok);
+  if (stopped != status::ok) MPMC_CHECK_EQ(pop(r, 2), status::ok);
+  MPMC_CHECK_EQ(pop(r, 3), status::ok);
+  return stopped == status::ok;
 }
 template <class Backend, template <bool> class Orders = mpmc::detail::scq_orders>
 using scripted_ring =
@@ -259,6 +234,36 @@ TEST("scq_ring: a look that spans a hand-over is not `empty`, and its second hea
 // --- Layout and bulk ------------------------------------------------------------------------------
 
 // policy::compact: the cells of indices handed out one after the other are on different lines.
+// A committed push loses its ticket to a pop that takes the element behind it. Then `refused`
+// pushes each look at the closed bit, find it clear and stop; the ring is closed; each of them
+// goes on, takes a ticket that carries the bit and leaves it unfilled. The committed push lands
+// behind them all, more than a lap away from the head when they are four or more: the look has
+// to find it there, through an entry that an earlier lap's ticket also names, before `closed`.
+TEST("scq_ring: tickets that a close leaves unfilled do not hide a committed element") {
+  for (const int refused : {0, 1, 2, 3, 4, 5, 7, 9, 40}) {
+    scripted_ring<scripted> r(2);
+    MPMC_CHECK_EQ(push(r, 0), status::ok);
+    MPMC_CHECK_EQ(pop(r, 0), status::ok);
+    int unfilled = 0;
+    const status s = r.push([&](auto& cell) noexcept {
+      MPMC_CHECK_EQ(push(r, 1), status::ok);
+      MPMC_CHECK_EQ(pop(r, 1), status::ok);  // passes the ticket of the push it is called from
+      const std::function<void(int)> crowd = [&](int n) {
+        if (n == refused) return static_cast<void>(MPMC_CHECK(r.close()));
+        scripted::after(1, [&, n] { crowd(n + 1); });  // after its load of the closed bit
+        if (push(r, 9) == status::closed) ++unfilled;
+      };
+      crowd(0);
+      cell.construct(5);
+    });
+    MPMC_CHECK_EQ(s, status::ok);
+    MPMC_CHECK_EQ(unfilled, refused);
+    MPMC_CHECK(r.pop_actionable());
+    MPMC_CHECK_EQ(pop(r, 5), status::ok);
+    MPMC_CHECK_EQ(pop_nothing(r), status::closed);
+  }
+}
+
 TEST("scq_ring: compact keeps the cells of consecutive pushes on different lines") {
   using small =
       mpmc::detail::scq_ring<std::uint64_t,

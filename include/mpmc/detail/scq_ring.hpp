@@ -235,6 +235,10 @@ class scq_ring {
     counter free_head;  // head of `free`
     counter fresh;      // indices below this were used at least once
   };
+  struct mode_words {
+    counter used;  // scq_index: do consumers look before they take a ticket?
+    counter free;  // the same for producers
+  };
   struct consumer_words {
     counter used_head;
     counter free_tail;
@@ -277,9 +281,9 @@ class scq_ring {
     const std::size_t swap = fixed_.value.entry_swap;
     return {fixed_.value.cells.data(),
             {fixed_.value.free.data(), mask, swap, &head_.value.free_tail, &tail_.value.free_head,
-             &free_budget_.value},
+             &modes_.value.free},
             {fixed_.value.used.data(), mask, swap, &tail_.value.used, &head_.value.used_head,
-             &used_budget_.value}};
+             &modes_.value.used}};
   }
 
   [[nodiscard]] bool fresh_left() const noexcept {
@@ -294,13 +298,10 @@ class scq_ring {
     }
     return index::take(at.free);
   }
-  // A used index first, if `free` is likely to have one: its cell is in the cache, and a ring that
-  // stays shallow touches few cells. No look for one while a never-used index is at hand.
+  // A used index first, if `free` has one: its cell is in the cache, and a ring that stays
+  // shallow touches few cells. An empty `free` costs three loads and no ticket.
   MPMC_COLD std::size_t take_fresh(const geometry& at) noexcept {
-    // budget_check: a hint.
-    if (free_budget_.value.load(orders::budget_check) > 0) {
-      if (const std::size_t i = index::take(at.free); i != scq::no_index) return i;
-    }
+    if (const std::size_t i = index::take(at.free); i != scq::no_index) return i;
     word next = tail_.value.fresh.load(orders::fresh_check);
     while (next != capacity()) {
       // fresh_take: RMW atomicity gives the index one first owner. fresh_retry: the next guess.
@@ -327,7 +328,6 @@ class scq_ring {
   MPMC_ALWAYS_INLINE void publish(const geometry& at, word w, std::size_t i,
                                   cell_type& c) noexcept {
     while (!index::put_at(at.used, w, i)) w = ticket::without_closed(index::next_ticket(at.used));
-    index::refill(at.used);
     // commit_done: pairs with seal and seal_refused. The element is in `used` before a consumer
     // can seal this cell and call the ring drained.
     c.state.fetch_sub(1, orders::commit_done);
@@ -376,8 +376,8 @@ class scq_ring {
     return true;
   }
 
-  // Read-mostly, producer-written and consumer-written state never share a block. The budgets
-  // are read by both sides and written only around an empty ring.
+  // Read-mostly, producer-written and consumer-written state never share a block. The modes are
+  // read by every take and written only when a ring goes from near empty to deep or back.
   static_assert(alignof(block_of<fixed>) >= destructive_size);
   static_assert(sizeof(block_of<fixed>) % destructive_size == 0);
   static_assert(sizeof(block_of<producer_words>) == destructive_size);
@@ -386,8 +386,7 @@ class scq_ring {
   block_of<fixed> fixed_;
   mutable block_of<producer_words> tail_{};
   mutable block_of<consumer_words> head_{};
-  mutable block_of<typename index::budget_word> used_budget_{};
-  mutable block_of<typename index::budget_word> free_budget_{};
+  mutable block_of<mode_words> modes_{};
 };
 
 }  // namespace mpmc::inline v2::detail

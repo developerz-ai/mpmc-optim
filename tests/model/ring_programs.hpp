@@ -185,11 +185,19 @@ void judge(ring_state<Ring>& state, const shape& s) {
               "a full ring took an element");
 }
 
-// The program of a shape. The ring starts one lap before the 64-bit wrap.
+// The program of a shape. The ring starts one lap before the 64-bit wrap. `warm_up` elements go
+// through it before the threads start: what that leaves behind is the ring's business.
 template <class Ring>
-auto ring_program(const shape& s) {
-  return [s](mc::program& p) {
+auto ring_program(const shape& s, std::size_t warm_up = 0) {
+  return [s, warm_up](mc::program& p) {
     auto& state = p.make<ring_state<Ring>>(s.capacity);
+    for (std::size_t i = 0; i < warm_up; ++i) {
+      mc::require(state.ring.push([](auto& cell) { cell.construct(0, 0); }) == status::ok,
+                  "warm-up");
+    }
+    for (std::size_t i = 0; i < warm_up; ++i) {
+      mc::require(state.ring.pop([](item&) {}) == status::ok, "warm-up");
+    }
     p.finally([&] { judge(state, s); });
     p.finally([&] {
       if (s.close == closing::never) return;

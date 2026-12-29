@@ -6,7 +6,9 @@ if(CMAKE_CXX_FLAGS MATCHES "-fsanitize=(thread|realtime)" OR WIN32
   return()
 endif()
 
-mpmc_add_test(sim_queues SOURCES sim_test.cpp sim_elastic_test.cpp self_test.cpp LABELS stress
+mpmc_add_test(sim_queues SOURCES sim_test.cpp sim_elastic_test.cpp self_test.cpp tickets_test.cpp
+              scq_steps_test.cpp
+              LABELS stress
               TIMEOUT 900)
 # Optimised in every build type: it makes more than a million runs. They are abandoned half
 # way on a failure, so ASan's use-after-return frames would pile up on the fiber stacks.

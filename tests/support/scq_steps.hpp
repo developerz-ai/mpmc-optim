@@ -5,6 +5,9 @@
 //   looks_once        the look trusts the head it read first: no second head load
 //   trusts_old_head   the producer of an unsafe entry reads a head that is one lap old
 //   never_marks       a consumer that passes an older index does not mark the entry unsafe
+//   trusts_old_tail   a consumer whose ticket found nothing reads a tail that is one lap old: it
+//                     answers `empty` where it had to look again, and it never moves the tail
+//   never_catches_up  a consumer that ran ahead of the tail leaves it where it is
 //
 // `Base` is the backend underneath (the model checker's, or one of real threads). `Who` keeps what
 // the calling thread remembers of each atomic, outside the atomic: a ring pins the size of its
@@ -26,7 +29,7 @@ namespace scq_steps {
 inline constexpr std::memory_order marked = std::memory_order_consume;
 inline constexpr std::memory_order shipped = std::memory_order_seq_cst;
 
-enum class step : std::uint8_t { second_head_load, head_check, unsafe_mark };
+enum class step : std::uint8_t { second_head_load, head_check, unsafe_mark, tail_check, catch_up };
 
 // scq_orders with the one member that names the step marked.
 template <step S>
@@ -35,13 +38,18 @@ struct marks {
   struct orders : mpmc::detail::scq_orders<CanBlock> {
     using base = mpmc::detail::scq_orders<CanBlock>;
     static_assert(base::look_entry == shipped && base::head_check == shipped &&
-                  base::entry_skip == shipped);
+                  base::entry_skip == shipped && base::tail_check == shipped &&
+                  base::tail_catch_up == shipped);
     static constexpr std::memory_order look_entry =
         S == step::second_head_load ? marked : base::look_entry;
     static constexpr std::memory_order head_check =
         S == step::head_check ? marked : base::head_check;
     static constexpr std::memory_order entry_skip =
         S == step::unsafe_mark ? marked : base::entry_skip;
+    static constexpr std::memory_order tail_check =
+        S == step::tail_check ? marked : base::tail_check;
+    static constexpr std::memory_order tail_catch_up =
+        S == step::tail_check || S == step::catch_up ? marked : base::tail_catch_up;
   };
 };
 
@@ -143,6 +151,47 @@ struct never_marks : Base {
       return base::compare_exchange_weak(e, d, shipped, f);
     }
   };
+};
+
+// A marked compare-exchange is the one that moves the tail up to the head: it is reported as done
+// and not written.
+template <class Base, class Who>
+struct never_catches_up : Base {
+  template <class V>
+  struct atomic : Base::template atomic<V> {
+    using base = typename Base::template atomic<V>;
+    [[nodiscard]] bool compare_exchange_weak(V& e, V d, std::memory_order s,
+                                             std::memory_order f) noexcept {
+      if (s != marked) return base::compare_exchange_weak(e, d, s, f);
+      return Who::mine() != nullptr || base::compare_exchange_weak(e, d, shipped, f);
+    }
+  };
+};
+
+// A marked load is the tail check after a ticket that found nothing. It answers with the tail of
+// one lap ago: the consumer believes that no producer holds a later ticket, and says `empty`
+// where a look had seen an index, or where a push behind an unfilled ticket has completed.
+template <class Base, class Who, std::size_t Capacity>
+struct trusts_old_tail : never_catches_up<Base, Who> {
+  template <class V>
+  struct atomic : never_catches_up<Base, Who>::template atomic<V> {
+    using base = typename never_catches_up<Base, Who>::template atomic<V>;
+    [[nodiscard]] V load(std::memory_order o) const noexcept {
+      if (o != marked) return base::load(o);
+      const V tail = base::load(shipped);
+      const V lap = static_cast<V>(mpmc::detail::scq::ring_mask(Capacity) + 1);
+      return Who::mine() != nullptr ? static_cast<V>(tail - lap) : tail;
+    }
+  };
+};
+
+// Every thread, with nothing to remember: for the specimens that keep no memory.
+struct every_thread {
+  static void forget() noexcept {}
+  static memory* mine() noexcept {
+    static memory unused;
+    return &unused;
+  }
 };
 
 // Real threads. A new ring may sit where an old one was: forget() starts a new generation.

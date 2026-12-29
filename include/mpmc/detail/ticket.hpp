@@ -156,12 +156,6 @@ inline constexpr std::size_t no_index = std::numeric_limits<std::size_t>::max();
 [[nodiscard]] constexpr word moved_tail(word tail, word head) noexcept {
   return head | (tail & closed_bit);
 }
-// Failed consumer tickets an empty ring allows before it answers `empty` without a write: stored
-// as the count left, so zero bytes are "known empty". 3C - 1 tickets, the paper's threshold.
-[[nodiscard]] constexpr std::int64_t full_budget(std::size_t capacity) noexcept {
-  return static_cast<std::int64_t>(3 * capacity);
-}
-
 // The seal walk's word: the cells below it are sealed, or all of them are, for good.
 inline constexpr word all_sealed = ~word{0};
 
@@ -175,7 +169,7 @@ static_assert(age(occupied(22, 15, 0), 6, 15) > 0);
 static_assert((occupied(6, 15, 3) & vacating(15)) == skipped(0, 6, 15));
 static_assert(is_unsafe(skipped(marked_unsafe(0, 15), 6, 15), 15));
 static_assert(overtaken(8, 6) && !overtaken(6, with_closed(6)) && caught_up(with_closed(8), 6));
-static_assert(!caught_up(10, 6) && moved_tail(with_closed(4), 8) == 9 && full_budget(4) == 12);
+static_assert(!caught_up(10, 6) && moved_tail(with_closed(4), 8) == 9);
 // Wrap: the last lap writes entries that lap 0 may write again.
 static_assert(age(occupied(last, 15, 1), last, 15) == 0 && age(occupied(last, 15, 1), 0, 15) < 0);
 static_assert(occupied(last, 15, 1) == 2 && overtaken(0, last) && caught_up(0, last));

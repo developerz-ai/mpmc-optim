@@ -2,7 +2,7 @@
 // Idea: Nikolaev, "A Scalable, Portable, and Memory-Efficient Lock-Free FIFO Queue", DISC 2019
 // (https://arxiv.org/abs/1908.04511). The code is ours. docs/idea/03-algorithms.md, variant C.
 //
-// A ring for C indices has 2C entries and three words: tail, head, budget. Counters only move
+// A ring for C indices has 2C entries and three words: tail, head, mode. Counters only move
 // forward, by fetch_add, and never wait: a ticket is a turn at one entry, not a claim on it.
 // Entry of ticket word w (encoding: ticket.hpp, namespace scq), age measured against w:
 //
@@ -29,10 +29,18 @@
 //
 // `empty` is exact, `full` does not exist: the caller never puts more than C indices in.
 //
-// Where this differs from the paper: the budget of failed consumer tickets (its "threshold") is
-// proof of `empty` there, under the assumption of at most C threads. Here any number of threads
-// take, and tickets can be left unfilled behind a close (scq_ring.hpp), so a spent budget is only
-// a reason to stop taking tickets and look (visible). `empty` has two proofs and no other:
+// Where this differs from the paper: its "threshold", a count of failed consumer tickets, is
+// proof of `empty` there, under the assumption of at most C threads, and lets every consumer of an
+// empty ring take 3C - 1 tickets after each put. Here any number of threads take, tickets can be
+// left unfilled behind a close (scq_ring.hpp), and a consumer that polls must not spend the entries
+// a slower producer is about to use. So there is no such count. A ring is in one of two modes:
+//   look     a consumer takes a ticket only after a sighting, a look that saw an index at or
+//            beyond the head, and a sighting is worth as many tickets as lead up to that index.
+//            All bytes zero is this mode. A look that saw two indices switches to
+//   tickets  a consumer takes a ticket at once, as the paper's does. The first ticket that
+//            finds nothing switches back.
+// The mode is a hint, written only when it changes: never by a ring that stays deep, never by one
+// that stays near empty. `empty` has two proofs and no other:
 //   after a failed ticket h, tail <= h + 1: every ticket ever handed to a producer has its consumer;
 //   in a look, head == h, then tail, then the entries of the tickets from h to the tail, then
 //   head == h again: at the tail load no index sat in an entry without a consumer on its way.
@@ -54,7 +62,6 @@ struct scq_index {
   using orders = typename Cfg::orders;
   using word = ticket::word;
   using counter = typename backend::template atomic<word>;
-  using budget_word = typename backend::template atomic<std::int64_t>;
   static constexpr unsigned line_bits = detail::line_bits(sizeof(counter));
 
   // One ring, as registers: a callback may write anywhere and must not make a loop reload these.
@@ -64,7 +71,7 @@ struct scq_index {
     std::size_t swap;  // layout.hpp swap_mask: consecutive tickets on different lines, or 0
     counter* tail;
     counter* head;
-    budget_word* budget;
+    counter* mode;  // look_first or tickets_first: a hint
 
     [[nodiscard]] counter& entry(word w) const noexcept {
       return entries[swap_low_bits(ticket::index(w, mask), swap, line_bits)];
@@ -98,60 +105,67 @@ struct scq_index {
     }
     return false;
   }
-  // After a put, and after a look that saw an index: tickets are worth taking again.
-  MPMC_ALWAYS_INLINE static void refill(const view& v) noexcept {
-    const std::int64_t full = scq::full_budget(v.capacity());
-    // budget_check, then budget_refill only when it changes something: a ring that is not near
-    // empty never writes this word.
-    if (v.budget->load(orders::budget_check) != full) {
-      v.budget->store(full, orders::budget_refill);
-    }
-  }
   // Never refuses: the caller holds `index`, so fewer than C are inside.
   static void put(const view& v, std::size_t index) noexcept {
     while (!put_at(v, ticket::without_closed(next_ticket(v)), index)) {
     }
-    refill(v);
   }
 
   // The oldest index, or scq::no_index when the ring was empty at some instant of this call.
   MPMC_ALWAYS_INLINE static std::size_t take(const view& v) noexcept {
-    // budget_check: a hint. A ring that looks empty is not asked for a ticket, only looked at.
-    if (v.budget->load(orders::budget_check) > 0) [[likely]] {
-      if (const std::size_t i = take_tickets(v); i != budget_spent) return i;
+    // mode_check: a hint. A ring that was deep is asked for a ticket at once.
+    if (v.mode->load(orders::mode_check) != look_first) [[likely]] {
+      const std::size_t i = take_tickets(v, 1);
+      return i < look_again ? i : take_after_miss(v, i);
     }
     return take_after_look(v);
   }
 
   // False only if the ring was empty at some instant of this call. Takes no ticket, writes nothing.
-  [[nodiscard]] static bool visible(const view& v) noexcept {
+  [[nodiscard]] static bool visible(const view& v) noexcept { return sighted(v).tickets != 0; }
+
+ private:
+  static constexpr word look_first = 0;
+  static constexpr word tickets_first = 1;
+  static constexpr std::size_t look_again = scq::no_index - 1;
+
+  // An index that the consumer of ticket `w` or of a later one will take. One lap covers every
+  // entry: an index for a ticket of a later lap shows as age > 0.
+  [[nodiscard]] static bool holds(const view& v, word w) noexcept {
+    const word e = v.entry(w).load(orders::look_entry);
+    return !scq::is_vacant(e, v.mask) && scq::age(e, w, v.mask) >= 0;
+  }
+
+  struct sighting {
+    std::size_t tickets;  // from the head to the first index seen, that one included. 0: none
+    bool deep;            // the entry after it held an index too
+  };
+  // The look. No tickets: the ring was empty at some instant of this call. Takes no ticket,
+  // writes nothing.
+  [[nodiscard]] static sighting sighted(const view& v) noexcept {
     for (;;) {
       // look_head, look_tail, look_entry: store-load against ticket_take and entry_publish.
       // With the wake side they are the handshake of a parking queue.
       const word h = v.head->load(orders::look_head);
       const word t = v.tail->load(orders::look_tail);
       const std::int64_t handed_out = ticket::pending(t, h);
-      if (handed_out <= 0) return false;
-      // One lap covers every entry. An index for a ticket of a later lap shows as age > 0.
+      if (handed_out <= 0) return {0, false};
       const auto n = static_cast<std::size_t>(
           std::min<std::int64_t>(handed_out, static_cast<std::int64_t>(2 * v.capacity())));
       for (std::size_t k = 0; k < n; ++k) {
-        const word w = ticket::advance(h, k);
-        const word e = v.entry(w).load(orders::look_entry);
-        if (!scq::is_vacant(e, v.mask) && scq::age(e, w, v.mask) >= 0) return true;
+        if (!holds(v, ticket::advance(h, k))) continue;
+        return {k + 1, k + 1 < n && holds(v, ticket::advance(h, k + 1))};
       }
       // Nothing was consumed during the look: an index in place at the tail load would have
       // been seen. The head only moves forward, so equal means unmoved.
-      if (v.head->load(orders::look_head) == h) return false;
+      if (v.head->load(orders::look_head) == h) return {0, false};
       backend::relax();
     }
   }
 
- private:
-  static constexpr std::size_t budget_spent = scq::no_index - 1;
-
-  // An index, scq::no_index (exact: the tail was caught up), or budget_spent, which proves nothing.
-  static std::size_t take_tickets(const view& v) noexcept {
+  // At most `allowed` tickets. An index, scq::no_index (exact: the tail was caught up), or
+  // look_again, which proves nothing.
+  static std::size_t take_tickets(const view& v, std::size_t allowed) noexcept {
     for (;;) {
       // ticket_take: each ticket word goes to one consumer.
       const word h = v.head->fetch_add(ticket::step, orders::ticket_take);
@@ -178,24 +192,35 @@ struct scq_index {
       word tail = v.tail->load(orders::tail_check);
       if (scq::caught_up(tail, h)) {
         catch_up(v, tail, ticket::advance(h, 1));
-        // budget_spend: one failed ticket.
-        v.budget->fetch_sub(1, orders::budget_spend);
         return scq::no_index;
       }
-      // budget_spend: the last failed ticket before the next look.
-      if (v.budget->fetch_sub(1, orders::budget_spend) <= 1) return budget_spent;
+      if (--allowed == 0) return look_again;
     }
   }
 
-  // Lock-free: a round of tickets follows a sighting of an index at or beyond the head. That
-  // index is consumed once the head has passed its ticket, by this thread or by another, which
-  // is a pop that completes; and a round is at most the budget plus the takers in flight.
+  // Lock-free: in look mode every ticket follows a sighting of an index at or beyond the head,
+  // and a sighting is worth no more tickets than bring the head past that index. Then it is its
+  // consumer's, a pop that completes, and no later look sees it. The switch to tickets follows
+  // an index that this call took, and a ticket that finds nothing switches back: between two
+  // completed pops, the tickets without a sighting are at most one for each taker in flight.
+  // So the tickets taken while no index is put and none is consumed are finite, and so are the
+  // tickets of producers that they spend.
   MPMC_COLD static std::size_t take_after_look(const view& v) noexcept {
     for (;;) {
-      if (!visible(v)) return scq::no_index;
-      refill(v);
-      if (const std::size_t i = take_tickets(v); i != budget_spent) return i;
+      const sighting seen = sighted(v);
+      if (seen.tickets == 0) return scq::no_index;
+      const std::size_t i = take_tickets(v, seen.tickets);
+      if (i == look_again) continue;
+      // mode_set: the ring held two indices a moment ago. Not when it was empty at this ticket.
+      if (seen.deep && i != scq::no_index) v.mode->store(tickets_first, orders::mode_set);
+      return i;
     }
+  }
+  // A ticket without a sighting found nothing: `i` is scq::no_index (exact) or look_again.
+  MPMC_COLD static std::size_t take_after_miss(const view& v, std::size_t i) noexcept {
+    // mode_set: the next takers look first.
+    v.mode->store(look_first, orders::mode_set);
+    return i == scq::no_index ? i : take_after_look(v);
   }
 
   // Consumers ran ahead of the tail: move it up to the head, or the next producers would spend one

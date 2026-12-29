@@ -35,15 +35,30 @@ TEST("scq_ring: push and pop, through full, empty and the lap") {
   });
 }
 
-// Capacity 1 has a budget of three failed tickets, capacity 2 of six: pops of an empty ring run it
-// down, pass the tail and drag it along, then look instead; the pushes behind them still arrive.
-TEST("scq_ring: a consumer that polls an empty ring, past its budget") {
+// Pops of an empty ring look and take no ticket; one that raced a push may pass the tail and
+// drag it along. The pushes behind them still arrive.
+TEST("scq_ring: a consumer that polls an empty ring") {
   prove_all<scq<>>({
       {1, {1}, {5}},
       {1, {2}, {3}},
       {1, {1}, {2, 2}},
       {2, {1}, {7}},
   });
+}
+
+// A ticket that finds nothing while the tail is ahead proves nothing, in either mode.
+TEST("scq_ring: never `empty` with an element inside, behind an unfilled ticket") {
+  prove("look mode, capacity 4", never_empty_program<scq<>>());
+  prove("tickets mode, capacity 2", tickets_mode_program<scq<>>());
+}
+
+// The first shapes again from tickets mode: pops of the empty ring take tickets, pass the tail
+// and drag it along, as every pop did before the ring had modes.
+TEST("scq_ring: two elements went through before, so tickets are taken at once") {
+  for (const shape& s :
+       {shape{2, {2}, {2}}, shape{2, {1}, {5}}, shape{2, {1, 1}, {2}}, shape{2, {1}, {2, 2}}}) {
+    prove(name_of(s) + ", tickets mode", ring_program<scq<>>(s, 2), with_scq_names(2));
+  }
 }
 
 TEST("scq_ring: compare-exchange that fails without a reason") {
@@ -66,7 +81,7 @@ TEST("scq_ring: pushes refused by the close do not hide an element behind their 
 }
 
 // Too many executions to visit: the first ones of the search, where the same programs failed on
-// a budget that was proof of `empty` (after 20 000 and 110 000), then random ones. Not a proof. tests/stress/matrix_scq_test.cpp has the same crowd on real threads.
+// a threshold that was proof of `empty` (after 20 000 and 110 000), then random ones. Not a proof. tests/stress/matrix_scq_test.cpp has the same crowd on real threads.
 template <class Body>
 void search_then_sample(const std::string& name, const Body& body, mc::options opts) {
   opts.max_runs = 300'000;
@@ -74,11 +89,11 @@ void search_then_sample(const std::string& name, const Body& body, mc::options o
   opts.max_runs = 0;
   sample(name + ", random", 50'000, body, opts);
 }
-TEST("scq_ring: more poppers than slots spend the budget after a push found it full") {
+TEST("scq_ring: more poppers than slots") {
   search_then_sample("capacity 1, three poppers", late_spenders_program<scq<>>(true, 3),
                      with_scq_names(1));
 }
-TEST("scq_ring: more pushers than slots spend the budget after a pop found it full") {
+TEST("scq_ring: more pushers than slots") {
   search_then_sample("capacity 1, three pushers", late_spenders_program<scq<>>(false, 3),
                      with_scq_names(1));
 }
