@@ -53,7 +53,8 @@ One topic per file. One owning doc per fact; everywhere else links to it. The qu
 
 | Doc | Owns |
 |---|---|
-| [19-benchmarking.md](19-benchmarking.md) | Method, workloads, statistics, fair comparison |
+| [19-benchmarking.md](19-benchmarking.md) | Method, workloads, statistics, fair comparison, hosted runners |
+| [../benchmarks.md](../benchmarks.md) | Measured results, losses first. The only file that holds them |
 | [20-profiling.md](20-profiling.md) | perf, perf c2c, top-down, llvm-mca, heap and latency tools |
 | [21-build-and-toolchain.md](21-build-and-toolchain.md) | CMake presets, flags, LTO, PGO, BOLT, CI matrix, packaging |
 

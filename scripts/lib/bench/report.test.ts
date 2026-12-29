@@ -7,56 +7,17 @@ import {
   type Sample,
   verdictInGroup,
 } from './analysis';
-import type { Cell } from './cells';
-import type { Machine } from './facts';
-import { quickPlan } from './matrix';
 import { bar, number, renderReport } from './report';
-import { contender, result } from './testing';
+import { CELL, contender, latencies, MACHINE, runs } from './testing';
 
-const CELL: Cell = quickPlan(8).cells[0] as Cell;
-const LATENCY: Cell = { ...CELL, workload: 'latency', load: 0.5 };
 const OURS = contender('mpmc', { source: 'include/mpmc' });
 const RIVAL = contender('rival');
-const MACHINE: Machine = {
-  cpu: 'Some CPU',
-  cpus: 8,
-  cores: 8,
-  l3Groups: 1,
-  numaNodes: 1,
-  caches: { l1d: 2 ** 15, l2: 2 ** 19, l3: 2 ** 23 },
-  virtualised: 'yes',
-  smt: 'off',
-  governor: 'performance',
-  kernel: '7.0.0',
-  thp: 'madvise',
-  clocksource: 'tsc',
-  compiler: 'GNU 16',
-  flags: '-O3',
-  commit: 'abc',
-  loadAverage: [0, 0, 0],
-};
-
-const runs = (who: Contender, millions: readonly number[], cell = CELL): Sample[] =>
-  millions.map((m) => ({
-    contender: who,
-    cell,
-    rate: null,
-    result: result({ ops_per_s: m * 1e6 }),
-  }));
-const latencies = (who: Contender, p99s: readonly (number | null)[]): Sample[] =>
-  p99s.map((p99) => ({
-    contender: who,
-    cell: LATENCY,
-    rate: 1e6,
-    result: result({
-      latency_ns: { samples: 1e6, p50: 100, p99, p999: null, p9999: null, max: 9000 },
-    }),
-  }));
 const FAST = [20, 21, 22, 23, 24];
 const SLOW = [10, 11, 12, 13, 14];
 const render = (samples: readonly Sample[], busy: string | null = null) => {
   const groups = groupSamples(samples);
   return renderReport({
+    date: '2026-12-29',
     machine: MACHINE,
     timing: { repetitions: 5, warmupMs: 1, durationMs: 1 },
     command: 'bun scripts/bench.ts --quick',
@@ -137,7 +98,8 @@ test('a busy machine and doubtful cells are called out', () => {
 });
 
 test('notes carry the real capacity, fairness and counters per operation', () => {
-  const samples = runs(OURS, FAST).map((s) => ({
+  const shared = { ...CELL, producers: 2, consumers: 2 };
+  const samples = runs(OURS, FAST, shared).map((s) => ({
     ...s,
     result: {
       ...s.result,

@@ -12,7 +12,14 @@ test('quick is the default', () => {
 });
 
 test('refuses what it does not understand', () => {
-  for (const argv of [['--fast'], ['extra'], ['--quick', '--full'], ['--filter', '['], ['--out']]) {
+  for (const argv of [
+    ['--retries', '0'],
+    ['--fast'],
+    ['extra'],
+    ['--quick', '--full'],
+    ['--filter', '['],
+    ['--out'],
+  ]) {
     expect(() => parseOptions(argv)).toThrow(ScriptError);
   }
 });

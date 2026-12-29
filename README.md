@@ -188,7 +188,7 @@ The shared library needs no C++ runtime installed, so anything that can call C c
 
 ## 🏎️ Benchmarks
 
-No numbers yet. Once measured, results go to `bench/results`, each with its machine, compiler and spread. To measure on yours: [`bench`](bench), and [how we measure](docs/idea/19-benchmarking.md).
+[Results](docs/benchmarks.md) against other queues on x86-64 and Arm, with machine, compiler and spread, and the cells we lose first. All of them come from machines with 4 CPUs: nothing is known yet about many cores. Anybody can repeat them: [`bench.yml`](.github/workflows/bench.yml) on GitHub's runners, or `bun scripts/bench.ts` on a quiet machine. [How we measure](docs/idea/19-benchmarking.md).
 
 ## 📚 Read on
 
