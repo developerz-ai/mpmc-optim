@@ -1,6 +1,8 @@
 # Reads the symbol tables of the two libraries. Expects HEADER, STATIC, SHARED, NM and, on ELF
 # systems, READELF.
 #   - The shared library exports the functions mpmc.h declares, and nothing else.
+#   - It never calls one of them through the dynamic linker, which in a process with two versions of
+#     the library may bind the call to the other one.
 #   - The static library defines the same functions, all hidden.
 #   - On Linux neither needs a C++ runtime library. On macOS that library is part of the system.
 cmake_minimum_required(VERSION 3.25)
@@ -64,6 +66,11 @@ if(READELF)
   endif()
   if(NOT dynamic MATCHES "SONAME[^\n]*\\[${SONAME}\\]")
     message(FATAL_ERROR "the soname is not ${SONAME}:\n${dynamic}")
+  endif()
+  read_output(relocations "${READELF}" -rW "${SHARED}")
+  if(relocations MATCHES "[^\n]* mpmc_[a-z_]+[^\n]*")
+    message(FATAL_ERROR "the shared library is bound to its own exports at load time, and maybe to "
+                        "those of another version of it: ${CMAKE_MATCH_0}")
   endif()
   read_output(symbols "${READELF}" -sW "${STATIC}")
   foreach(name IN LISTS declared)

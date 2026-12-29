@@ -188,6 +188,33 @@ static void sharded_fills_shard_by_shard(void) {
   mpmc_destroy(out);
 }
 
+/* What mpmc.h asks callers to rely on: consumer ends opened in a row have a shard of their own each, so
+ * mpmc_parts of them take from every shard, even while no shard runs empty. */
+static void as_many_consumer_ends_as_parts_cover_all_shards(void) {
+  enum { shards = 5 };
+  const mpmc_options options = kind_of(MPMC_KIND_SHARDED, 4, 8, shards);
+  mpmc_queue* queue = create(&options);
+  CHECK(mpmc_parts(queue) == shards);
+  mpmc_queue *in[shards], *out[shards];
+  for (uint64_t i = 0; i < shards; ++i) {
+    in[i] = open_producer(queue);
+    out[i] = open_consumer(queue);
+    CHECK(mpmc_push(in[i], &i) == MPMC_OK && mpmc_push(in[i], &i) == MPMC_OK);
+  }
+  unsigned seen = 0;
+  for (int i = 0; i < shards; ++i) {
+    uint64_t shard;
+    CHECK(mpmc_pop(out[i], &shard) == MPMC_OK && shard < shards);
+    seen |= 1u << shard;
+  }
+  CHECK(seen == (1u << shards) - 1);
+  for (int i = 0; i < shards; ++i) {
+    mpmc_destroy(in[i]);
+    mpmc_destroy(out[i]);
+  }
+  mpmc_destroy(queue);
+}
+
 static void sharded_needs_ends(void) {
   const mpmc_options options = kind_of(MPMC_KIND_SHARDED, 4, 8, 2);
   mpmc_queue* queue = create(&options);
@@ -244,6 +271,7 @@ int main(void) {
   elastic_bulk_calls_stay_in_a_segment();
   for (uint32_t flags = 0; flags < 4; ++flags) lock_free_holds_its_capacity(flags);
   sharded_fills_shard_by_shard();
+  as_many_consumer_ends_as_parts_cover_all_shards();
   sharded_needs_ends();
   the_library_picks_the_shards();
   return 0;

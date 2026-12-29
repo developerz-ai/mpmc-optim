@@ -21,9 +21,11 @@ class block {
 
   // `memory` is one of MPMC_MEMORY_*. Converts to false when the system refused.
   block(std::size_t bytes, std::uint32_t memory) noexcept {
-    if (memory == MPMC_MEMORY_LAZY) {
-      // calloc commits a large block lazily, and a small queue does not cost a mapping of its own.
-      // Not detail::zeroed_block: its operator new is a function of the C++ runtime library.
+    if (memory == MPMC_MEMORY_LAZY && bytes < mpmc::detail::lazy_threshold) {
+      // A small queue does not cost a mapping of its own. A large one gets one, whatever calloc would
+      // do: glibc maps large blocks too, but once such a block was freed it serves the next one from
+      // the heap and clears it, which commits every page. As detail::zeroed_block, whose operator new
+      // is a function of the C++ runtime library.
       heap_ = std::calloc(1, bytes + alignment);
       if (heap_ == nullptr) return;
       auto* const start = static_cast<std::byte*>(heap_);
@@ -34,7 +36,7 @@ class block {
       mapping_ = mpmc::detail::vm::map(
           bytes, alignment,
           {.pages = memory == MPMC_MEMORY_HUGE ? page_kind::explicit_huge : page_kind::base,
-           .prefault = prefault_kind::populate});
+           .prefault = memory == MPMC_MEMORY_LAZY ? prefault_kind::none : prefault_kind::populate});
       base_ = mapping_.base;
     }
   }

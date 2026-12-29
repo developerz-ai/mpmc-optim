@@ -1,0 +1,74 @@
+/* Two versions of the library in one process: two_versions_test <shared library>. The program is
+ * linked to one, here decoy.c, and loads the other the way ctypes, Bun and plugin hosts do. A function
+ * of the loaded library that calls another by its exported name lands in the first. */
+#include <dlfcn.h>
+#include <string.h>
+
+#include "support.h"
+
+#define FUNCTIONS(X)                                                                           \
+  X(mpmc_create)                                                                               \
+  X(mpmc_destroy) X(mpmc_open_producer) X(mpmc_open_consumer) X(mpmc_try_push) X(mpmc_try_pop) \
+      X(mpmc_push) X(mpmc_pop) X(mpmc_push_for) X(mpmc_pop_for) X(mpmc_try_push_n)             \
+          X(mpmc_try_pop_n) X(mpmc_close) X(mpmc_is_closed) X(mpmc_capacity) X(mpmc_parts)     \
+              X(mpmc_size_approx) X(mpmc_element_size) X(mpmc_status_string) X(mpmc_version)   \
+                  X(mpmc_abi_version)
+
+#define MEMBER(name) __typeof__(&name) name;
+static struct {
+  FUNCTIONS(MEMBER)
+} loaded;
+
+static void load(const char* path) {
+  void* const library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  if (library == NULL) fprintf(stderr, "%s\n", dlerror());
+  CHECK(library != NULL);
+#define LOAD(name)                                                   \
+  do {                                                               \
+    void* const address = dlsym(library, #name);                     \
+    CHECK(address != NULL && address != dlsym(RTLD_DEFAULT, #name)); \
+    memcpy(&loaded.name, &address, sizeof address);                  \
+  } while (0);
+  FUNCTIONS(LOAD)
+}
+
+static void every_function(uint32_t kind) {
+  const mpmc_options options = kind_of(kind, 4, 8, 2);
+  mpmc_queue *queue, *in, *out;
+  CHECK(loaded.mpmc_create(&options, &queue) == MPMC_OK);
+  CHECK(loaded.mpmc_open_producer(queue, &in) == MPMC_OK);
+  CHECK(loaded.mpmc_open_consumer(queue, &out) == MPMC_OK);
+  uint64_t item = 1, got = 0;
+  CHECK(loaded.mpmc_push(in, &item) == MPMC_OK && loaded.mpmc_size_approx(queue) == 1);
+  CHECK(loaded.mpmc_pop(out, &got) == MPMC_OK && got == 1);
+  item = 2;
+  CHECK(loaded.mpmc_try_push(in, &item) == MPMC_OK);
+  CHECK(loaded.mpmc_try_pop(out, &got) == MPMC_OK && got == 2);
+  item = 3;
+  CHECK(loaded.mpmc_push_for(in, &item, 1000) == MPMC_OK);
+  CHECK(loaded.mpmc_pop_for(out, &got, 1000) == MPMC_OK && got == 3);
+  CHECK(loaded.mpmc_pop_for(out, &got, 1000) == MPMC_TIMEOUT);
+  item = 4;
+  CHECK(loaded.mpmc_try_push_n(in, &item, 1) == 1);
+  CHECK(loaded.mpmc_try_pop_n(out, &got, 1) == 1 && got == 4);
+  CHECK(loaded.mpmc_try_pop_n(out, &got, 1) == -MPMC_EMPTY); /* it asks the single call why */
+  CHECK(loaded.mpmc_element_size(in) == 8);
+  CHECK(loaded.mpmc_capacity(in) == UINT64_C(4) * loaded.mpmc_parts(in));
+  CHECK(loaded.mpmc_close(in) == MPMC_OK && loaded.mpmc_is_closed(queue) == 1);
+  CHECK(loaded.mpmc_push(in, &item) == MPMC_CLOSED && loaded.mpmc_pop(out, &got) == MPMC_CLOSED);
+  CHECK(loaded.mpmc_try_push_n(in, &item, 1) == -MPMC_CLOSED);
+  loaded.mpmc_destroy(queue);
+  loaded.mpmc_destroy(in);
+  loaded.mpmc_destroy(out);
+}
+
+int main(int count, char** arguments) {
+  CHECK(count == 2);
+  CHECK(mpmc_abi_version() == 0); /* the decoy */
+  load(arguments[1]);
+  CHECK(loaded.mpmc_abi_version() == MPMC_ABI_VERSION);
+  CHECK(strcmp(loaded.mpmc_status_string(MPMC_OK), "ok") == 0);
+  CHECK(loaded.mpmc_version()[0] != '\0');
+  for (uint32_t kind = 0; kind < kinds; ++kind) every_function(kind);
+  return 0;
+}

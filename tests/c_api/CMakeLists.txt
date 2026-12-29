@@ -62,6 +62,23 @@ if(CMAKE_USE_PTHREADS_INIT)
   endforeach()
 endif()
 
+if(UNIX)
+  # The program is linked to a stand-in for another version of the library, whose functions abort, and
+  # loads the real one beside it.
+  add_library(c_api_decoy SHARED decoy.c)
+  add_executable(c_api_two_versions_test two_versions_test.c)
+  target_link_libraries(c_api_two_versions_test PRIVATE c_api_decoy ${CMAKE_DL_LIBS})
+  foreach(unit IN ITEMS c_api_decoy c_api_two_versions_test)
+    target_include_directories(${unit} PRIVATE "${PROJECT_SOURCE_DIR}/include")
+    set_target_properties(${unit} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    target_compile_options(${unit} PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+  endforeach()
+  target_compile_options(c_api_decoy PRIVATE -Wno-unused-parameter) # its functions only abort
+  add_test(NAME c_api_two_versions_test COMMAND c_api_two_versions_test
+                                                $<TARGET_FILE:mpmc_c_shared>)
+  set_tests_properties(c_api_two_versions_test PROPERTIES LABELS "c_api;consumer" TIMEOUT 60)
+endif()
+
 mpmc_add_test(c_api_cxx_test SOURCES cxx_test.cpp LABELS c_api unit)
 target_link_libraries(c_api_cxx_test PRIVATE mpmc::c)
 

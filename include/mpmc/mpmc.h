@@ -121,7 +121,8 @@ typedef int32_t mpmc_status;
  *             A stopped thread costs what it costs in a bounded queue.
  *     Memory  mpmc_create takes the address space of all segments, and on Windows their commit
  *             charge: a refusal is its MPMC_NO_MEMORY, and no push ever allocates. With
- *             MPMC_MEMORY_LAZY a large queue pays for the pages of a segment when it is first used.
+ *             MPMC_MEMORY_LAZY a queue of 1 MiB or more pays for the pages of a segment when it is
+ *             first used.
  *             They stay until mpmc_destroy: what the longest burst needed is not given back.
  *     FULL    No segment is free. A segment is used again once it is empty as a whole, so FULL can
  *             come from (parts - 1) * capacity + 1 elements on, and earlier while calls under way on
@@ -133,6 +134,10 @@ typedef int32_t mpmc_status;
  *     Ends    Every thread needs one, from mpmc_open_producer or mpmc_open_consumer. A push or a pop
  *             on the queue itself gives MPMC_INVALID.
  *     Order   Per producer end only. Between the elements of two ends there is none.
+ *     Cover   A consumer end has a shard of its own and looks elsewhere only when that is empty. An
+ *             element in a shard that is no popping end's own can therefore wait for ever, and so can
+ *             a push once that shard is full. Open at least mpmc_parts consumer ends (in turn, they
+ *             cover all shards) and keep every one of them popping.
  *     FULL    The shard of this producer end has no free slot. Others may be empty.
  *     EMPTY   Every shard was looked at once, and none had an element ready.
  *     Bulk    One call takes from one shard.
@@ -143,7 +148,7 @@ typedef int32_t mpmc_status;
 #define MPMC_KIND_SHARDED 3u
 
 /* mpmc_options.memory: when the queue's memory is committed. */
-#define MPMC_MEMORY_LAZY 0u     /* large queues: at first use, page by page, where the system can */
+#define MPMC_MEMORY_LAZY 0u /* from 1 MiB on: at first use, page by page, where the system can */
 #define MPMC_MEMORY_PREFAULT 1u /* inside mpmc_create: no push or pop takes a page fault */
 /* PREFAULT on 2 MiB pages where the system grants them. The smallest queue then costs 2 MiB. Both
  * commit every segment of an elastic queue. */
@@ -166,9 +171,10 @@ typedef struct mpmc_options {
   /* Since version 2: */
   uint32_t kind; /* MPMC_KIND_* */
   /* ELASTIC: the most segments, 1 to MPMC_PARTS_MAX. There is no default: it bounds the memory.
-   * SHARDED: the shards, 1 to MPMC_PARTS_MAX. Or 0 for one per group of CPUs that share a last-level
-   * cache, counting only CPUs the caller may run on; 1 where the system does not say, today everywhere
-   * but on Linux. mpmc_parts tells the number.
+   * SHARDED: the shards, 1 to MPMC_PARTS_MAX. Or 0, and the library picks: one per group of CPUs that
+   * share a last-level cache, counting only CPUs the calling thread may run on, and not more than the
+   * cgroup's CPU quota pays for, nor than 64. 1 where the system does not say, today everywhere but on
+   * Linux. Ask mpmc_parts for the number: it is also how many consumer ends the queue needs.
    * Other kinds: 0. */
   uint32_t parts;
 } mpmc_options;
@@ -197,8 +203,9 @@ MPMC_API void mpmc_destroy(mpmc_queue* queue);
  *   Lifetime  mpmc_destroy frees the end and closes nothing. The queue and its ends may be destroyed
  *             in any order: the memory goes with the last of them, so an end that is never destroyed
  *             is a leak of the whole queue.
- *   Shards    A producer end belongs to one shard for good, and the ends take the shards in turn. A
- *             consumer end takes from every shard, and looks at its own first.
+ *   Shards    The producer ends take the shards in turn, each one shard for good. So do the consumer
+ *             ends, but they take from the other shards too when their own is empty. A sharded queue
+ *             needs mpmc_parts of them, all popping: MPMC_KIND_BOUNDED says why.
  * Any thread, at any time, on a closed queue too. OK, INVALID or NO_MEMORY; on failure *end is
  * NULL. */
 MPMC_API mpmc_status mpmc_open_producer(mpmc_queue* queue, mpmc_queue** end);

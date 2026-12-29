@@ -242,6 +242,28 @@ TEST("topology: missing and malformed files give the fallback") {
   check_facts(deep.read(), {.cpus = 2, .quota_cpus = 0, .cache_groups = 1});
 }
 
+// The kernel's files end below one page. What fills the buffer may be cut off, so it counts for nothing.
+TEST("topology: a file is read up to one page, and not in part") {
+  const auto padded = [](std::string text, std::size_t size) {
+    text.resize(size, ' ');
+    return text;
+  };
+  const tree t("page");
+  t.machine(2, 2);
+  t.write("sys/devices/system/cpu/online", padded("0-3", 4095));
+  t.cache(2, 3, "3", "Unified", padded("2-3", 4095));
+  t.write("proc/self/cgroup", "7:cpu:/" + std::string(3000, 'v') + "\n0::/a\n");
+  t.write("sys/fs/cgroup/a/cpu.max", "100000 100000\n");
+  check_facts(t.read(), {.cpus = 4, .quota_cpus = 1, .cache_groups = 2});
+
+  t.cache(2, 3, "3", "Unified", padded("2-3", 4096));
+  MPMC_CHECK_EQ(t.read().cache_groups, 0);
+  t.write("proc/self/cgroup", padded("0::/a\n", 4096));
+  MPMC_CHECK_EQ(t.read().quota_cpus, 0);
+  t.write("sys/devices/system/cpu/online", padded("0-3", 4096));
+  MPMC_CHECK_EQ(t.read().cpus, 0);
+}
+
 TEST("topology: a container that hides sysfs, and a machine with one cache group") {
   const tree bare("no-cache-dirs");  // CPUs are listed, their cache directories are not
   bare.write("sys/devices/system/cpu/online", "0-7\n");

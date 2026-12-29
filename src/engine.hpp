@@ -118,25 +118,19 @@ static_assert(MPMC_WAIT_SLEEP == 0 && MPMC_WAIT_SPIN == 1);
 // compiled.
 template <std::size_t Size, std::size_t Above>
 struct engines_of {
-  using sleep = mpmc::policy::spin_then_park;
-  using spin = mpmc::policy::spin;
   template <class Sleeping, class Spinning>
   static constexpr entry entry_of{Size,
                                   {&engine_for<Sleeping>::table, &engine_for<Spinning>::table}};
-  template <class Wait>
-  using pair =
-      ring_kind<Size, Above, Wait, mpmc::policy::single_producer, mpmc::policy::single_consumer>;
-  template <class Wait>
-  using scq = ring_kind<Size, Above, Wait, mpmc::policy::lock_free>;
+  template <class Config>
+  using ring = ring_kind<Size, Above, Config>;
 
-  static constexpr entry bounded = entry_of<ring_kind<Size, Above, sleep>,  //
-                                            ring_kind<Size, Above, spin>>;
-  static constexpr entry one_to_one = entry_of<pair<sleep>, pair<spin>>;
-  static constexpr entry lock_free = entry_of<scq<sleep>, scq<spin>>;
-  static constexpr entry elastic = entry_of<elastic_kind<Size, Above, sleep>,  //
-                                            elastic_kind<Size, Above, spin>>;
-  static constexpr entry sharded = entry_of<sharded_kind<Size, Above, sleep>,  //
-                                            sharded_kind<Size, Above, spin>>;
+  static constexpr entry bounded = entry_of<ring<sleeping>, ring<spinning>>;
+  static constexpr entry one_to_one = entry_of<ring<sleeping_pair>, ring<spinning_pair>>;
+  static constexpr entry lock_free = entry_of<ring<sleeping_scq>, ring<spinning_scq>>;
+  static constexpr entry elastic =
+      entry_of<elastic_kind<Size, Above, sleeping>, elastic_kind<Size, Above, spinning>>;
+  static constexpr entry sharded =
+      entry_of<sharded_kind<Size, Above, sleeping>, sharded_kind<Size, Above, spinning>>;
 };
 
 // In a bounded queue an element above 8 bytes fills more than half of its slot.

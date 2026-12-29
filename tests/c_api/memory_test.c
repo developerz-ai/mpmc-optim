@@ -1,7 +1,10 @@
-/* When a queue takes its memory, on Linux: a segment pays for its pages when it is first used, and
- * nothing but mpmc_create and mpmc_open_* can be refused. mincore tells which pages exist. */
+/* What memory a queue takes and when, on Linux: a large lazy queue pays for its pages when they are
+ * first used, nothing but mpmc_create and mpmc_open_* can be refused, and mpmc_create gets by on a
+ * small stack. mincore tells which pages exist. */
 #define _DEFAULT_SOURCE
 #include <errno.h>
+#include <pthread.h>
+#include <stdbool.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
@@ -72,6 +75,22 @@ static void segments_are_paid_for_when_used(void) {
   CHECK(resident_pages(queue, all) == burst); /* and they stay */
   printf("pages: %zu created, %zu in steady use, %zu after a burst\n", created, steady, burst);
   mpmc_destroy(queue);
+}
+
+/* The first queue of a process is easy: glibc maps a block of this size. Once one was freed it takes
+ * the next from the heap instead, and calloc then clears all of it. */
+static void every_large_queue_is_lazy(void) {
+  enum { rings = 8, elements = 512, bytes = rings * elements * element };
+  for (int round = 0; round < 4; ++round) {
+    for (uint32_t kind = 0; kind < kinds; ++kind) {
+      const bool has_parts = kind == MPMC_KIND_ELASTIC || kind == MPMC_KIND_SHARDED;
+      const mpmc_options options =
+          kind_of(kind, has_parts ? elements : elements * rings, element, rings);
+      mpmc_queue* queue = create(&options);
+      CHECK(resident_pages(queue, bytes) < 16);
+      mpmc_destroy(queue);
+    }
+  }
 }
 
 /* Prefaulted: every page of every segment is there before the first push. */
@@ -150,8 +169,52 @@ static void nothing_is_allocated_after_create(void) {
   }
 }
 
+static void* create_and_use(void* argument) {
+  const mpmc_options* options = argument;
+  mpmc_queue* queue = create(options);
+  mpmc_queue* in = open_producer(queue);
+  mpmc_queue* out = open_consumer(queue);
+  static char item[element];
+  CHECK(mpmc_push(in, item) == MPMC_OK && mpmc_pop(out, item) == MPMC_OK);
+  CHECK(mpmc_pop_for(out, item, 1000 * 1000) == MPMC_TIMEOUT);
+  mpmc_destroy(in);
+  mpmc_destroy(out);
+  mpmc_destroy(queue);
+  return NULL;
+}
+
+/* Of a thread that runs create_and_use, its own descriptor and thread-local storage included. */
+static size_t stack_used(mpmc_options options) {
+  static _Alignas(64) unsigned char stack[1 << 20];
+  memset(stack, 0xa5, sizeof stack);
+  pthread_attr_t attributes;
+  pthread_t thread;
+  CHECK(pthread_attr_init(&attributes) == 0);
+  CHECK(pthread_attr_setstack(&attributes, stack, sizeof stack) == 0);
+  CHECK(pthread_create(&thread, &attributes, create_and_use, &options) == 0);
+  CHECK(pthread_join(thread, NULL) == 0);
+  CHECK(pthread_attr_destroy(&attributes) == 0);
+  size_t untouched = 0;
+  while (stack[untouched] == 0xa5) ++untouched;
+  return sizeof stack - untouched;
+}
+
+/* Threads with 64 KiB of stack exist. The library's choice of shards reads files, the largest user. */
+static void a_small_stack_is_enough(void) {
+  for (uint32_t kind = 0; kind < kinds; ++kind) {
+    const size_t stated = stack_used(kind_of(kind, 16, element, 2));
+    printf("kind %u: %zu bytes of stack\n", (unsigned)kind, stated);
+    CHECK(stated < 24 * 1024);
+  }
+  const size_t picked = stack_used(kind_of(MPMC_KIND_SHARDED, 16, element, 0));
+  printf("parts picked by the library: %zu bytes of stack\n", picked);
+  CHECK(picked < 24 * 1024);
+}
+
 int main(void) {
+  a_small_stack_is_enough();
   segments_are_paid_for_when_used();
+  every_large_queue_is_lazy();
   prefault_pays_for_all();
   nothing_is_allocated_after_create();
   return 0;

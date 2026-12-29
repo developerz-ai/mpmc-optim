@@ -59,6 +59,26 @@ mpmc_status open_end(mpmc_queue* queue, mpmc_queue** end, direction d) noexcept 
 const std::byte* bytes_of(const void* p) noexcept { return static_cast<const std::byte*>(p); }
 std::byte* bytes_of(void* p) noexcept { return static_cast<std::byte*>(p); }
 
+// Exported functions share code through functions like these and never call each other. In a process
+// that has two versions of this library, the dynamic linker may bind such a call to the other one.
+mpmc_status push_within(mpmc_queue* queue, const void* item, std::uint64_t timeout_ns) noexcept {
+  if (queue == nullptr || item == nullptr) [[unlikely]]
+    return MPMC_INVALID;
+  const mpmc_status first = queue->operations->try_push(queue, bytes_of(item));
+  if (first != MPMC_FULL) [[likely]]
+    return first;
+  return queue->operations->wait_to_push(queue, bytes_of(item), timeout_of(timeout_ns));
+}
+
+mpmc_status pop_within(mpmc_queue* queue, void* item, std::uint64_t timeout_ns) noexcept {
+  if (queue == nullptr || item == nullptr) [[unlikely]]
+    return MPMC_INVALID;
+  const mpmc_status first = queue->operations->try_pop(queue, bytes_of(item));
+  if (first != MPMC_EMPTY) [[likely]]
+    return first;
+  return queue->operations->wait_to_pop(queue, bytes_of(item), timeout_of(timeout_ns));
+}
+
 }  // namespace
 }  // namespace mpmc_c
 
@@ -118,29 +138,19 @@ mpmc_status mpmc_try_pop(mpmc_queue* queue, void* item) {
 }
 
 mpmc_status mpmc_push(mpmc_queue* queue, const void* item) {
-  return mpmc_push_for(queue, item, MPMC_FOREVER);
+  return push_within(queue, item, MPMC_FOREVER);
 }
 
 mpmc_status mpmc_pop(mpmc_queue* queue, void* item) {
-  return mpmc_pop_for(queue, item, MPMC_FOREVER);
+  return pop_within(queue, item, MPMC_FOREVER);
 }
 
 mpmc_status mpmc_push_for(mpmc_queue* queue, const void* item, uint64_t timeout_ns) {
-  if (queue == nullptr || item == nullptr) [[unlikely]]
-    return MPMC_INVALID;
-  const mpmc_status first = queue->operations->try_push(queue, bytes_of(item));
-  if (first != MPMC_FULL) [[likely]]
-    return first;
-  return queue->operations->wait_to_push(queue, bytes_of(item), timeout_of(timeout_ns));
+  return push_within(queue, item, timeout_ns);
 }
 
 mpmc_status mpmc_pop_for(mpmc_queue* queue, void* item, uint64_t timeout_ns) {
-  if (queue == nullptr || item == nullptr) [[unlikely]]
-    return MPMC_INVALID;
-  const mpmc_status first = queue->operations->try_pop(queue, bytes_of(item));
-  if (first != MPMC_EMPTY) [[likely]]
-    return first;
-  return queue->operations->wait_to_pop(queue, bytes_of(item), timeout_of(timeout_ns));
+  return pop_within(queue, item, timeout_ns);
 }
 
 int64_t mpmc_try_push_n(mpmc_queue* queue, const void* items, uint64_t count) {
