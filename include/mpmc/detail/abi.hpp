@@ -11,6 +11,13 @@
 
 #define MPMC_ABI_RELEASE v1_0_0
 
+// MPMC_VERSION, so that `#if MPMC_VERSION >= 1002000` works after any public include. CMake generates
+// the file from the git tag, and the single header starts with its text. Only the bare include/ of a
+// git checkout has none: there the macro is not defined, and -Wundef says so.
+#if !defined(MPMC_VERSION) && __has_include(<mpmc/version.hpp>)
+#include <mpmc/version.hpp>
+#endif
+
 // Without exceptions a constructor that fails ends the process: detail/raise.hpp.
 #if defined(__cpp_exceptions)
 #define MPMC_ABI_RAISE

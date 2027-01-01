@@ -87,9 +87,12 @@ export const trySingleHeader = (release: Release, compiler: string): Promise<Fin
       .map((n, i) => `-DEXPECT_VERSION_${['MAJOR', 'MINOR', 'PATCH'][i]}=${n}`);
     const include = `#include "${join(release.dir, SINGLE_HEADER)}"\n`;
     mkdirSync(join(dir, 'mpmc'));
-    // The program names project headers. Here each of them is the one file.
-    await Bun.write(join(dir, 'mpmc', 'queue.hpp'), include);
-    await Bun.write(join(dir, 'mpmc', 'version.hpp'), include);
+    await Bun.write(join(dir, 'mpmc', 'mpmc.hpp'), include);
+    // As if another version were installed: the one header knows its own.
+    await Bun.write(
+      join(dir, 'mpmc', 'version.hpp'),
+      '#error "not the version of the one header"\n',
+    );
     // A second translation unit: a function that is not inline fails the link.
     await Bun.write(join(dir, 'second.cpp'), include);
     const program = join(PROJECT, 'main.cpp');

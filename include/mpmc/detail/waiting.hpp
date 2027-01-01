@@ -44,13 +44,13 @@ struct no_limit {};
 // As long as `limit` says, or until a stop is requested.
 template <class Limit, class Token>
 struct stoppable {
-  const Limit& limit;
+  Limit limit;
   const Token& token;
 };
 
 // The limit of a call with its optional last argument, a stop token.
 template <class Limit>
-const Limit& limited(const Limit& limit) noexcept {
+Limit limited(const Limit& limit) noexcept {
   return limit;
 }
 template <class Limit, class Token>
@@ -134,8 +134,8 @@ std::optional<park_deadline> deadline_of(const stoppable<Limit, Token>& l) noexc
 
 // The same limit, its time already worked out.
 template <class Limit>
-const std::optional<park_deadline>& until_or_stopped(const std::optional<park_deadline>& until,
-                                                     const Limit&) noexcept {
+std::optional<park_deadline> until_or_stopped(const std::optional<park_deadline>& until,
+                                              const Limit&) noexcept {
   return until;
 }
 template <class Limit, class Token>

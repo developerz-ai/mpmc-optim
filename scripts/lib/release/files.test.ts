@@ -32,7 +32,7 @@ beforeEach(() => {
     'cmake/version.hpp.in',
     '#pragma once\n#define MPMC_VERSION_MINOR @PROJECT_VERSION_MINOR@\n',
   );
-  write('include/mpmc/mpmc.hpp', '#pragma once\n#include "version.hpp"\nint x;\n');
+  write('include/mpmc/mpmc.hpp', '#pragma once\nint x;\n');
   commit('feat: first');
   git('tag', '-a', 'v0.1.0', '-m', 'v0.1.0');
   write('a.txt', 'a');

@@ -74,11 +74,14 @@ export const tryPrebuilt = (
     return steps(asset, dir, [
       unpack(release, asset),
       ...cmakeBuild(PROJECT, build, [
-        ...[`-DVERSION=${release.version}`, `-DCMAKE_PREFIX_PATH=${folder}`],
+        ...[
+          '-DROUTE=find_package',
+          `-DVERSION=${release.version}`,
+          `-DCMAKE_PREFIX_PATH=${folder}`,
+        ],
         ...compilerOption('C', cCompiler(compiler)),
       ]),
-      [built(build, 'app')],
-      [built(build, 'app_shared')],
+      ...['app_c', 'app_c_static', 'app_c_shared'].map((program) => [built(build, program)]),
       await shell(dir, [`cd ${name}`, ...commands]),
       [join(folder, executable('app_shared'))],
       [join(folder, executable('app_static'))],

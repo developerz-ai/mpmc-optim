@@ -13,8 +13,7 @@
 #include <limits>
 #include <utility>
 
-#include <mpmc/topology.hpp>
-#include <mpmc/version.hpp>
+#include <mpmc/mpmc.hpp>
 
 #include "block.hpp"
 #include "engine.hpp"
@@ -79,26 +78,22 @@ mpmc_status pop_within(mpmc_queue* queue, void* item, std::uint64_t timeout_ns) 
   return queue->operations->wait_to_pop(queue, bytes_of(item), timeout_of(timeout_ns));
 }
 
-// The time a call has left, over several waits. The clock is not read before the first one.
+// What is left of a timeout that several waits share. It runs from the construction on.
 class time_left {
   using clock = mpmc::detail::park_clock;
-  std::uint64_t timeout_ns_;
-  clock::time_point end_{};
-  bool running_ = false;
+  std::chrono::nanoseconds whole_;
+  clock::time_point start_;
 
  public:
-  explicit time_left(std::uint64_t timeout_ns) noexcept : timeout_ns_(timeout_ns) {}
-  [[nodiscard]] std::chrono::nanoseconds now() noexcept {
-    const std::chrono::nanoseconds whole = timeout_of(timeout_ns_);
-    if (whole == std::chrono::nanoseconds::max()) return whole;
-    const auto at = clock::now();
-    if (!std::exchange(running_, true)) {
-      end_ = whole >= clock::time_point::max() - at ? clock::time_point::max() : at + whole;
-      return whole;
-    }
-    return std::max(std::chrono::nanoseconds::zero(),
-                    std::chrono::ceil<std::chrono::nanoseconds>(end_ - at));
+  explicit time_left(std::uint64_t timeout_ns) noexcept
+      : whole_(timeout_of(timeout_ns)), start_(for_ever() ? clock::time_point{} : clock::now()) {}
+  [[nodiscard]] std::chrono::nanoseconds now() const noexcept {
+    if (for_ever()) return whole_;
+    return std::max(std::chrono::nanoseconds::zero(), whole_ - (clock::now() - start_));
   }
+
+ private:
+  [[nodiscard]] bool for_ever() const noexcept { return whole_ == whole_.max(); }
 };
 
 // What the four calls with an array refuse. 0: go on.
@@ -110,16 +105,20 @@ std::size_t one_call(const mpmc_queue* queue, std::uint64_t count) noexcept {
   return static_cast<std::size_t>(std::min<std::uint64_t>(count, queue->capacity));
 }
 
-// Runs, and one element at a time while the queue is full: each wait ends with an element in.
+// Runs of elements, and one element at a time while the queue is full: each wait ends with one in.
+// Time limits the waiting only. After it, elements still go in for as long as there is room.
 std::int64_t push_all(mpmc_queue* queue, const void* items, std::uint64_t count,
                       std::uint64_t timeout_ns) noexcept {
   if (const std::int64_t wrong = wrong_array(queue, items, count); wrong != 0 || count == 0)
     return wrong;
   const std::byte* next = bytes_of(items);
+  std::int64_t moved = queue->operations->try_push_n(queue, next, one_call(queue, count));
+  // All in, or refused for good: without reading the clock.
+  if (moved > 0 ? static_cast<std::uint64_t>(moved) == count : moved != -MPMC_FULL) return moved;
+
+  const time_left left(timeout_ns);
   std::uint64_t done = 0;
-  time_left left(timeout_ns);
   for (;;) {
-    std::int64_t moved = queue->operations->try_push_n(queue, next, one_call(queue, count - done));
     if (moved == -MPMC_FULL) {
       const mpmc_status s = queue->operations->wait_to_push(queue, next, left.now());
       moved = s == MPMC_OK ? 1 : -s;
@@ -128,6 +127,7 @@ std::int64_t push_all(mpmc_queue* queue, const void* items, std::uint64_t count,
     done += static_cast<std::uint64_t>(moved);
     if (done == count) return static_cast<std::int64_t>(done);
     next += static_cast<std::size_t>(moved) * queue->element_size;
+    moved = queue->operations->try_push_n(queue, next, one_call(queue, count - done));
   }
 }
 
@@ -153,7 +153,7 @@ std::int64_t pop_some(mpmc_queue* queue, void* items, std::uint64_t count,
 
 using namespace mpmc_c;
 
-mpmc_status mpmc_create(const mpmc_options* options, mpmc_queue** queue) {
+mpmc_status mpmc_create(const mpmc_options* options, mpmc_queue** queue) noexcept {
   if (queue == nullptr) return MPMC_INVALID;
   *queue = nullptr;
   mpmc_options o;
@@ -178,7 +178,7 @@ mpmc_status mpmc_create(const mpmc_options* options, mpmc_queue** queue) {
   return MPMC_OK;
 }
 
-void mpmc_destroy(mpmc_queue* queue) {
+void mpmc_destroy(mpmc_queue* queue) noexcept {
   if (queue == nullptr) return;
   const keep_errno guard;
   whole_queue* const whole = queue->whole;
@@ -186,95 +186,99 @@ void mpmc_destroy(mpmc_queue* queue) {
   if (whole->holders.fetch_sub(1, holder_orders::leave) == 1) whole->operations->destroy(whole);
 }
 
-mpmc_status mpmc_open_producer(mpmc_queue* queue, mpmc_queue** end) {
+mpmc_status mpmc_open_producer(mpmc_queue* queue, mpmc_queue** end) noexcept {
   return open_end(queue, end, direction::push);
 }
 
-mpmc_status mpmc_open_consumer(mpmc_queue* queue, mpmc_queue** end) {
+mpmc_status mpmc_open_consumer(mpmc_queue* queue, mpmc_queue** end) noexcept {
   return open_end(queue, end, direction::pop);
 }
 
-mpmc_status mpmc_try_push(mpmc_queue* queue, const void* item) {
+mpmc_status mpmc_try_push(mpmc_queue* queue, const void* item) noexcept {
   if (queue == nullptr || item == nullptr) [[unlikely]]
     return MPMC_INVALID;
   return queue->operations->try_push(queue, bytes_of(item));
 }
 
-mpmc_status mpmc_try_pop(mpmc_queue* queue, void* item) {
+mpmc_status mpmc_try_pop(mpmc_queue* queue, void* item) noexcept {
   if (queue == nullptr || item == nullptr) [[unlikely]]
     return MPMC_INVALID;
   return queue->operations->try_pop(queue, bytes_of(item));
 }
 
-mpmc_status mpmc_push(mpmc_queue* queue, const void* item) {
+mpmc_status mpmc_push(mpmc_queue* queue, const void* item) noexcept {
   return push_within(queue, item, MPMC_FOREVER);
 }
 
-mpmc_status mpmc_pop(mpmc_queue* queue, void* item) {
+mpmc_status mpmc_pop(mpmc_queue* queue, void* item) noexcept {
   return pop_within(queue, item, MPMC_FOREVER);
 }
 
-mpmc_status mpmc_push_for(mpmc_queue* queue, const void* item, uint64_t timeout_ns) {
+mpmc_status mpmc_push_for(mpmc_queue* queue, const void* item, uint64_t timeout_ns) noexcept {
   return push_within(queue, item, timeout_ns);
 }
 
-mpmc_status mpmc_pop_for(mpmc_queue* queue, void* item, uint64_t timeout_ns) {
+mpmc_status mpmc_pop_for(mpmc_queue* queue, void* item, uint64_t timeout_ns) noexcept {
   return pop_within(queue, item, timeout_ns);
 }
 
-int64_t mpmc_try_push_n(mpmc_queue* queue, const void* items, uint64_t count) {
+int64_t mpmc_try_push_n(mpmc_queue* queue, const void* items, uint64_t count) noexcept {
   if (const std::int64_t wrong = wrong_array(queue, items, count); wrong != 0 || count == 0)
     return wrong;
   return queue->operations->try_push_n(queue, bytes_of(items), one_call(queue, count));
 }
 
-int64_t mpmc_try_pop_n(mpmc_queue* queue, void* items, uint64_t count) {
+int64_t mpmc_try_pop_n(mpmc_queue* queue, void* items, uint64_t count) noexcept {
   if (const std::int64_t wrong = wrong_array(queue, items, count); wrong != 0 || count == 0)
     return wrong;
   return queue->operations->try_pop_n(queue, bytes_of(items), one_call(queue, count));
 }
 
-int64_t mpmc_push_n(mpmc_queue* queue, const void* items, uint64_t count) {
+int64_t mpmc_push_n(mpmc_queue* queue, const void* items, uint64_t count) noexcept {
   return push_all(queue, items, count, MPMC_FOREVER);
 }
 
-int64_t mpmc_pop_n(mpmc_queue* queue, void* items, uint64_t count) {
+int64_t mpmc_pop_n(mpmc_queue* queue, void* items, uint64_t count) noexcept {
   return pop_some(queue, items, count, MPMC_FOREVER);
 }
 
-int64_t mpmc_push_n_for(mpmc_queue* queue, const void* items, uint64_t count, uint64_t timeout_ns) {
+int64_t mpmc_push_n_for(mpmc_queue* queue, const void* items, uint64_t count,
+                        uint64_t timeout_ns) noexcept {
   return push_all(queue, items, count, timeout_ns);
 }
 
-int64_t mpmc_pop_n_for(mpmc_queue* queue, void* items, uint64_t count, uint64_t timeout_ns) {
+int64_t mpmc_pop_n_for(mpmc_queue* queue, void* items, uint64_t count,
+                       uint64_t timeout_ns) noexcept {
   return pop_some(queue, items, count, timeout_ns);
 }
 
-mpmc_status mpmc_close(mpmc_queue* queue) {
+mpmc_status mpmc_close(mpmc_queue* queue) noexcept {
   if (queue == nullptr) return MPMC_INVALID;
   queue->whole->engine->close(*queue->whole);
   return MPMC_OK;
 }
 
-int32_t mpmc_is_closed(const mpmc_queue* queue) {
+int32_t mpmc_is_closed(const mpmc_queue* queue) noexcept {
   return queue != nullptr && queue->whole->engine->is_closed(*queue->whole) ? 1 : 0;
 }
 
-uint64_t mpmc_capacity(const mpmc_queue* queue) { return queue != nullptr ? queue->capacity : 0; }
+uint64_t mpmc_capacity(const mpmc_queue* queue) noexcept {
+  return queue != nullptr ? queue->capacity : 0;
+}
 
-uint64_t mpmc_size_approx(const mpmc_queue* queue) {
+uint64_t mpmc_size_approx(const mpmc_queue* queue) noexcept {
   return queue != nullptr ? queue->whole->engine->size_approx(*queue->whole) : 0;
 }
 
-uint32_t mpmc_parts(const mpmc_queue* queue) {
+uint32_t mpmc_parts(const mpmc_queue* queue) noexcept {
   return queue != nullptr ? static_cast<std::uint32_t>(queue->whole->parts) : 0;
 }
 
-uint32_t mpmc_element_size(const mpmc_queue* queue) {
+uint32_t mpmc_element_size(const mpmc_queue* queue) noexcept {
   return queue != nullptr ? static_cast<std::uint32_t>(queue->element_size) : 0;
 }
 
-const char* mpmc_status_string(mpmc_status status) {
+const char* mpmc_status_string(mpmc_status status) noexcept {
   switch (status) {
     case MPMC_OK: return "ok";
     case MPMC_FULL: return "full";
@@ -287,11 +291,14 @@ const char* mpmc_status_string(mpmc_status status) {
   }
 }
 
+#if !defined(MPMC_VERSION)
+#error "mpmc: no <mpmc/version.hpp> in the include path. CMake generates it, and a release has it"
+#endif
 #define MPMC_TEXT_OF(value) #value
 #define MPMC_TEXT(value) MPMC_TEXT_OF(value)
-const char* mpmc_version(void) {
+const char* mpmc_version(void) noexcept {
   return MPMC_TEXT(MPMC_VERSION_MAJOR) "." MPMC_TEXT(MPMC_VERSION_MINOR) "." MPMC_TEXT(
       MPMC_VERSION_PATCH);
 }
 
-uint32_t mpmc_abi_version(void) { return MPMC_ABI_VERSION; }
+uint32_t mpmc_abi_version(void) noexcept { return MPMC_ABI_VERSION; }

@@ -1,6 +1,5 @@
 // The smallest honest use: a dynamic and a static queue, single and bulk calls, close and drain.
-#include <mpmc/queue.hpp>
-#include <mpmc/version.hpp>
+#include <mpmc/mpmc.hpp>
 
 #include <array>
 #include <cstdio>
@@ -9,6 +8,8 @@
 static_assert(MPMC_VERSION_MAJOR == EXPECT_VERSION_MAJOR &&
               MPMC_VERSION_MINOR == EXPECT_VERSION_MINOR &&
               MPMC_VERSION_PATCH == EXPECT_VERSION_PATCH);
+static_assert(MPMC_VERSION ==
+              EXPECT_VERSION_MAJOR * 1000000 + EXPECT_VERSION_MINOR * 1000 + EXPECT_VERSION_PATCH);
 #endif
 
 namespace {

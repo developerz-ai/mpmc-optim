@@ -2,6 +2,10 @@
 #include <mpmc/elastic_queue.hpp>
 #include <mpmc/queue.hpp>
 
+#if !defined(MPMC_VERSION)
+#error "one public header is enough to know the version"
+#endif
+
 #include <chrono>
 #include <concepts>
 #include <iterator>

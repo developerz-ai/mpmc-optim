@@ -17,7 +17,8 @@ class MpmcConan(ConanFile):
     topics = ("queue", "mpmc", "concurrency", "multithreading", "header-only")
     package_type = "library"
     settings = "os", "arch", "compiler", "build_type"
-    # header_only=False adds the C library: mpmc::c, or mpmc::c_shared with shared=True.
+    # header_only=False adds the C library: mpmc::c_static, or mpmc::c_shared with shared=True. Either is
+    # mpmc::c too.
     options = {"header_only": [True, False], "shared": [True, False]}
     default_options = {"header_only": True, "shared": False}
     implements = ["auto_header_only", "auto_shared_fpic"]
@@ -51,6 +52,7 @@ class MpmcConan(ConanFile):
         CMake(self).install()
         # Conan writes its own CMake and pkg-config files.
         rmdir(self, os.path.join(self.package_folder, "lib", "cmake"))
+        rmdir(self, os.path.join(self.package_folder, "lib", "pkgconfig"))
         rmdir(self, os.path.join(self.package_folder, "share"))
         if self.options.header_only:
             return
@@ -68,6 +70,7 @@ class MpmcConan(ConanFile):
         self.cpp_info.set_property("cmake_target_name", "mpmc::all")
         headers = self.cpp_info.components["mpmc"]
         headers.set_property("cmake_target_name", "mpmc::mpmc")
+        headers.set_property("pkg_config_name", "mpmc")
         headers.bindirs = []
         headers.libdirs = []
         if self.settings.os == "Windows":
@@ -76,7 +79,9 @@ class MpmcConan(ConanFile):
             return
         shared = self.options.shared
         library = self.cpp_info.components["c"]
-        library.set_property("cmake_target_name", "mpmc::c_shared" if shared else "mpmc::c")
+        library.set_property("cmake_target_name", "mpmc::c_shared" if shared else "mpmc::c_static")
+        library.set_property("cmake_target_aliases", ["mpmc::c"])
+        library.set_property("pkg_config_name", "mpmc-c")
         library.libs = ["mpmc_static" if self.settings.os == "Windows" and not shared else "mpmc"]
         if self.settings.os == "Windows":
             library.system_libs = ["synchronization"]

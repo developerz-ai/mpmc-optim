@@ -37,7 +37,9 @@ Pitfalls:
 
 ## Version
 
-The newest `vX.Y.Z` git tag. [`cmake/MpmcVersion.cmake`](../../cmake/MpmcVersion.cmake) reads it (`git describe`, or the tag `git archive` wrote into `archive-version.txt`; else 0.0.0) and CMake generates `<mpmc/version.hpp>`.
+The newest `vX.Y.Z` git tag. [`cmake/MpmcVersion.cmake`](../../cmake/MpmcVersion.cmake) reads it (`git describe`, or the tag `git archive` wrote into `archive-version.txt`; else 0.0.0) and CMake generates `<mpmc/version.hpp>`. `<mpmc/mpmc.hpp>` includes it where it exists, for `#if MPMC_VERSION >= ...`. Only the bare `include/` of a checkout has none: the macro is undefined there.
+
+A commit after a release calls itself by that release: `v0.2.0-17-g...` is 0.2.0. Only the soname does not follow: [27](27-c-abi.md#abi-promise).
 
 ## PGO and BOLT pipeline
 
@@ -122,8 +124,16 @@ What NOT to enable: `-ffast-math`, `-march=native` in anything published, `-fno-
 
 ## Consumer packaging
 
-- `mpmc::mpmc`: `INTERFACE` target, `cxx_std_23`, `FILE_SET HEADERS`; links `synchronization` on Windows only. C libraries `mpmc::c`, `mpmc::c_shared`: [27-c-abi.md](27-c-abi.md).
-- Install: config package, `SameMinorVersion` before 1.0 and `SameMajorVersion` after; `ARCH_INDEPENDENT` when the C libraries are off; `mpmc.pc` for the headers ([`cmake/MpmcInstall.cmake`](../../cmake/MpmcInstall.cmake)).
+| CMake target | What | Package files |
+|---|---|---|
+| `mpmc::mpmc` | The headers: `INTERFACE`, `cxx_std_23`, `FILE_SET HEADERS`; links `synchronization` on Windows only | `mpmcTargets.cmake` |
+| `mpmc::c_static`, `mpmc::c_shared` | The C libraries ([27](27-c-abi.md)) | `mpmcCStaticTargets*.cmake`, `mpmcCSharedTargets*.cmake` |
+| `mpmc::c` | The static one, or the shared one where there is no static one | An alias in `mpmcConfig.cmake` |
+
+- One export set per library: a distribution may leave one out, or both, and `find_package(mpmc)` still works. `COMPONENTS c`, `c_static` or `c_shared` fails, with a reason, where the library is missing. Who ships what: [`packaging/`](../../packaging/README.md#distributions).
+- Versions: `SameMajorVersion`. `ARCH_INDEPENDENT` when the C libraries are off.
+- pkg-config: `mpmc` for the headers, in `share`; `mpmc-c` for C programs, in `lib`, with the system libraries of a static link under `Libs.private` ([`cmake/MpmcInstall.cmake`](../../cmake/MpmcInstall.cmake)).
+- An installed tree can be moved: the consumer tests move it before they use it.
 - When not top-level, no tests, benchmarks, examples or C libraries are built.
 - Also shipped: single-header amalgamation, vcpkg overlay port and Conan recipe ([`packaging/`](../../packaging)).
 - Prebuilt C library: `mpmc-c-<platform>.tar.gz` holds the install tree, `LICENSE` and a `README.txt` for people without CMake. The rehearsal and the release run the commands in that file ([`usage.ts`](../../scripts/lib/release/usage.ts)).

@@ -1,0 +1,11 @@
+prefix=${pcfiledir}/@pc_prefix@
+includedir=@pc_includedir@
+libdir=@pc_libdir@
+
+Name: mpmc-c
+Description: Multi-producer multi-consumer queues for C and every language that can call it
+URL: @PROJECT_HOMEPAGE_URL@
+Version: @PROJECT_VERSION@
+Cflags: -I${includedir}
+Libs: -L${libdir} -lmpmc
+Libs.private: @pc_libs_private@

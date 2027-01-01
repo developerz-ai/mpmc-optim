@@ -1,5 +1,42 @@
-/* The shared library exports the C functions and nothing else. */
-{
-  global: mpmc_*;
-  local: *;
+/* What the shared library exports on Linux: the functions of mpmc.h, each under the version that added
+ * it. A program asks for "mpmc_push, MPMC_1.0" and the dynamic linker refuses a library without it
+ * when the program starts, not at the first call.
+ *
+ * A node is for good once it is released: programs name it. Never rename one, never move a function.
+ * What 1.1 adds goes into a node of its own at the end, which names the one before it:
+ *
+ *   MPMC_1.1 {
+ *     mpmc_new_function;
+ *   } MPMC_1.0;
+ *
+ * tests/c_api/symbols.cmake compares the names with mpmc.h. */
+MPMC_1.0 {
+  global:
+    mpmc_abi_version;
+    mpmc_capacity;
+    mpmc_close;
+    mpmc_create;
+    mpmc_destroy;
+    mpmc_element_size;
+    mpmc_is_closed;
+    mpmc_open_consumer;
+    mpmc_open_producer;
+    mpmc_parts;
+    mpmc_pop;
+    mpmc_pop_for;
+    mpmc_pop_n;
+    mpmc_pop_n_for;
+    mpmc_push;
+    mpmc_push_for;
+    mpmc_push_n;
+    mpmc_push_n_for;
+    mpmc_size_approx;
+    mpmc_status_string;
+    mpmc_try_pop;
+    mpmc_try_pop_n;
+    mpmc_try_push;
+    mpmc_try_push_n;
+    mpmc_version;
+  local:
+    *;
 };

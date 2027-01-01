@@ -71,12 +71,16 @@ static const struct {
   mpmc_status (*open_producer)(mpmc_queue*, mpmc_queue**);
   mpmc_status (*open_consumer)(mpmc_queue*, mpmc_queue**);
   uint32_t (*parts)(const mpmc_queue*);
+  int64_t (*push_n)(mpmc_queue*, const void*, uint64_t);
+  int64_t (*pop_n)(mpmc_queue*, void*, uint64_t);
+  int64_t (*push_n_for)(mpmc_queue*, const void*, uint64_t, uint64_t);
+  int64_t (*pop_n_for)(mpmc_queue*, void*, uint64_t, uint64_t);
 } functions = {
     mpmc_create,        mpmc_destroy,   mpmc_try_push,    mpmc_try_pop,       mpmc_push,
     mpmc_pop,           mpmc_push_for,  mpmc_pop_for,     mpmc_try_push_n,    mpmc_try_pop_n,
     mpmc_close,         mpmc_is_closed, mpmc_capacity,    mpmc_size_approx,   mpmc_element_size,
     mpmc_status_string, mpmc_version,   mpmc_abi_version, mpmc_open_producer, mpmc_open_consumer,
-    mpmc_parts,
+    mpmc_parts,         mpmc_push_n,    mpmc_pop_n,       mpmc_push_n_for,    mpmc_pop_n_for,
 };
 
 int main(void) {

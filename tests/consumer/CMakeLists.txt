@@ -1,12 +1,16 @@
 # One test per documented way to consume the library. Each builds cxx/ or c/ from scratch, in its own
 # directory under the build tree, with flags stricter than most users have.
-set(routes add_subdirectory fetch_content find_package git_archive)
+set(routes add_subdirectory fetch_content find_package git_archive raw_include)
 find_program(MPMC_PKG_CONFIG pkg-config)
 if(MPMC_PKG_CONFIG)
   list(APPEND routes pkg_config)
 endif()
 if(TARGET mpmc::c)
-  list(APPEND routes find_package_c)
+  list(APPEND routes add_subdirectory_c find_package_c find_package_without_static
+       find_package_without_shared find_package_without_c)
+  if(MPMC_PKG_CONFIG)
+    list(APPEND routes pkg_config_c)
+  endif()
 endif()
 
 foreach(route IN LISTS routes)

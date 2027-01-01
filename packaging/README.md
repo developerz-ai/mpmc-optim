@@ -34,13 +34,25 @@ conan create mpmc-conan --build=missing --settings=compiler.cppstd=23
 conan create mpmc-conan --build=missing --settings=compiler.cppstd=23 --options='mpmc/*:header_only=False'
 ```
 
-- `header_only=False` adds the C library as `mpmc::c`, or as `mpmc::c_shared` with `shared=True`. The default package is the same for every compiler and platform.
+- `header_only=False` adds the C library as `mpmc::c_static`, or as `mpmc::c_shared` with `shared=True`; `mpmc::c` is the one that is there. The default package is the same for every compiler and platform.
 - `mpmc::mpmc` is the headers in every variant.
 - ConanCenter also wants a `recipes/mpmc/config.yml` that lists the version.
 
 ## Meson, and everything else
 
-Meson finds an installed copy through pkg-config: `dependency('mpmc')`. There is no wrap: Meson would build the CMake project as the top one, tests included.
+Meson finds an installed copy through pkg-config: `dependency('mpmc')` for the C++ headers, `dependency('mpmc-c')` for the C library. There is no wrap: Meson would build the CMake project as the top one, tests included.
+
+## Distributions
+
+Build once with `-DMPMC_BUILD_C_API=ON -DMPMC_BUILD_TESTS=OFF -DMPMC_BUILD_EXAMPLES=OFF`, then split or leave out as your policy says. `find_package(mpmc)` works with what is there; `COMPONENTS c`, `c_static` or `c_shared` fails where the library is missing.
+
+| Package | Files |
+|---|---|
+| Runtime | `libmpmc.so.1`, `libmpmc.so.<version>` |
+| Development | `include/mpmc`, `mpmcConfig*.cmake`, `mpmcTargets.cmake`, `mpmc.pc`, `mpmc-c.pc`, `libmpmc.so`, `mpmcCSharedTargets*.cmake` |
+| Static library, or none | `libmpmc.a`, `mpmcCStaticTargets*.cmake` |
+
+A library and its `Targets*.cmake` files go together: CMake refuses the package when it finds only the second.
 
 ## Check a change
 
