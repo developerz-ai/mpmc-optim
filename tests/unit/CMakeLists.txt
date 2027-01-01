@@ -4,7 +4,7 @@ target_link_libraries(mpmc_unit_matrix PUBLIC mpmc::mpmc mpmc_test_support PRIVA
 
 mpmc_add_test(mpmc_unit
   SOURCES matrix_test.cpp api_test.cpp queue_test.cpp bulk_test.cpp payload_test.cpp
-          capacity_test.cpp layout_test.cpp ring_test.cpp scq_ring_test.cpp
+          capacity_test.cpp layout_test.cpp ring_test.cpp scq_ring_test.cpp failed_poll_test.cpp
   LABELS unit)
 # Compares against a std::deque; shares its interpreter with the fuzz target.
 mpmc_add_test(mpmc_unit_model SOURCES model_test.cpp LABELS unit)
@@ -62,6 +62,7 @@ endif()
 mpmc_add_test(mpmc_unit_elastic SOURCES elastic_queue_test.cpp LABELS unit)
 mpmc_add_test(mpmc_unit_elastic_threads SOURCES elastic_threads_test.cpp LABELS unit stress
               PROCESSORS 4 TIMEOUT 300)
-mpmc_add_test(mpmc_unit_elastic_cost SOURCES elastic_cost_test.cpp LABELS unit)
+mpmc_add_test(mpmc_unit_elastic_cost SOURCES elastic_cost_test.cpp elastic_refusal_test.cpp
+              LABELS unit)
 mpmc_add_test(mpmc_unit_elastic_limit SOURCES elastic_limit_test.cpp LABELS unit stress
               PROCESSORS 4 TIMEOUT 300)

@@ -21,13 +21,14 @@ function(mpmc_add_model_test name)
 endfunction()
 
 # The checker. What it says about the library is worth as much as these.
-mpmc_add_model_test(model_litmus SOURCES litmus_test.cpp LABELS model)
+mpmc_add_model_test(model_litmus SOURCES litmus_test.cpp limits_test.cpp LABELS model)
 mpmc_add_model_test(model_detection SOURCES detection_test.cpp LABELS model)
 mpmc_add_model_test(model_differential SOURCES differential_test.cpp LABELS model TIMEOUT 300)
 
 # The library.
 mpmc_add_model_test(model_ring SOURCES ring_test.cpp LABELS model TIMEOUT 600)
 mpmc_add_model_test(model_queue SOURCES queue_test.cpp LABELS model TIMEOUT 600)
+mpmc_add_model_test(model_close SOURCES close_test.cpp LABELS model TIMEOUT 600)
 
 mpmc_add_model_test(model_mutation SOURCES mutation_test.cpp LABELS mutation TIMEOUT 300)
 target_compile_definitions(model_mutation
@@ -49,5 +50,8 @@ mpmc_add_model_test(model_elastic_mutation SOURCES elastic_mutation_test.cpp LAB
                     TIMEOUT 900)
 # The same with segments and directory buckets that threads create.
 mpmc_add_model_test(model_elastic_create SOURCES elastic_create_test.cpp LABELS model TIMEOUT 900)
+# The shipped orders against seq_cst everywhere. MPMC_MODEL_ALL=1 runs every program.
+mpmc_add_model_test(model_elastic_differential SOURCES elastic_differential_test.cpp LABELS model
+                    TIMEOUT 3600)
 mpmc_add_model_test(model_elastic_create_mutation SOURCES elastic_create_mutation_test.cpp
                     LABELS mutation TIMEOUT 300)

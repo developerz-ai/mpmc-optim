@@ -96,6 +96,20 @@ function readCommit(): string {
   return `${git('rev-parse', '--short=12', 'HEAD')}${dirty ? ' with uncommitted changes' : ''}`;
 }
 
+/**
+ * The model a reader can look up. Arm's /proc/cpuinfo has numbers where x86 has a name: lscpu knows
+ * the names, and a core too new for it keeps its numbers.
+ */
+export function cpuName(cpuinfo: string, lscpu: string): string {
+  const field = (name: string) => new RegExp(`^${name}\\s*:\\s*(.+)$`, 'm').exec(cpuinfo)?.[1];
+  const names = [...lscpu.matchAll(/^\s*Model name:\s*(\w.*)$/gm)].map((match) => match[1]);
+  const numbers = [process.arch, field('CPU implementer'), field('CPU part')].filter(Boolean);
+  return field('model name') ?? (names.join(' + ') || numbers.join(' '));
+}
+
+const readLscpu = () =>
+  Bun.which('lscpu') ? run(['lscpu'], { cwd: REPO_ROOT, env: { LC_ALL: 'C' } }) : '';
+
 export const readLoadAverage = () => loadavg().map((v) => Math.round(v * 100) / 100);
 
 export function readMachine(
@@ -104,11 +118,10 @@ export function readMachine(
   loadAverage: readonly number[],
 ): Machine {
   const cpuinfo = readFileSync('/proc/cpuinfo', 'utf8');
-  const field = (name: string) => new RegExp(`^${name}\\s*:\\s*(.+)$`, 'm').exec(cpuinfo)?.[1];
-  const flags = field('flags')?.split(' ');
+  const flags = /^flags\s*:\s*(.+)$/m.exec(cpuinfo)?.[1]?.split(' ');
   const nodes = '/sys/devices/system/node';
   return {
-    cpu: field('model name') ?? process.arch,
+    cpu: cpuName(cpuinfo, readLscpu()),
     cpus: topology.length,
     cores: new Set(topology.map((c) => c.core)).size,
     l3Groups: new Set(topology.map((c) => c.l3)).size,

@@ -1,5 +1,6 @@
 // The shipped rings under the checker: I1 to I4, I6 and the close contract, every execution of each
 // program. All start one lap before the 64-bit wrap.
+#include <concepts>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -32,7 +33,8 @@ std::string name_of(const shape& s) {
 template <class Ring>
 void prove_all(const std::vector<shape>& shapes) {
   for (const shape& s : shapes) {
-    if (!prove(name_of(s), ring_program<Ring>(s), with_names(s.capacity))) return;
+    const bool has_hint = !std::same_as<Ring, spsc>;
+    if (!prove(name_of(s), ring_program<Ring>(s), with_names(s.capacity, has_hint))) return;
   }
 }
 

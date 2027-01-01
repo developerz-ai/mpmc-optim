@@ -50,6 +50,16 @@ TEST("elastic, made by threads: a growth that allocates against pops and walks o
   prove_all<creating<policy::no_wait, policy::single_producer>>({{1, 3, 1, "u", {"uu", "ooo"}}});
 }
 
+template <class Cfg>
+void prove_room() {
+  prove_all<Cfg>(spare_then_last_claim);
+  prove_all<Cfg>({spare_then_last_slot, drained_then_last_spare, spare_then_last_index});
+}
+TEST("elastic, made by threads: room at every moment is found") {
+  prove_room<plain>();
+  prove_room<parking>();
+}
+
 // In the last program a push does the walk. It has too many executions to visit all of them (not
 // done after 15 minutes), so it is sampled. With a relaxed link_walk fewer than 5000 runs find the
 // race, at each of three seeds.

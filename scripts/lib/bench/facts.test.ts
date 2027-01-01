@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { homedir, hostname, userInfo } from 'node:os';
 import { REPO_ROOT } from '../paths';
 import {
+  cpuName,
   loadBetween,
   parseCpuList,
   parseCpuTime,
@@ -45,6 +46,19 @@ test('compiler flags lose their paths', () => {
   expect(withoutPaths(`-I${REPO_ROOT}/include -L${homedir()}/lib`)).toBe(
     '-I<repo>/include -L<home>/lib',
   );
+});
+
+test('names the CPU, on Arm too', () => {
+  const arm = 'processor\t: 0\nCPU implementer\t: 0x41\nCPU part\t: 0xd49\n';
+  const lscpu = 'BIOS Model name:  virt-9.0\n  Model name:   Neoverse-N2\n    Model:  0\n';
+  expect(cpuName('model name\t: AMD EPYC 9V74 80-Core Processor\n', '')).toBe(
+    'AMD EPYC 9V74 80-Core Processor',
+  );
+  expect(cpuName(arm, lscpu)).toBe('Neoverse-N2');
+  // lscpu prints a dash for a core that is newer than its table.
+  for (const unknown of ['', 'Model name:   -\n']) {
+    expect(cpuName(arm, unknown)).toBe(`${process.arch} 0x41 0xd49`);
+  }
 });
 
 test.if(process.platform === 'linux')('machine facts name no host, user or path', () => {

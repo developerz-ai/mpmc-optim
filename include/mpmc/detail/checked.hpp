@@ -9,7 +9,7 @@
 #include "config.hpp"
 #include "side.hpp"
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 [[noreturn]] MPMC_COLD inline void misuse(const char* what) noexcept {
   std::fputs(what, stderr);
@@ -107,4 +107,4 @@ class role_checks<Cfg, true> {
   word busy_[2]{};
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

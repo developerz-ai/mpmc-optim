@@ -13,6 +13,15 @@ import {
   SINGLE_HEADER,
   sourceTarball,
 } from './assets';
+import {
+  built,
+  cmakeBuild,
+  compilerOption,
+  executable,
+  MSVC,
+  MSVC_FLAGS,
+  shell,
+} from './toolchain';
 
 /** The consumer tests' project: one definition of "it works for a user". */
 const PROJECT = join(REPO_ROOT, 'tests', 'consumer', 'cxx');
@@ -27,6 +36,11 @@ export type Release = {
   readonly source: string;
 };
 type Step = readonly string[];
+
+/** CMake's tar, because what `tar` is on Windows depends on PATH. */
+export const unpack = (release: Release, asset: string): Step => [
+  ...['cmake', '-E', 'tar', 'xzf', join(release.dir, asset)],
+];
 
 export const inTemporary = async <T>(body: (dir: string) => Promise<T>): Promise<T> => {
   const dir = mkdtempSync(join(tmpdir(), 'mpmc-try-'));
@@ -68,7 +82,9 @@ export function checkSums(dir: string): Finding[] {
 /** Compiles the header alone, then links and runs a program that includes it twice. */
 export const trySingleHeader = (release: Release, compiler: string): Promise<Finding[]> =>
   inTemporary(async (dir) => {
-    const [major, minor, patch] = release.version.split('.');
+    const expect = release.version
+      .split('.')
+      .map((n, i) => `-DEXPECT_VERSION_${['MAJOR', 'MINOR', 'PATCH'][i]}=${n}`);
     const include = `#include "${join(release.dir, SINGLE_HEADER)}"\n`;
     mkdirSync(join(dir, 'mpmc'));
     // The program names project headers. Here each of them is the one file.
@@ -76,30 +92,33 @@ export const trySingleHeader = (release: Release, compiler: string): Promise<Fin
     await Bun.write(join(dir, 'mpmc', 'version.hpp'), include);
     // A second translation unit: a function that is not inline fails the link.
     await Bun.write(join(dir, 'second.cpp'), include);
-    return steps(SINGLE_HEADER, dir, [
-      [compiler, ...STRICT_FLAGS, '-fsyntax-only', 'second.cpp'],
-      [
-        ...[compiler, ...STRICT_FLAGS, '-O2', '-pthread', '-I.', '-o', 'app'],
-        `-DEXPECT_VERSION_MAJOR=${major}`,
-        `-DEXPECT_VERSION_MINOR=${minor}`,
-        `-DEXPECT_VERSION_PATCH=${patch}`,
-        ...[join(PROJECT, 'main.cpp'), 'second.cpp'],
-      ],
-      [join(dir, 'app')],
-    ]);
+    const program = join(PROJECT, 'main.cpp');
+    const compile =
+      compiler === MSVC
+        ? [
+            await shell(dir, [
+              `cl ${MSVC_FLAGS} /I. ${expect.join(' ')} "${program}" second.cpp /Fe:app.exe`,
+            ]),
+          ]
+        : [
+            [compiler, ...STRICT_FLAGS, '-fsyntax-only', 'second.cpp'],
+            [
+              ...[compiler, ...STRICT_FLAGS, '-O2', '-pthread', '-I.', '-o', 'app'],
+              ...[...expect, program, 'second.cpp'],
+            ],
+          ];
+    return steps(SINGLE_HEADER, dir, [...compile, [join(dir, executable('app'))]]);
   });
 
 /** What the FetchContent lines in the README do. */
 export const trySources = (release: Release, compiler: string): Promise<Finding[]> =>
   inTemporary((dir) =>
     steps(sourceTarball(release.version), dir, [
-      [
-        ...['cmake', '-S', PROJECT, '-B', dir, '-G', 'Ninja', '-DROUTE=tarball'],
-        ...[`-DMPMC_SOURCE=${release.source}`, `-DVERSION=${release.version}`],
-        ...[`-DCMAKE_CXX_COMPILER=${compiler}`, '-DCMAKE_BUILD_TYPE=Release'],
-      ],
-      ['cmake', '--build', dir],
-      [join(dir, 'app')],
+      ...cmakeBuild(PROJECT, dir, [
+        ...['-DROUTE=tarball', `-DMPMC_SOURCE=${release.source}`, `-DVERSION=${release.version}`],
+        ...compilerOption('CXX', compiler),
+      ]),
+      [built(dir, 'app')],
     ]),
   );
 

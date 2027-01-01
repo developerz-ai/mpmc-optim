@@ -9,8 +9,8 @@
 | You need | Use | Order | The price |
 |---|---|---|---|
 | A bounded queue. Start here | `mpmc::queue<T>` | FIFO | A thread suspended mid-operation can hold up the others |
-| A suspended thread must not stop the rest | `mpmc::queue<T, mpmc::policy::lock_free>` | FIFO | 6 + 4 shared atomic read-modify-writes per push + pop, against 1 + 1 |
-| Room for bursts without reserving it up front | `mpmc::elastic_queue<T>` | FIFO | Growing allocates; no segment is freed before the queue is destroyed |
+| A suspended thread must not stop the rest | `mpmc::queue<T, mpmc::policy::lock_free>` | FIFO | 6 + 4 shared atomic read-modify-writes per push + pop, against 1 + 1: far slower than `queue` where [measured](docs/benchmarks.md#every-queue) |
+| Room for bursts without reserving it up front | `mpmc::elastic_queue<T>` | FIFO | Growing allocates; no segment is freed before the queue is destroyed; slower than `queue` one element at a time where [measured](docs/benchmarks.md#every-queue) |
 | Less contention on one head and tail | `mpmc::sharded_queue<T>` | Per producer handle only | `full` is per shard; with one shard it is pointless |
 
 `#include <mpmc/mpmc.hpp>` brings all of them. They share their operation names, but not every meaning: [which queue, in detail](docs/idea/04-api.md#which-queue).
@@ -93,7 +93,7 @@ int main() {
 
 ## 📦 Install
 
-Needs C++23. CI builds with GCC 14 and 15, Clang 20 and 22 and Apple Clang, on x86-64 and Arm. Windows is not supported yet. While the version is 0.x, a minor release may change the API.
+Needs C++23. CI builds with GCC 14 and 15, Clang 20 and 22 and Apple Clang, on x86-64 and Arm, and with Visual C++ 19.52 (Visual Studio 2026) on x86-64. On Windows the tests run but the model checker and the simulator do not: [what runs there](docs/idea/17-testing-and-verification.md#windows). While the version is 0.x, a minor release may change the API.
 
 **One header**
 
@@ -103,17 +103,19 @@ curl -fL --create-dirs -o include/mpmc/mpmc.hpp \
 c++ -std=c++23 -pthread -Iinclude main.cpp
 ```
 
+With Visual C++ the last line is `cl /std:c++latest /EHsc /Iinclude main.cpp`.
+
 **CMake.** Each [release](https://github.com/developerz-ai/mpmc-optim/releases) repeats these lines with its own version.
 
 ```cmake
 include(FetchContent)
 FetchContent_Declare(mpmc
-  URL https://github.com/developerz-ai/mpmc-optim/releases/download/v0.2.0/mpmc-0.2.0.tar.gz)
+  URL https://github.com/developerz-ai/mpmc-optim/releases/download/v0.3.0/mpmc-0.3.0.tar.gz)
 FetchContent_MakeAvailable(mpmc)
 target_link_libraries(app PRIVATE mpmc::mpmc)
 ```
 
-With [CPM](https://github.com/cpm-cmake/CPM.cmake) the first four lines are `CPMAddPackage("gh:developerz-ai/mpmc-optim@0.2.0")`. After an install, `find_package(mpmc CONFIG REQUIRED)` works, and `mpmc` for pkg-config and Meson.
+With [CPM](https://github.com/cpm-cmake/CPM.cmake) the first four lines are `CPMAddPackage("gh:developerz-ai/mpmc-optim@0.3.0")`. After an install, `find_package(mpmc CONFIG REQUIRED)` works, and `mpmc` for pkg-config and Meson.
 
 **vcpkg**, then `find_package(mpmc CONFIG REQUIRED)`
 
@@ -142,7 +144,7 @@ Compile-time choices, in any order: `mpmc::queue<job, mpmc::policy::park, mpmc::
 | Exactly one producing or one consuming thread | `single_producer`, `single_consumer` |
 | The slots inside the queue object | `static_capacity<1024>` |
 | Neighbouring slots that never share a cache line | `padded` |
-| Mostly large batches | `contiguous` |
+| Elements of up to 24 bytes, consecutive ones on different cache lines. Measure it against the default | `compact` |
 | Even a small queue to take memory only as it fills. From 1 MiB on, every queue does | `lazy_memory` |
 | Page faults paid at construction, not by push and pop | `prefaulted_memory`, `huge_pages` |
 | Misuse caught at run time: roles, handles, re-entry | `checked` |
@@ -152,7 +154,7 @@ A second thread on a `single_` side is undefined behaviour, and `checked` is how
 
 ## 🔌 C and other languages
 
-The default `queue` behind a C11 header, for elements of up to 1024 bytes. The lock-free, elastic and sharded queues are C++ only.
+Every queue behind one C11 header, for elements of up to 1024 bytes. `options.kind` picks bounded (the default), lock-free, elastic or sharded, and `options.parts` the segments or shards. A sharded queue is used through one end per thread, `mpmc_open_producer` and `mpmc_open_consumer`: [kinds](docs/idea/27-c-abi.md#kinds).
 
 ```c
 #include <mpmc/mpmc.h>
@@ -173,9 +175,9 @@ int main(void) {
 }
 ```
 
-Take a prebuilt `mpmc-c-<platform>.tar.gz` from the release, or compile the one source file in `mpmc-c-amalgamated.tar.gz`. In CMake, link `mpmc::c` or `mpmc::c_shared`. FetchContent builds them after `set(MPMC_BUILD_C_API ON)`.
+Take a prebuilt `mpmc-c-<platform>.tar.gz` from the release (Linux x64 and arm64, macOS arm64, Windows x64; its `README.txt` has the compiler commands), or compile the one source file in `mpmc-c-amalgamated.tar.gz`. In CMake, link `mpmc::c` or `mpmc::c_shared`. FetchContent builds them after `set(MPMC_BUILD_C_API ON)`.
 
-The library needs no C++ runtime, so anything that can call C can load it. There are [short programs](examples/ffi) in C, Python, TypeScript (Bun) and Rust, and untested ones in Go and Zig. The contract is in [`mpmc.h`](include/mpmc/mpmc.h).
+The shared library needs no C++ runtime installed, so anything that can call C can load it. There are [short programs](examples/ffi) in C, Python, TypeScript (Bun) and Rust, and untested ones in Go and Zig. The contract is in [`mpmc.h`](include/mpmc/mpmc.h).
 
 ## 🛡️ Why believe it
 
@@ -186,7 +188,7 @@ The library needs no C++ runtime, so anything that can call C can load it. There
 
 ## 🏎️ Benchmarks
 
-No numbers yet. Once measured, results go to `bench/results`, each with its machine, compiler and spread. To measure on yours: [`bench`](bench), and [how we measure](docs/idea/19-benchmarking.md).
+[Results](docs/benchmarks.md) against other queues on x86-64 and Arm, with machine, compiler and spread, and the cells we lose first. All of them come from machines with 4 CPUs: nothing is known yet about many cores. Anybody can repeat them: [`bench.yml`](.github/workflows/bench.yml) on GitHub's runners, or `bun scripts/bench.ts` on a quiet machine. [How we measure](docs/idea/19-benchmarking.md).
 
 ## 📚 Read on
 

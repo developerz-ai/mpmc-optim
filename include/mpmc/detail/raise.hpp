@@ -8,7 +8,7 @@
 
 #include "config.hpp"
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 // Two names for two behaviours: the linker keeps one of two inline functions that share a name,
 // so `raise` built with exceptions and `raise` built without must not share one.
@@ -47,4 +47,4 @@ template <class Error>
 }
 
 }  // namespace throwing or aborting
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

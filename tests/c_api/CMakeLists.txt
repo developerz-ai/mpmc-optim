@@ -25,8 +25,18 @@ endfunction()
 c_api_test(c_api_abi_test SOURCE abi_test.c LABEL unit)
 c_api_test(c_api_options_test SOURCE options_test.c LABEL unit)
 c_api_test(c_api_queue_test SOURCE queue_test.c LABEL unit)
+c_api_test(c_api_kinds_test SOURCE kinds_test.c LABEL unit)
+c_api_test(c_api_ends_test SOURCE ends_test.c LABEL unit)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+  # Counts pages and takes the address space away. A sanitizer needs both for itself, and so does
+  # Valgrind, which runs the unit label.
+  c_api_test(c_api_memory_test SOURCE memory_test.c LABEL memory)
+endif()
 if(CMAKE_USE_PTHREADS_INIT)
   c_api_test(c_api_threads_test SOURCE threads_test.c LABEL stress PROCESSORS 4)
+  if(NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize=thread") # it holds a signal back until the next call
+    c_api_test(c_api_progress_test SOURCE progress_test.c LABEL stress PROCESSORS 2)
+  endif()
 endif()
 
 # The C library comes first on the link line, so that its symbols win where names collide.
@@ -50,6 +60,23 @@ if(CMAKE_USE_PTHREADS_INIT)
     target_compile_definitions(${unit} PRIVATE MPMC_PARK_PORTABLE)
     target_compile_options(${unit} PRIVATE $<IF:$<BOOL:${MSVC}>,/Od,-O0>)
   endforeach()
+endif()
+
+if(UNIX)
+  # The program is linked to a stand-in for another version of the library, whose functions abort, and
+  # loads the real one beside it.
+  add_library(c_api_decoy SHARED decoy.c)
+  add_executable(c_api_two_versions_test two_versions_test.c)
+  target_link_libraries(c_api_two_versions_test PRIVATE c_api_decoy ${CMAKE_DL_LIBS})
+  foreach(unit IN ITEMS c_api_decoy c_api_two_versions_test)
+    target_include_directories(${unit} PRIVATE "${PROJECT_SOURCE_DIR}/include")
+    set_target_properties(${unit} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    target_compile_options(${unit} PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+  endforeach()
+  target_compile_options(c_api_decoy PRIVATE -Wno-unused-parameter) # its functions only abort
+  add_test(NAME c_api_two_versions_test COMMAND c_api_two_versions_test
+                                                $<TARGET_FILE:mpmc_c_shared>)
+  set_tests_properties(c_api_two_versions_test PROPERTIES LABELS "c_api;consumer" TIMEOUT 60)
 endif()
 
 mpmc_add_test(c_api_cxx_test SOURCES cxx_test.cpp LABELS c_api unit)

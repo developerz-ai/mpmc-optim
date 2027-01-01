@@ -17,6 +17,8 @@ Your job is to break it. You edit `tests/`, never `include/`.
 
 ## Rules
 - Model harness: 2 to 3 threads, capacity 1 or 2, 1 to 2 operations each, tickets near the wrap. Bigger does not finish.
+- Line mutants too: delete or change each new step in a copy of `include/` in your own folder, and run the shipped tests at their shipped counts. A test that stays green guards nothing.
+- A specimen broken on purpose is sound in all it is not meant to break, and its budget catches it with a large margin.
 - A surviving mutant is a missing test or an order stronger than needed. Say which, with the argument.
 - A sampled run is evidence, not proof. Report seeds and executions explored.
 - Suspect the harness first when TSan and the model checker disagree.

@@ -33,7 +33,7 @@
 #include "storage.hpp"
 #include "ticket.hpp"
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 template <element T, class Cfg>
 class spsc_ring {
@@ -266,4 +266,4 @@ class spsc_ring {
   block_of<consumer_side> consumer_;
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

@@ -13,7 +13,7 @@
 #include <cstdint>
 #include <limits>
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 // Test seam: a ring that starts this many laps before the 64-bit wrap.
 struct first_lap {
@@ -45,6 +45,7 @@ inline constexpr std::size_t max_capacity =
 [[nodiscard]] constexpr word advance(word w, std::size_t n) noexcept {
   return w + step * word{n};  // wraps: tickets are modular
 }
+[[nodiscard]] constexpr word previous(word w) noexcept { return w - step; }  // wraps as well
 
 [[nodiscard]] constexpr std::size_t index(word w, word lap_mask) noexcept {
   return static_cast<std::size_t>((w & lap_mask) >> 1);
@@ -92,7 +93,7 @@ static_assert(drained(with_closed(22), 22) && !drained(22, 22) && !drained(with_
 // Wrap: the last ticket of the last lap releases its slot into lap 0; distances keep their sign.
 inline constexpr word last = word{0} - step;
 static_assert(origin({1}, 8) == word{0} - 16 && origin({0}, 8) == 0);
-static_assert(index(last, lap_mask(8)) == 7 && advance(last, 1) == 0);
+static_assert(index(last, lap_mask(8)) == 7 && advance(last, 1) == 0 && previous(0) == last);
 static_assert(seq_empty(last, lap_mask(8)) == origin({1}, 8));
 static_assert(seq_released(last, lap_mask(8)) == 0);
 static_assert(distance(seq_empty(0, lap_mask(8)), seq_full(last, lap_mask(8))) > 0);
@@ -156,12 +157,6 @@ inline constexpr std::size_t no_index = std::numeric_limits<std::size_t>::max();
 [[nodiscard]] constexpr word moved_tail(word tail, word head) noexcept {
   return head | (tail & closed_bit);
 }
-// Failed consumer tickets an empty ring allows before it answers `empty` without a write: stored
-// as the count left, so zero bytes are "known empty". 3C - 1 tickets, the paper's threshold.
-[[nodiscard]] constexpr std::int64_t full_budget(std::size_t capacity) noexcept {
-  return static_cast<std::int64_t>(3 * capacity);
-}
-
 // The seal walk's word: the cells below it are sealed, or all of them are, for good.
 inline constexpr word all_sealed = ~word{0};
 
@@ -175,7 +170,7 @@ static_assert(age(occupied(22, 15, 0), 6, 15) > 0);
 static_assert((occupied(6, 15, 3) & vacating(15)) == skipped(0, 6, 15));
 static_assert(is_unsafe(skipped(marked_unsafe(0, 15), 6, 15), 15));
 static_assert(overtaken(8, 6) && !overtaken(6, with_closed(6)) && caught_up(with_closed(8), 6));
-static_assert(!caught_up(10, 6) && moved_tail(with_closed(4), 8) == 9 && full_budget(4) == 12);
+static_assert(!caught_up(10, 6) && moved_tail(with_closed(4), 8) == 9);
 // Wrap: the last lap writes entries that lap 0 may write again.
 static_assert(age(occupied(last, 15, 1), last, 15) == 0 && age(occupied(last, 15, 1), 0, 15) < 0);
 static_assert(occupied(last, 15, 1) == 2 && overtaken(0, last) && caught_up(0, last));
@@ -183,4 +178,4 @@ static_assert(occupied(last, 15, 1) == 2 && overtaken(0, last) && caught_up(0, l
 }  // namespace scq
 }  // namespace ticket
 namespace scq = ticket::scq;
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

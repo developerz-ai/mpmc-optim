@@ -27,24 +27,49 @@ enum class elastic_member : std::uint8_t {
   guard,
   tail_observe,
   head_observe,
+  tail_claim,
+  tail_lost,
+  head_claim,
   tenure_publish,
   single_claim,
   owned,
+  spare_observe,
   link_publish,
   link_walk,
   index_claim,
+  index_observe,
   create_claim,
+  create_claim_acquire,
   create_return,
   create_look,
   directory_entry,
   directory_install,
   directory_adopt,
 };
-inline constexpr std::array<std::string_view, 18> elastic_member_names{
-    "chain_publish",   "chain_load",        "chain_retry",    "guard",         "tail_observe",
-    "head_observe",    "tenure_publish",    "single_claim",   "owned",         "link_publish",
-    "link_walk",       "index_claim",       "create_claim",   "create_return", "create_look",
-    "directory_entry", "directory_install", "directory_adopt"};
+inline constexpr std::array<std::string_view, 24> elastic_member_names{"chain_publish",
+                                                                       "chain_load",
+                                                                       "chain_retry",
+                                                                       "guard",
+                                                                       "tail_observe",
+                                                                       "head_observe",
+                                                                       "tail_claim",
+                                                                       "tail_lost",
+                                                                       "head_claim",
+                                                                       "tenure_publish",
+                                                                       "single_claim",
+                                                                       "owned",
+                                                                       "spare_observe",
+                                                                       "link_publish",
+                                                                       "link_walk",
+                                                                       "index_claim",
+                                                                       "index_observe",
+                                                                       "create_claim",
+                                                                       "create_claim, acquire",
+                                                                       "create_return",
+                                                                       "create_look",
+                                                                       "directory_entry",
+                                                                       "directory_install",
+                                                                       "directory_adopt"};
 
 template <elastic_member M>
 struct weakened_elastic {
@@ -54,6 +79,10 @@ struct weakened_elastic {
     static constexpr order load(elastic_member m, order o) { return m == M ? weaker_load(o) : o; }
     static constexpr order store(elastic_member m, order o) { return m == M ? weaker_store(o) : o; }
     static constexpr order rmw(elastic_member m, order o) { return m == M ? weaker_rmw(o) : o; }
+    // An RMW that needs its release half, and has acquire for its failure or for another edge.
+    static constexpr order release_half(elastic_member m, order o) {
+      return m == M ? order::acquire : o;
+    }
 
     static constexpr order chain_publish = rmw(elastic_member::chain_publish, base::chain_publish);
     static constexpr order chain_load = load(elastic_member::chain_load, base::chain_load);
@@ -61,16 +90,25 @@ struct weakened_elastic {
     static constexpr order guard = load(elastic_member::guard, base::guard);
     static constexpr order tail_observe = load(elastic_member::tail_observe, base::tail_observe);
     static constexpr order head_observe = load(elastic_member::head_observe, base::head_observe);
+    static constexpr order tail_claim = release_half(elastic_member::tail_claim, base::tail_claim);
+    static constexpr order tail_lost = load(elastic_member::tail_lost, base::tail_lost);
+    static constexpr order head_claim = load(elastic_member::head_claim, base::head_claim);
     static constexpr order tenure_publish =
         store(elastic_member::tenure_publish, base::tenure_publish);
     static constexpr order single_claim = store(elastic_member::single_claim, base::single_claim);
-    static constexpr order create_claim = rmw(elastic_member::create_claim, base::create_claim);
+    static constexpr order create_claim =
+        M == elastic_member::create_claim_acquire
+            ? order::release
+            : release_half(elastic_member::create_claim, base::create_claim);
     static constexpr order create_return = rmw(elastic_member::create_return, base::create_return);
     static constexpr order create_look = load(elastic_member::create_look, base::create_look);
     static constexpr order link_publish = store(elastic_member::link_publish, base::link_publish);
     static constexpr order link_walk = load(elastic_member::link_walk, base::link_walk);
     static constexpr order owned = load(elastic_member::owned, base::owned);
-    static constexpr order index_claim = rmw(elastic_member::index_claim, base::index_claim);
+    static constexpr order spare_observe = load(elastic_member::spare_observe, base::spare_observe);
+    static constexpr order index_claim =
+        release_half(elastic_member::index_claim, base::index_claim);
+    static constexpr order index_observe = load(elastic_member::index_observe, base::index_observe);
     static constexpr order directory_entry =
         load(elastic_member::directory_entry, base::directory_entry);
     static constexpr order directory_install =
@@ -91,10 +129,13 @@ struct weakened_elastic {
            a::chain_retry != b::chain_retry || a::guard != b::guard ||
            a::tail_observe != b::tail_observe || a::head_observe != b::head_observe ||
            a::tenure_publish != b::tenure_publish || a::owned != b::owned ||
+           a::tail_claim != b::tail_claim || a::tail_lost != b::tail_lost ||
+           a::head_claim != b::head_claim || a::spare_observe != b::spare_observe ||
            a::single_claim != b::single_claim || a::create_claim != b::create_claim ||
            a::create_return != b::create_return || a::create_look != b::create_look ||
            a::link_publish != b::link_publish || a::link_walk != b::link_walk ||
-           a::index_claim != b::index_claim || a::directory_entry != b::directory_entry ||
+           a::index_claim != b::index_claim || a::index_observe != b::index_observe ||
+           a::directory_entry != b::directory_entry ||
            a::directory_install != b::directory_install || a::directory_adopt != b::directory_adopt;
   }();
 };
@@ -131,7 +172,7 @@ struct broken_segment {
 
 }  // namespace mc_test
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 template <class Cfg>
   requires requires { Cfg::orders::silent_room; }
@@ -229,4 +270,4 @@ class segment<T, Cfg> : public segment<T, mc_test::model_config<typename Cfg::wa
   }
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

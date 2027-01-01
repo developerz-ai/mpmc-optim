@@ -1,5 +1,5 @@
-// Where things sit: one destructive-size block per writer group, the slot type, and the map from a
-// ticket word to an array index.
+// Where things sit: one destructive-size block per writer group, the slot type, the map from a
+// ticket word to an array index, and the view of the slots that both make.
 #pragma once
 
 #include <algorithm>
@@ -12,7 +12,7 @@
 #include "config.hpp"
 #include "ticket.hpp"
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 // T alone on whole destructive-size blocks: nothing written by another thread shares a line, or an
 // adjacent-line pair, with it. A T aligned beyond a block keeps its own alignment.
@@ -151,4 +151,25 @@ class index_map<policy::compact, policy::dynamic_capacity, SlotSize> {
   }
 };
 
-}  // namespace mpmc::inline v1::detail
+// The slots of a ring as one operation sees them. A copy of the read-mostly block, made once per
+// operation and kept in registers: a callback may write anywhere, and must not make the loop reload
+// the slot pointer or the masks.
+template <class Slot, class Map, class Orders>
+struct slot_view {
+  Slot* slots;
+  MPMC_NO_UNIQUE_ADDRESS Map map;
+
+  [[nodiscard]] ticket::word lap_mask() const noexcept { return map.lap_mask(); }
+  [[nodiscard]] Slot& slot(ticket::word w) const noexcept { return slots[map(w)]; }
+  [[nodiscard]] std::int64_t distance_to_empty(ticket::word w) const noexcept {
+    // push_observe: pairs with pop_release, so the last lap's destroy happens-before the build.
+    return ticket::distance(slot(w).seq.load(Orders::push_observe),
+                            ticket::seq_empty(w, lap_mask()));
+  }
+  [[nodiscard]] std::int64_t distance_to_full(ticket::word h) const noexcept {
+    // pop_observe: pairs with push_publish, so the element's construction happens-before take.
+    return ticket::distance(slot(h).seq.load(Orders::pop_observe), ticket::seq_full(h, lap_mask()));
+  }
+};
+
+}  // namespace mpmc::inline v2::detail

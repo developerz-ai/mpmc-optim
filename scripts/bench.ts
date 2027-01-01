@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-/** Measure the queue against competitors or a baseline: [--quick | --full | --selftest] [--filter regex] [--baseline ref] [--out dir] [--dry-run]. */
+/** Measure the queue against competitors or a baseline: [--quick | --full | --selftest] [--filter regex] [--baseline ref] [--retries n] [--out dir] [--dry-run]. */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -70,7 +70,8 @@ async function measureAndReport(session: Session): Promise<number> {
     return 0;
   }
 
-  const busy = await requireQuiet(cpus.length, options.allowBusy, log);
+  const busy = await requireQuiet(cpus.length, options, log);
+  const date = new Date().toISOString().slice(0, 10);
   const before = readCpuTime();
   let tenths = 0;
   const samples = runPlan(jobs, plan.timing, cpus, (done, total) => {
@@ -85,6 +86,7 @@ async function measureAndReport(session: Session): Promise<number> {
   const headlines = baseline ? againstBaseline(groups) : againstCompetitors(groups);
   const used = new Map(all.map(({ contender: { subject } }) => [subject.name, subject]));
   const input = {
+    date,
     machine,
     timing: plan.timing,
     command: commandOf(options),
@@ -115,7 +117,7 @@ await runScript(async (argv) => {
   const cpus = pinOrder(topology);
   // Before the build as well: nobody wants to learn this after it.
   if (!options.dryRun && !options.selftest) {
-    await requireQuiet(cpus.length, options.allowBusy, log);
+    await requireQuiet(cpus.length, options, log);
   }
 
   log('building');

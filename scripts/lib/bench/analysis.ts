@@ -67,6 +67,10 @@ export function metricsOf(cell: Cell): readonly [Metric, ...Metric[]] {
   }
 }
 
+/** A loss in the median hides behind a noisy p99, so a comparison of latencies judges both. */
+export const comparedMetrics = (cell: Cell): readonly Metric[] =>
+  metricsOf(cell).filter(({ label }, i) => i === 0 || /^p(50|99) /.test(label));
+
 /** All repetitions of one contender in one cell. */
 export type Row = {
   readonly contender: Contender;
@@ -82,6 +86,8 @@ export type Group = {
   readonly cell: Cell;
   readonly role: Role;
   readonly rate: number | null;
+  /** What `primary`, the order of the rows and every verdict are about. */
+  readonly metric: Metric;
   /** Best first. */
   readonly rows: readonly Row[];
 };
@@ -103,17 +109,28 @@ function warningsOf(cell: Cell, results: readonly Result[]): string[] {
   ].filter((warning) => warning !== false);
 }
 
+/** One value per process, or null when any process had too few samples for the quantile. */
+function valuesOf(metric: Metric, results: readonly Result[]): number[] | null {
+  const known = results.map(metric.read).filter((v) => v !== null);
+  return known.length === results.length ? known : null;
+}
+
+const bestFirst =
+  ({ better }: Metric) =>
+  (a: Row, b: Row) =>
+    (a.primary.median - b.primary.median) * (better === 'higher' ? -1 : 1);
+
 function toRow(cell: Cell, contender: Contender, results: readonly Result[]): Row | null {
   const [first, ...rest] = metricsOf(cell);
-  const values = results.map(first.read).filter((v) => v !== null);
-  if (values.length < results.length) return null; // too few samples for the deciding quantile
+  const values = valuesOf(first, results);
+  if (values === null) return null;
   return {
     contender,
     role: roleOf(contender.subject),
     primary: estimate(values),
     others: rest.map((metric) => {
-      const known = results.map(metric.read).filter((v) => v !== null);
-      return known.length === results.length ? median(known) : null;
+      const known = valuesOf(metric, results);
+      return known && median(known);
     }),
     warnings: warningsOf(cell, results),
     results,
@@ -128,7 +145,7 @@ export function groupSamples(samples: readonly Sample[]): Group[] {
   const byCell = Map.groupBy(samples, (s) => `${cellName(s.cell)}|${roleOf(s.contender.subject)}`);
   return [...byCell.values()].flatMap((inGroup) => {
     const [{ cell, contender, rate } = inGroup[0] as Sample] = inGroup;
-    const { better } = metricsOf(cell)[0];
+    const [metric] = metricsOf(cell);
     const byContender = Map.groupBy(
       inGroup,
       (s) => `${s.contender.subject.name}|${s.contender.variant}`,
@@ -142,14 +159,29 @@ export function groupSamples(samples: readonly Sample[]): Group[] {
         ),
       )
       .filter((row) => row !== null)
-      .sort((a, b) => (a.primary.median - b.primary.median) * (better === 'higher' ? -1 : 1));
-    return rows.length ? [{ cell, role: roleOf(contender.subject), rate, rows }] : [];
+      .sort(bestFirst(metric));
+    return rows.length ? [{ cell, role: roleOf(contender.subject), rate, metric, rows }] : [];
   });
+}
+
+/** The same runs judged by another metric: the order, the intervals and every verdict follow it. */
+export function byMetric(group: Group, metric: Metric): Group {
+  const rows = group.rows.flatMap((row) => {
+    const values = valuesOf(metric, row.results);
+    return values ? [{ ...row, primary: estimate(values) }] : [];
+  });
+  return { ...group, metric, rows: rows.sort(bestFirst(metric)) };
+}
+
+/** Jain's index of the less fair side. Null unless threads share a side and race for the work. */
+export function fairnessOf(cell: Cell, row: Row): number | null {
+  if (cell.workload !== 'throughput' || Math.max(cell.producers, cell.consumers) < 2) return null;
+  return median(row.results.map((r) => Math.min(r.producers?.jain ?? 1, r.consumers?.jain ?? 1)));
 }
 
 /** Against the leader of the group: the leader wins only if nobody's interval reaches its own. */
 export function verdictInGroup(group: Group, row: Row): Verdict {
-  const { better } = metricsOf(group.cell)[0];
+  const { better } = group.metric;
   const others = group.rows.filter((r) => r !== row);
   const verdicts = others.map((other) => compare(row.primary, other.primary, better));
   if (verdicts.includes('loss')) return 'loss';
@@ -175,7 +207,7 @@ export const isOurs = (contender: Contender) => contender.subject.source === 'in
 
 function headline(group: Group, ours?: Row, rival?: Row): Headline[] {
   if (!ours || !rival) return [];
-  const { better } = metricsOf(group.cell)[0];
+  const { better } = group.metric;
   const ratio = ours.primary.median / rival.primary.median;
   return [
     {
@@ -196,6 +228,33 @@ export function againstCompetitors(groups: readonly Group[]): Headline[] {
       group.rows.find((r) => !isOurs(r.contender)),
     ),
   );
+}
+
+/**
+ * From 25 bytes on, a slot fills more than half a line: `compact` has no neighbours to move apart and
+ * is the same code as `contiguous` (line_bits in include/mpmc/detail/layout.hpp). What differs there
+ * is noise, and noise is not a tie.
+ */
+const sameCode = ({ payload }: Cell, ...rows: readonly Row[]) =>
+  payload >= 25 &&
+  rows.every((row) => ['mpmc', 'mpmc-compact'].includes(row.contender.subject.name));
+
+/** Every queue against one that the reader names, so also across roles: what does a promise buy. */
+export function againstQueue(groups: readonly Group[], name: string): Headline[] {
+  const isCurrent = (row: Row) => row.contender.variant === 'current';
+  return groups.flatMap((group) => {
+    const rival = groups
+      .filter(
+        ({ cell, metric }) =>
+          cellName(cell) === cellName(group.cell) && metric.label === group.metric.label,
+      )
+      .flatMap((other) => other.rows)
+      .find((row) => isCurrent(row) && row.contender.subject.name === name);
+    return group.rows
+      .filter((row) => isCurrent(row) && row !== rival)
+      .filter((row) => !rival || !sameCode(group.cell, row, rival))
+      .flatMap((row) => headline(group, row, rival));
+  });
 }
 
 export function againstBaseline(groups: readonly Group[]): Headline[] {

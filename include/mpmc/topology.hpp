@@ -10,7 +10,8 @@
 // Linux: sysfs, sched_getaffinity and the cgroup v2 files. Elsewhere, or when a file is missing
 // or malformed: std::thread::hardware_concurrency() and one cache group. Nothing here throws, and
 // nothing allocates but the C library's own buffer for an open file. The parsers take text and the
-// reader takes a root directory, so both can be tested without the machine.
+// reader takes a root directory, so both can be tested without the machine. Everything but detect()
+// does without the C++ runtime library: the C interface (src/) links without one.
 #pragma once
 
 #include <array>
@@ -24,7 +25,7 @@
 #include <sched.h>
 #endif
 
-namespace mpmc::inline v1::topology {
+namespace mpmc::inline v2::topology {
 
 // CPU numbers from here on are ignored.
 inline constexpr std::size_t max_cpus = 4096;
@@ -60,11 +61,20 @@ struct cpu_facts {
 
 namespace parse {
 
+// text.substr(from, count), but nothing where substr would throw. No caller goes past the end: this
+// is for the linker. substr, and in libc++ starts_with, bring in the function that throws.
+[[nodiscard]] constexpr std::string_view cut(std::string_view text, std::size_t from,
+                                             std::size_t count = std::string_view::npos) noexcept {
+  if (from > text.size()) return {};
+  const std::size_t left = text.size() - from;
+  return {text.data() + from, count < left ? count : left};
+}
+
 [[nodiscard]] constexpr std::string_view trimmed(std::string_view text) noexcept {
   constexpr std::string_view blank = " \t\r\n";
   const std::size_t first = text.find_first_not_of(blank);
   if (first == text.npos) return {};
-  return text.substr(first, text.find_last_not_of(blank) - first + 1);
+  return cut(text, first, text.find_last_not_of(blank) - first + 1);
 }
 
 // A decimal number that fills `text`. False for anything else, and for one that overflows.
@@ -88,15 +98,15 @@ namespace parse {
   cpu_set found;
   while (!text.empty()) {
     const std::size_t comma = text.find(',');
-    const std::string_view range = text.substr(0, comma);
-    text = comma == text.npos ? std::string_view{} : text.substr(comma + 1);
+    const std::string_view range = cut(text, 0, comma);
+    text = comma == text.npos ? std::string_view{} : cut(text, comma + 1);
     if (comma != text.npos && text.empty()) return false;  // ends in a comma
     const std::size_t dash = range.find('-');
     std::uint64_t first = 0;
     std::uint64_t last = 0;
-    if (!number(range.substr(0, dash), first)) return false;
+    if (!number(cut(range, 0, dash), first)) return false;
     last = first;
-    if (dash != range.npos && !number(range.substr(dash + 1), last)) return false;
+    if (dash != range.npos && !number(cut(range, dash + 1), last)) return false;
     if (last < first) return false;
     for (std::uint64_t cpu = first; cpu <= last && cpu < max_cpus; ++cpu) {
       found.add(static_cast<std::size_t>(cpu));
@@ -114,7 +124,7 @@ namespace parse {
   if (space == text.npos) return 0;
   std::uint64_t quota = 0;
   std::uint64_t period = 0;
-  if (!number(text.substr(0, space), quota) || !number(trimmed(text.substr(space)), period)) {
+  if (!number(cut(text, 0, space), quota) || !number(trimmed(cut(text, space)), period)) {
     return 0;
   }
   if (quota == 0 || period == 0) return 0;
@@ -125,9 +135,9 @@ namespace parse {
 [[nodiscard]] constexpr std::string_view cgroup_path(std::string_view text) noexcept {
   while (!text.empty()) {
     const std::size_t end = text.find('\n');
-    const std::string_view line = text.substr(0, end);
-    text = end == text.npos ? std::string_view{} : text.substr(end + 1);
-    if (line.starts_with("0::/")) return trimmed(line.substr(3));
+    const std::string_view line = cut(text, 0, end);
+    text = end == text.npos ? std::string_view{} : cut(text, end + 1);
+    if (cut(line, 0, 4) == "0::/") return trimmed(cut(line, 3));
   }
   return {};
 }
@@ -179,28 +189,41 @@ class path_text {
   }
 };
 
-// A file read whole into a buffer. Empty when it is missing, unreadable, or larger than the
-// buffer: a file that does not fit is not one of those this header knows.
-class file_text {
-  std::array<char, 16384> text_;
-  std::size_t size_ = 0;
+// A file read whole. Empty when it is missing, unreadable, or as large as the buffer: a file that
+// does not fit is not one of those this header knows. The text lasts until the next read.
+template <std::size_t Size>
+class file_buffer {
+  std::array<char, Size> text_;
 
  public:
-  explicit file_text(const path_text& path) noexcept {
-    if (path.c_str() == nullptr) return;
+  [[nodiscard]] std::string_view read(const path_text& path) noexcept {
+    if (path.c_str() == nullptr) return {};
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)  // an error under /sdl, which a new Visual Studio project sets
+#endif
     std::FILE* const file = std::fopen(path.c_str(), "r");
-    if (file == nullptr) return;
-    size_ = std::fread(text_.data(), 1, text_.size(), file);
-    if (size_ == text_.size() || std::ferror(file) != 0) size_ = 0;
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+    if (file == nullptr) return {};
+    std::size_t size = std::fread(text_.data(), 1, text_.size(), file);
+    if (size == text_.size() || std::ferror(file) != 0) size = 0;
     std::fclose(file);
+    return {text_.data(), size};
   }
-  [[nodiscard]] std::string_view view() const noexcept { return {text_.data(), size_}; }
 };
+// For lists of CPUs and /proc/self/cgroup. The kernel gives a sysfs file at most one page, its last
+// byte excluded. There is one of these in a call, on the stack of whoever creates a queue: threads
+// with 64 KiB of stack exist.
+using list_buffer = file_buffer<4096>;
+// For one number or one word.
+using word_buffer = file_buffer<64>;
 
 // The CPUs that share the last-level cache of `cpu`: the data or unified cache of the highest
 // level. False when the directory is missing or any of its files is malformed.
-[[nodiscard]] inline bool last_level_cache(std::string_view root, std::size_t cpu,
-                                           cpu_set& shared) noexcept {
+[[nodiscard]] inline bool last_level_cache(std::string_view root, std::size_t cpu, cpu_set& shared,
+                                           list_buffer& list) noexcept {
   const auto file = [&](std::size_t index, std::string_view name) noexcept {
     path_text path;
     path << root << "/sys/devices/system/cpu/cpu" << cpu << "/cache/index" << index << "/" << name;
@@ -209,36 +232,36 @@ class file_text {
   constexpr std::size_t none = ~std::size_t{0};
   std::uint64_t best_level = 0;
   std::size_t best = none;
+  word_buffer word;
   for (std::size_t index = 0; index < 16; ++index) {
-    const file_text level(file(index, "level"));
-    if (level.view().empty()) break;  // the kernel numbers them without a gap
+    const std::string_view level = word.read(file(index, "level"));
+    if (level.empty()) break;  // the kernel numbers them without a gap
     std::uint64_t n = 0;
-    if (!parse::number(parse::trimmed(level.view()), n)) return false;
-    const file_text type(file(index, "type"));
-    if (parse::trimmed(type.view()) == "Instruction") continue;
+    if (!parse::number(parse::trimmed(level), n)) return false;
+    if (parse::trimmed(word.read(file(index, "type"))) == "Instruction") continue;
     if (n > best_level) {
       best_level = n;
       best = index;
     }
   }
   if (best == none) return false;
-  const file_text list(file(best, "shared_cpu_list"));
-  return parse::cpu_list(list.view(), shared) && shared.has(cpu);
+  return parse::cpu_list(list.read(file(best, "shared_cpu_list")), shared) && shared.has(cpu);
 }
 
 // The tightest cpu.max from the process's cgroup up to the root. 0: none found.
-[[nodiscard]] inline std::size_t quota(std::string_view root) noexcept {
-  const file_text membership(path_text() << root << "/proc/self/cgroup");
-  std::string_view group = parse::cgroup_path(membership.view());
+[[nodiscard]] inline std::size_t quota(std::string_view root, list_buffer& membership) noexcept {
+  std::string_view group =
+      parse::cgroup_path(membership.read(path_text() << root << "/proc/self/cgroup"));
   if (group.empty()) return 0;
   std::size_t tightest = 0;
   for (;;) {
     if (group == "/") group = {};  // the root of the hierarchy, or of the container's view of it
-    const file_text limit(path_text() << root << "/sys/fs/cgroup" << group << "/cpu.max");
-    const std::size_t cpus = parse::cpu_max(limit.view());
+    word_buffer limit;
+    const std::size_t cpus =
+        parse::cpu_max(limit.read(path_text() << root << "/sys/fs/cgroup" << group << "/cpu.max"));
     if (cpus != 0 && (tightest == 0 || cpus < tightest)) tightest = cpus;
     if (group.empty()) return tightest;
-    group = group.substr(0, group.rfind('/'));
+    group = parse::cut(group, 0, group.rfind('/'));
   }
 }
 
@@ -249,22 +272,24 @@ class file_text {
 [[nodiscard]] inline cpu_facts read(std::string_view root,
                                     const cpu_set* allowed = nullptr) noexcept {
   cpu_facts facts;
+  detail::list_buffer text;
   cpu_set cpus;
   if (allowed != nullptr) {
     cpus = *allowed;
-  } else {
-    const detail::file_text online(detail::path_text() << root << "/sys/devices/system/cpu/online");
-    if (!parse::cpu_list(online.view(), cpus)) cpus = {};
+  } else if (!parse::cpu_list(
+                 text.read(detail::path_text() << root << "/sys/devices/system/cpu/online"),
+                 cpus)) {
+    cpus = {};
   }
   facts.cpus = cpus.count();
-  facts.quota_cpus = detail::quota(root);
+  facts.quota_cpus = detail::quota(root, text);
 
   cpu_set grouped;
   std::size_t groups = 0;
   for (std::size_t cpu = 0; cpu < max_cpus; ++cpu) {
     if (!cpus.has(cpu) || grouped.has(cpu)) continue;
     cpu_set shared;
-    if (!detail::last_level_cache(root, cpu, shared)) return facts;  // groups stay unknown
+    if (!detail::last_level_cache(root, cpu, shared, text)) return facts;  // groups stay unknown
     grouped.merge(shared);
     ++groups;
   }
@@ -272,9 +297,9 @@ class file_text {
   return facts;
 }
 
-// The facts of this machine, for the calling thread.
-[[nodiscard]] inline cpu_facts detect() noexcept {
-  cpu_facts facts;
+// The facts of this machine, for the calling thread, as far as system files and the affinity mask
+// tell them: none outside Linux.
+[[nodiscard]] inline cpu_facts read_this_machine() noexcept {
 #if defined(__linux__)
   // Room for max_cpus bits: a plain cpu_set_t ends at 1024, and the call fails on a larger mask.
   cpu_set_t mask[max_cpus / (8 * sizeof(cpu_set_t))];
@@ -283,18 +308,25 @@ class file_text {
     for (std::size_t cpu = 0; cpu < max_cpus; ++cpu) {
       if (CPU_ISSET_S(cpu, sizeof mask, mask)) allowed.add(cpu);
     }
-    facts = read("", &allowed);
-  } else {
-    facts = read("");
+    return read("", &allowed);
   }
+  return read("");
+#else
+  return {};
 #endif
+}
+
+// The same, with std::thread::hardware_concurrency() where no file told the number of CPUs.
+[[nodiscard]] inline cpu_facts detect() noexcept {
+  cpu_facts facts = read_this_machine();
   if (facts.cpus == 0) facts.cpus = std::thread::hardware_concurrency();  // 0 when unknown
   return facts;
 }
 
-// shard_count(detect()): at least 1.
+// shard_count(detect()): at least 1. Without the fallback for the number of CPUs, which cannot
+// change the result: where that number is unknown, so are the cache groups, and the count is 1.
 [[nodiscard]] inline std::size_t suggested_shards(std::size_t most = 64) noexcept {
-  return shard_count(detect(), most);
+  return shard_count(read_this_machine(), most);
 }
 
-}  // namespace mpmc::inline v1::topology
+}  // namespace mpmc::inline v2::topology

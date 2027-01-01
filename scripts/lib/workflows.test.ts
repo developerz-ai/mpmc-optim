@@ -5,7 +5,13 @@ import { STAGES } from './gate/stages';
 import { REPO_ROOT } from './paths';
 import { PLATFORMS } from './release/assets';
 
-type Step = { uses?: string; run?: string; with?: Record<string, unknown>; if?: string };
+type Step = {
+  uses?: string;
+  run?: string;
+  with?: Record<string, unknown>;
+  if?: string;
+  'continue-on-error'?: boolean;
+};
 type Cell = Readonly<Record<string, string>>;
 type Job = {
   uses?: string;
@@ -159,6 +165,7 @@ describe('ci-ok', () => {
     gate: { result: 'success' },
     platforms: { result: 'skipped' },
     packages: { result: 'skipped' },
+    windows: { result: 'skipped' },
     long: { result: 'skipped' },
   };
   /** Runs the shell of the workflow itself. */
@@ -169,6 +176,7 @@ describe('ci-ok', () => {
   const all = {
     platforms: { result: 'success' },
     packages: { result: 'success' },
+    windows: { result: 'success' },
     long: { result: 'success' },
   };
 
@@ -191,13 +199,27 @@ describe('ci-ok', () => {
     expect(verdict({ ...all, gate: { result: 'skipped' } }, 'push')).toBe(false);
   });
 
-  test('does not grade Windows while nobody has seen it green', () => {
-    expect(ci.jobs.windows?.['continue-on-error']).toBe(true);
-    expect(verdict({ windows: { result: 'failure' } })).toBe(true);
+  test('grades Windows like the other platforms', () => {
+    const platforms = {
+      ...green.changes,
+      outputs: { ...green.changes.outputs, platforms: 'true' },
+    };
+    const ported = { changes: platforms, platforms: { result: 'success' } };
+    expect(verdict({ ...ported, windows: { result: 'success' } })).toBe(true);
+    expect(verdict({ ...ported, windows: { result: 'skipped' } })).toBe(false);
+    expect(verdict({ ...all, windows: { result: 'skipped' } }, 'push')).toBe(false);
+  });
+
+  test('sees every failure: no job hides its own', () => {
+    // With continue-on-error a failed job reports success to the jobs that need it.
+    const hidden = jobs.filter(({ job }) =>
+      [job, ...(job.steps ?? [])].some((part) => part['continue-on-error'] !== undefined),
+    );
+    expect(hidden.map(({ id }) => id)).toEqual([]);
   });
 
   test('rejects a failed or cancelled job, and a failed detector', () => {
-    for (const job of ['changes', 'repo', 'gate', 'platforms', 'packages', 'long']) {
+    for (const job of Object.keys(green)) {
       for (const result of ['failure', 'cancelled']) {
         expect([job, result, verdict({ [job]: { ...green.changes, result } })]).toEqual([
           job,
@@ -230,15 +252,28 @@ describe('the compiler cache', () => {
 });
 
 describe('a release', () => {
-  const built = cells(release.jobs.prebuilt).map((cell) => cell.platform);
+  const prebuilt = cells(release.jobs.prebuilt);
+  /** ubuntu-26.04-arm: linux-arm64. */
+  const platformOf = (runner = '') => {
+    const system = runner.replace(/-.*/, '').replace('ubuntu', 'linux');
+    return `${system}-${system === 'macos' || runner.endsWith('-arm') ? 'arm64' : 'x64'}`;
+  };
 
   test('builds exactly the platforms it lists', () => {
-    expect(built).toEqual([...PLATFORMS]);
+    expect(prebuilt.map((cell) => cell.platform)).toEqual([...PLATFORMS]);
+    for (const { platform, os } of prebuilt) expect([os, platformOf(os)]).toEqual([os, platform]);
   });
 
-  test('ships no archive for a platform that CI does not grade', () => {
-    expect(ci.jobs.windows?.['continue-on-error']).toBe(true);
-    expect(built.filter((platform) => platform?.startsWith('windows'))).toEqual([]);
-    expect(release.jobs.prebuilt?.['continue-on-error']).toBeUndefined();
+  test('uses every archive on its own platform before it becomes latest', () => {
+    const tried = cells(release.jobs.try).map((cell) => platformOf(cell.os));
+    expect(tried).toEqual([...PLATFORMS]);
+    expect(list(release.jobs.promote?.needs)).toEqual(['try']);
+  });
+
+  test('builds the Windows archive as CI did: same image, same script', () => {
+    const windows = prebuilt.find((cell) => cell.platform === 'windows-x64');
+    expect(ci.jobs.windows?.['runs-on']).toBe(windows?.os);
+    const commands = (ci.jobs.windows?.steps ?? []).map((step) => step.run);
+    expect(commands).toContain('bun scripts/release/rehearse.ts');
   });
 });

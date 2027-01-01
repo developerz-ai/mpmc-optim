@@ -11,6 +11,8 @@
 #include "model/checker/checker.hpp"
 #include "model/elastic_mutants.hpp"
 #include "model/elastic_programs.hpp"
+#include "model/elastic_tail_look.hpp"
+#include "model/elastic_wake_programs.hpp"
 #include "support/check.hpp"
 
 namespace {
@@ -24,9 +26,9 @@ class hunt {
 
  public:
   template <class Body>
-  void with(const std::string& program, const Body& body) {
+  void with(const std::string& program, const Body& body, const mc::options& opts = {}) {
     if (caught()) return;
-    const mc::result r = mc::check(body);
+    const mc::result r = mc::check(body, opts);
     executions_ += r.executions;
     if (r.ok()) return;
     caught_by_ = std::string(mc::to_string(r.why)) + " (" + r.message + ") in \"" + program + "\"";
@@ -39,6 +41,12 @@ class hunt {
                 caught() ? caught_by_.c_str() : "SURVIVED",
                 static_cast<unsigned long long>(executions_));
     return MPMC_CHECK(caught());
+  }
+  // For a step that no program needs. When one catches it after all, the reason is out of date.
+  void must_survive(const std::string& mutant, const char* reason) const {
+    std::printf("  %-22s not caught in %llu executions, not needed: %s\n", mutant.c_str(),
+                static_cast<unsigned long long>(executions_), reason);
+    if (!MPMC_CHECK(!caught())) std::printf("  %s\n", caught_by_.c_str());
   }
 };
 
@@ -89,12 +97,13 @@ TEST("elastic: each hole of the first design, opened again") {
 
 // What a program here cannot reach: its segments all exist before its threads start, so no
 // thread claims a segment to create, installs or adopts a directory bucket, and no walk over the
-// spare stack meets a segment that was constructed after it began. The programs that do, and
-// these mutants: elastic_create_mutation_test.cpp.
+// spare stack meets a segment that was constructed after it began. Nor do they ask for room that is
+// there at every moment. The programs that do, and these mutants: elastic_create_mutation_test.cpp.
 constexpr bool outside_the_model(elastic_member m) {
-  return m == elastic_member::directory_install || m == elastic_member::directory_adopt ||
-         m == elastic_member::link_publish || m == elastic_member::link_walk ||
-         m == elastic_member::create_claim || m == elastic_member::create_return;
+  using enum elastic_member;
+  return m == directory_install || m == directory_adopt || m == link_publish || m == link_walk ||
+         m == create_claim || m == create_claim_acquire || m == create_return || m == create_look ||
+         m == index_claim || m == index_observe || m == spare_observe || m == tail_claim;
 }
 // What a parking queue has at seq_cst. One step weaker is not yet the order of a queue that
 // does not park, which the other test weakens.
@@ -125,6 +134,13 @@ void weaken_each_chain_order() {
         h.must_be_caught(name + ", one producer");
         return;
       }
+      if (member == elastic_member::tail_lost) {
+        // Only a claim that was lost uses that edge, and the programs below lose none to a reuse of
+        // the tail segment. One of them has more executions than a test can visit.
+        run<weakened<Wait, member>>(h, lost_claim);
+        h.must_be_caught(name);
+        return;
+      }
       // Cheapest first: a mutant is caught by the first program that fails.
       for (const elastic_shape& s : parks ? sleepers : reuse) run<weakened<Wait, member>>(h, s);
       h.must_be_caught(name);
@@ -142,6 +158,32 @@ TEST("elastic in a parking queue: each ordering of the handshake, one step weake
   weaken_each_chain_order<policy::park>();
 }
 
+// The 0 of a push_n that the close refused carries the edge to the pop that follows.
+TEST("elastic: a refused push_n that learned of the close without an edge") {
+  hunt h;
+  h.with("push_n, then pop",
+         elastic_closed_then_pop<weakened<policy::no_wait, elastic_member::tail_observe>>(
+             told_by::push_n, 1, 1));
+  h.must_be_caught("tail_observe");
+}
+
+// The look before a ref is moved is relaxed already: no order to weaken. What is taken away is what
+// keeps it from being too old (elastic_tail_look.hpp).
+TEST("elastic: a look at the tail ref that knows only what its own thread saw") {
+  for (const bool reversed : {false, true}) {
+    hunt h;
+    h.with(tail_still_to_move, head_follows_tail<watched_refs<ref_fault::own_view>>(reversed));
+    h.must_be_caught(reversed ? "the same, reversed" : "move() on an old look");
+  }
+}
+TEST("elastic: a head ref that does not say which tenure of its segment it names") {
+  for (const elastic_shape& s : link_of_an_older_tenure) {
+    hunt h;
+    run<watched_refs<ref_fault::head_unordered>>(h, s);
+    h.must_be_caught("head ref, relaxed");
+  }
+}
+
 // --- The notify after each thing that gives a producer room ---------------------------------------
 
 TEST("elastic in a parking queue: room without a notify") {
@@ -149,8 +191,20 @@ TEST("elastic in a parking queue: room without a notify") {
   run<silent<detail::room::linked>>(link, woken_by_link);
   link.must_be_caught("silent after a link");
 
-  // The other three (a retire, a spare that came back, reserve_segments) need more threads than
-  // a program here can have: tests/sim/sim_test.cpp says what finds each.
+  hunt aside;
+  aside.with("3 x 1: a spare set aside", spare_set_aside<watched<true>>(), with_an_oracle());
+  aside.must_be_caught("silent after set aside");
+
+  hunt unused;
+  unused.with("2 x 1: a spare returned", spare_returned<silent<detail::room::returned>>(),
+              with_an_oracle());
+  for (const elastic_shape& s : spare_not_needed) run<silent<detail::room::returned>>(unused, s);
+  unused.must_survive("silent after a return",
+                      "a sleeper that finds the room taken by the producer that put the spare back "
+                      "finds the spare too (elastic_programs.hpp)");
+
+  // The other two (a retire, reserve_segments) need more threads than a program here can have:
+  // tests/sim/self_test.cpp.
 }
 
 }  // namespace

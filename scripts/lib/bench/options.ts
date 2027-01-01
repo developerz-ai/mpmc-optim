@@ -1,5 +1,5 @@
 import { join, resolve } from 'node:path';
-import { parseFlags } from '../args';
+import { parseCount, parseFlags } from '../args';
 import { buildRoot } from '../cmake/tree';
 import { ScriptError } from '../script-error';
 
@@ -9,6 +9,8 @@ export type BenchOptions = {
   readonly baseline: string | null;
   readonly out: string;
   readonly allowBusy: boolean;
+  /** How often to look again at a busy machine before refusing it. */
+  readonly retries: number;
   readonly dryRun: boolean;
   readonly selftest: boolean;
   readonly json: boolean;
@@ -16,13 +18,14 @@ export type BenchOptions = {
 
 const USAGE =
   'bun scripts/bench.ts [--quick | --full | --selftest] [--filter <regex>] [--baseline <git ref>] ' +
-  '[--out <dir>] [--allow-busy] [--dry-run] [--json]';
+  '[--retries <n>] [--out <dir>] [--allow-busy] [--dry-run] [--json]';
 const FLAGS = {
   quick: { type: 'boolean' },
   full: { type: 'boolean' },
   selftest: { type: 'boolean' },
   filter: { type: 'string' },
   baseline: { type: 'string' },
+  retries: { type: 'string' },
   out: { type: 'string' },
   'allow-busy': { type: 'boolean' },
   'dry-run': { type: 'boolean' },
@@ -31,12 +34,12 @@ const FLAGS = {
 
 const refuse = (message: string) => new ScriptError('MPMC_USAGE', message, USAGE);
 
-function parsePattern(text: string): RegExp {
+export function parsePattern(text: string, usage: string): RegExp {
   try {
     return new RegExp(text);
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
-    throw refuse(`--filter: ${error.message}`);
+    throw new ScriptError('MPMC_USAGE', `--filter: ${error.message}`, usage);
   }
 }
 
@@ -48,10 +51,11 @@ export function parseOptions(argv: readonly string[]): BenchOptions {
   }
   return {
     full: values.full ?? false,
-    filter: values.filter === undefined ? null : parsePattern(values.filter),
+    filter: values.filter === undefined ? null : parsePattern(values.filter, USAGE),
     baseline: values.baseline ?? null,
     out: resolve(values.out ?? join(buildRoot(), 'bench-results')),
     allowBusy: values['allow-busy'] ?? false,
+    retries: parseCount('retries', values.retries, 0),
     dryRun: values['dry-run'] ?? false,
     selftest: values.selftest ?? false,
     json: values.json ?? false,

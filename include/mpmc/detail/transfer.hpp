@@ -11,7 +11,7 @@
 #include "config.hpp"
 #include "side.hpp"
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 struct transfer {
   // `build(cell&)` constructs the element: it runs after the claim, and only then. Whatever the
@@ -104,4 +104,4 @@ struct transfer {
   }
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

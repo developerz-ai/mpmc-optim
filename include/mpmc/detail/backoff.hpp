@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 // Bounded exponential: 1, 2, 4, ... relax hints, at most max_spins per call.
 template <class Backend>
@@ -18,4 +18,4 @@ class claim_backoff {
   }
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

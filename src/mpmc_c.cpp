@@ -1,4 +1,4 @@
-// The functions of mpmc.h: they check arguments and call the engine that mpmc_create chose.
+// The functions of mpmc.h: they check arguments and call the type that mpmc_create chose.
 //
 // Compile with -std=c++23 -fno-exceptions -fno-rtti -fvisibility=hidden. Linking needs no C++
 // runtime library on Linux: a C linker driver is enough.
@@ -10,42 +10,19 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <utility>
 
+#include <mpmc/topology.hpp>
 #include <mpmc/version.hpp>
 
 #include "block.hpp"
 #include "engine.hpp"
+#include "object.hpp"
+#include "options.hpp"
 
 namespace mpmc_c {
 namespace {
-
-// sizeof(mpmc_options) in ABI version 1. Never changes, unlike the struct.
-constexpr std::size_t oldest_options = 32;
-// Above any struct this header can grow to: refuse garbage before reading that much of it.
-constexpr std::size_t largest_options = 4096;
-
-// The caller's struct may be shorter or longer than ours: the rules are at mpmc_options in mpmc.h.
-bool read_options(const mpmc_options* from, mpmc_options& to) noexcept {
-  if (from == nullptr) return false;
-  // As bytes: callers from other languages build the struct in a buffer of any alignment.
-  const auto* const bytes = static_cast<const std::byte*>(static_cast<const void*>(from));
-  std::uint32_t size;
-  std::memcpy(&size, bytes + offsetof(mpmc_options, struct_size), sizeof size);
-  if (size < oldest_options || size > largest_options) return false;
-  to = {};
-  std::memcpy(&to, bytes, std::min<std::size_t>(size, sizeof to));
-  return std::all_of(bytes + std::min<std::size_t>(size, sizeof to), bytes + size,
-                     [](std::byte unknown) { return unknown == std::byte{0}; });
-}
-
-bool valid(const mpmc_options& o) noexcept {
-  return (o.flags & ~(MPMC_SINGLE_PRODUCER | MPMC_SINGLE_CONSUMER)) == 0 && o.capacity != 0 &&
-         o.element_size != 0 && o.element_size <= MPMC_ELEMENT_SIZE_MAX &&
-         o.wait <= MPMC_WAIT_SPIN && o.memory <= MPMC_MEMORY_HUGE && o.reserved == 0;
-}
 
 // Allocation failures set errno, and a caller that sees MPMC_NO_MEMORY needs no second channel.
 class keep_errno {
@@ -65,8 +42,42 @@ std::chrono::nanoseconds timeout_of(std::uint64_t ns) noexcept {
   return std::chrono::nanoseconds(static_cast<std::int64_t>(std::min(ns, most)));
 }
 
+// `queue` may be an end itself: the new one is an end of the same queue.
+mpmc_status open_end(mpmc_queue* queue, mpmc_queue** end, direction d) noexcept {
+  if (end == nullptr) return MPMC_INVALID;
+  *end = nullptr;
+  if (queue == nullptr) return MPMC_INVALID;
+  whole_queue& whole = *queue->whole;
+  const keep_errno guard;
+  block memory(whole.engine->end_bytes, MPMC_MEMORY_LAZY);
+  if (!memory) return MPMC_NO_MEMORY;
+  whole.holders.fetch_add(1, holder_orders::join);
+  *end = whole.engine->open(std::move(memory), whole, d);
+  return MPMC_OK;
+}
+
 const std::byte* bytes_of(const void* p) noexcept { return static_cast<const std::byte*>(p); }
 std::byte* bytes_of(void* p) noexcept { return static_cast<std::byte*>(p); }
+
+// Exported functions share code through functions like these and never call each other. In a process
+// that has two versions of this library, the dynamic linker may bind such a call to the other one.
+mpmc_status push_within(mpmc_queue* queue, const void* item, std::uint64_t timeout_ns) noexcept {
+  if (queue == nullptr || item == nullptr) [[unlikely]]
+    return MPMC_INVALID;
+  const mpmc_status first = queue->operations->try_push(queue, bytes_of(item));
+  if (first != MPMC_FULL) [[likely]]
+    return first;
+  return queue->operations->wait_to_push(queue, bytes_of(item), timeout_of(timeout_ns));
+}
+
+mpmc_status pop_within(mpmc_queue* queue, void* item, std::uint64_t timeout_ns) noexcept {
+  if (queue == nullptr || item == nullptr) [[unlikely]]
+    return MPMC_INVALID;
+  const mpmc_status first = queue->operations->try_pop(queue, bytes_of(item));
+  if (first != MPMC_EMPTY) [[likely]]
+    return first;
+  return queue->operations->wait_to_pop(queue, bytes_of(item), timeout_of(timeout_ns));
+}
 
 }  // namespace
 }  // namespace mpmc_c
@@ -79,57 +90,67 @@ mpmc_status mpmc_create(const mpmc_options* options, mpmc_queue** queue) {
   mpmc_options o;
   if (!read_options(options, o) || !valid(o)) return MPMC_INVALID;
 
-  constexpr std::uint32_t both = MPMC_SINGLE_PRODUCER | MPMC_SINGLE_CONSUMER;
-  const engine& engine = engine_of(o.element_size, o.wait, o.flags == both);
+  const keep_errno guard;
+  if (o.kind == MPMC_KIND_SHARDED && o.parts == 0) {
+    o.parts = static_cast<std::uint32_t>(mpmc::topology::suggested_shards());
+  }
+  const std::size_t parts = std::max<std::size_t>(o.parts, 1);
+  const engine& engine = engine_of(o);
   // With a quarter of the address space as the limit, neither rounding up nor adding the queue
   // object overflows, and the queue accepts every capacity that passes.
   constexpr std::size_t most_bytes = std::numeric_limits<std::size_t>::max() / 4;
-  if (o.capacity > most_bytes / engine.slot_bytes) return MPMC_NO_MEMORY;
-  const std::size_t capacity = std::bit_ceil(static_cast<std::size_t>(o.capacity));
-
-  const keep_errno guard;
-  block memory(engine.object_bytes + capacity * engine.slot_bytes, o.memory);
+  if (o.capacity > most_bytes / engine.slot_bytes / parts) return MPMC_NO_MEMORY;
+  const shape shape{std::bit_ceil(static_cast<std::size_t>(o.capacity)), parts, o.element_size};
+  const std::size_t bytes =
+      engine.object_bytes + parts * (engine.part_bytes + shape.capacity * engine.slot_bytes);
+  block memory(bytes, o.memory);
   if (!memory) return MPMC_NO_MEMORY;
-  *queue = engine.create(std::move(memory), capacity, o.element_size);
+  *queue = engine.create(std::move(memory), bytes, shape);
   return MPMC_OK;
 }
 
 void mpmc_destroy(mpmc_queue* queue) {
   if (queue == nullptr) return;
   const keep_errno guard;
-  queue->engine->destroy(queue);
+  whole_queue* const whole = queue->whole;
+  if (queue != whole) queue->operations->destroy(queue);
+  if (whole->holders.fetch_sub(1, holder_orders::leave) == 1) whole->operations->destroy(whole);
+}
+
+mpmc_status mpmc_open_producer(mpmc_queue* queue, mpmc_queue** end) {
+  return open_end(queue, end, direction::push);
+}
+
+mpmc_status mpmc_open_consumer(mpmc_queue* queue, mpmc_queue** end) {
+  return open_end(queue, end, direction::pop);
 }
 
 mpmc_status mpmc_try_push(mpmc_queue* queue, const void* item) {
   if (queue == nullptr || item == nullptr) [[unlikely]]
     return MPMC_INVALID;
-  return queue->engine->try_push(queue, bytes_of(item));
+  return queue->operations->try_push(queue, bytes_of(item));
 }
 
 mpmc_status mpmc_try_pop(mpmc_queue* queue, void* item) {
   if (queue == nullptr || item == nullptr) [[unlikely]]
     return MPMC_INVALID;
-  return queue->engine->try_pop(queue, bytes_of(item));
+  return queue->operations->try_pop(queue, bytes_of(item));
 }
 
 mpmc_status mpmc_push(mpmc_queue* queue, const void* item) {
-  return mpmc_push_for(queue, item, MPMC_FOREVER);
+  return push_within(queue, item, MPMC_FOREVER);
 }
 
 mpmc_status mpmc_pop(mpmc_queue* queue, void* item) {
-  return mpmc_pop_for(queue, item, MPMC_FOREVER);
+  return pop_within(queue, item, MPMC_FOREVER);
 }
 
 mpmc_status mpmc_push_for(mpmc_queue* queue, const void* item, uint64_t timeout_ns) {
-  if (queue == nullptr || item == nullptr) [[unlikely]]
-    return MPMC_INVALID;
-  return queue->engine->push_for(queue, bytes_of(item), timeout_of(timeout_ns));
+  return push_within(queue, item, timeout_ns);
 }
 
 mpmc_status mpmc_pop_for(mpmc_queue* queue, void* item, uint64_t timeout_ns) {
-  if (queue == nullptr || item == nullptr) [[unlikely]]
-    return MPMC_INVALID;
-  return queue->engine->pop_for(queue, bytes_of(item), timeout_of(timeout_ns));
+  return pop_within(queue, item, timeout_ns);
 }
 
 int64_t mpmc_try_push_n(mpmc_queue* queue, const void* items, uint64_t count) {
@@ -139,10 +160,10 @@ int64_t mpmc_try_push_n(mpmc_queue* queue, const void* items, uint64_t count) {
   if (items == nullptr) [[unlikely]]
     return -MPMC_INVALID;
   const auto most = static_cast<std::size_t>(std::min<std::uint64_t>(count, queue->capacity));
-  const std::size_t n = queue->engine->try_push_n(queue, bytes_of(items), most);
+  const std::size_t n = queue->operations->try_push_n(queue, bytes_of(items), most);
   if (n != 0) return static_cast<std::int64_t>(n);
   // Nothing fitted. A single push says why, or fits after all.
-  const mpmc_status why = queue->engine->try_push(queue, bytes_of(items));
+  const mpmc_status why = queue->operations->try_push(queue, bytes_of(items));
   return why == MPMC_OK ? 1 : -why;
 }
 
@@ -153,27 +174,31 @@ int64_t mpmc_try_pop_n(mpmc_queue* queue, void* items, uint64_t count) {
   if (items == nullptr) [[unlikely]]
     return -MPMC_INVALID;
   const auto most = static_cast<std::size_t>(std::min<std::uint64_t>(count, queue->capacity));
-  const std::size_t n = queue->engine->try_pop_n(queue, bytes_of(items), most);
+  const std::size_t n = queue->operations->try_pop_n(queue, bytes_of(items), most);
   if (n != 0) return static_cast<std::int64_t>(n);
   // Nothing was ready. A single pop says why, or finds one after all.
-  const mpmc_status why = queue->engine->try_pop(queue, bytes_of(items));
+  const mpmc_status why = queue->operations->try_pop(queue, bytes_of(items));
   return why == MPMC_OK ? 1 : -why;
 }
 
 mpmc_status mpmc_close(mpmc_queue* queue) {
   if (queue == nullptr) return MPMC_INVALID;
-  queue->engine->close(queue);
+  queue->whole->engine->close(*queue->whole);
   return MPMC_OK;
 }
 
 int32_t mpmc_is_closed(const mpmc_queue* queue) {
-  return queue != nullptr && queue->engine->is_closed(queue) ? 1 : 0;
+  return queue != nullptr && queue->whole->engine->is_closed(*queue->whole) ? 1 : 0;
 }
 
 uint64_t mpmc_capacity(const mpmc_queue* queue) { return queue != nullptr ? queue->capacity : 0; }
 
 uint64_t mpmc_size_approx(const mpmc_queue* queue) {
-  return queue != nullptr ? queue->engine->size_approx(queue) : 0;
+  return queue != nullptr ? queue->whole->engine->size_approx(*queue->whole) : 0;
+}
+
+uint32_t mpmc_parts(const mpmc_queue* queue) {
+  return queue != nullptr ? static_cast<std::uint32_t>(queue->whole->parts) : 0;
 }
 
 uint32_t mpmc_element_size(const mpmc_queue* queue) {

@@ -10,7 +10,7 @@
 
 #include <atomic>
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 template <bool CanBlock>
 struct ring_orders {
@@ -37,6 +37,13 @@ struct ring_orders {
   static constexpr std::memory_order close_publish =
       CanBlock ? std::memory_order_seq_cst : std::memory_order_release;
   static constexpr std::memory_order close_observe = handshake_load;  // pairs with close_publish
+  // The hint that a close has begun, raised before the bit. Relaxed is enough: `closed` comes from
+  // close_observe, and whoever happens-after the bit happens-after the hint. Parking: the load is
+  // a parked consumer's recheck, against the look for waiters that follows the close.
+  static constexpr std::memory_order closing_publish =
+      CanBlock ? std::memory_order_seq_cst : std::memory_order_relaxed;
+  static constexpr std::memory_order closing_observe =
+      CanBlock ? std::memory_order_seq_cst : std::memory_order_relaxed;
 
   // The value a failed claim hands back is only the next guess.
   static constexpr std::memory_order claim_retry = std::memory_order_relaxed;
@@ -84,11 +91,6 @@ struct scq_orders {
   // The CAS that drags the tail up to the head, and its failure: the next tail_check.
   static constexpr std::memory_order tail_catch_up = scq_sc;
   static constexpr std::memory_order catch_up_retry = scq_sc;
-  // The budget of failed tickets is a hint: spent, it sends a consumer to look instead of taking
-  // a ticket, and `empty` is never concluded from it. Relaxed: any value read is safe.
-  static constexpr std::memory_order budget_check = std::memory_order_relaxed;
-  static constexpr std::memory_order budget_spend = std::memory_order_relaxed;
-  static constexpr std::memory_order budget_refill = std::memory_order_relaxed;
   // The look that answers `empty` (and `full`, on the ring of free indices) without a ticket:
   // head, tail, the entries between them, head again. Store-load against the other side:
   // look_tail with the producer's ticket_take, look_entry with entry_publish, look_head with
@@ -96,6 +98,11 @@ struct scq_orders {
   static constexpr std::memory_order look_head = scq_sc;
   static constexpr std::memory_order look_tail = scq_sc;
   static constexpr std::memory_order look_entry = scq_sc;
+  // Does a taker look before it takes a ticket? A hint, written when a look saw two indices
+  // and when a ticket taken without a look found nothing. Relaxed: any value read is safe, a
+  // ticket decides by itself and `empty` is never concluded from the mode.
+  static constexpr std::memory_order mode_check = std::memory_order_relaxed;
+  static constexpr std::memory_order mode_set = std::memory_order_relaxed;
 
   // Indices never used so far. fresh_take is a CAS: atomicity gives each index one first owner.
   // fresh_check also bounds the seal, and then pairs with fresh_take.
@@ -112,9 +119,12 @@ struct scq_orders {
   // from the seal, and through it from the close, to the `closed` it returns.
   static constexpr std::memory_order commit = std::memory_order_relaxed;
   // seal: a consumer's CAS, open to sealed. It read the closed bit before, and releases that to
-  // the commit it refuses. seal_refused is its failure: it reads the count of a push in flight,
-  // store-load against commit_done when the consumer then goes to sleep.
-  static constexpr std::memory_order seal = std::memory_order_acq_rel;
+  // the commit it refuses: acquire and release are what the edge needs. seal_refused is its
+  // failure: it reads the count of a push in flight, store-load against commit_done when the
+  // consumer then goes to sleep, so it is seq_cst. And then so is seal: a failure order stronger
+  // than the success order is legal since C++17, but GCC reports it (-Winvalid-memory-model),
+  // and the instruction is the same on x86-64 and on AArch64.
+  static constexpr std::memory_order seal = scq_sc;
   static constexpr std::memory_order seal_refused = scq_sc;
   // After the publish: a fetch_sub. Pairs with seal and seal_refused.
   static constexpr std::memory_order commit_done = scq_sc;
@@ -130,4 +140,4 @@ struct scq_orders {
   static constexpr std::memory_order quiescent = std::memory_order_relaxed;
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

@@ -46,6 +46,11 @@ test('builds the selected targets, everything for an unknown one, what it instal
   const consumer = [{ name: 'consumer_fetch', labels: ['consumer'] }];
   expect(targetsFor(consumer, known)).toEqual([]);
   expect(targetsFor(consumer, new Set(['mpmc_c', 'all']))).toEqual(['mpmc_c']);
+  // A consumer test can be a program too.
+  expect(targetsFor(consumer, new Set(['mpmc_c', 'consumer_fetch']))).toEqual([
+    'consumer_fetch',
+    'mpmc_c',
+  ]);
 });
 
 test('a test without a label is refused: no selection would ever run it', () => {

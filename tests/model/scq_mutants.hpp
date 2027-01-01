@@ -31,12 +31,11 @@ enum class scq_member : std::uint8_t {
   tail_check,
   tail_catch_up,
   catch_up_retry,
-  budget_check,
-  budget_spend,
-  budget_refill,
   look_head,
   look_tail,
   look_entry,
+  mode_check,
+  mode_set,
   fresh_check,
   fresh_take,
   fresh_retry,
@@ -51,13 +50,13 @@ enum class scq_member : std::uint8_t {
   hint,
   quiescent,
 };
-inline constexpr std::array<std::string_view, 29> scq_member_names{
-    "ticket_take",    "entry_observe",  "entry_publish", "entry_skip",    "entry_retry",
-    "entry_consume",  "head_check",     "tail_check",    "tail_catch_up", "catch_up_retry",
-    "budget_check",   "budget_spend",   "budget_refill", "look_head",     "look_tail",
-    "look_entry",     "fresh_check",    "fresh_take",    "fresh_retry",   "close_publish",
-    "close_observe",  "commit",         "seal",          "seal_refused",  "commit_done",
-    "sealed_publish", "sealed_observe", "hint",          "quiescent",
+inline constexpr std::array<std::string_view, 28> scq_member_names{
+    "ticket_take",    "entry_observe", "entry_publish", "entry_skip",    "entry_retry",
+    "entry_consume",  "head_check",    "tail_check",    "tail_catch_up", "catch_up_retry",
+    "look_head",      "look_tail",     "look_entry",    "mode_check",    "mode_set",
+    "fresh_check",    "fresh_take",    "fresh_retry",   "close_publish", "close_observe",
+    "commit",         "seal",          "seal_refused",  "commit_done",   "sealed_publish",
+    "sealed_observe", "hint",          "quiescent",
 };
 
 template <scq_member M>
@@ -79,12 +78,11 @@ struct weakened_scq {
     static constexpr order tail_check = load(scq_member::tail_check, base::tail_check);
     static constexpr order tail_catch_up = rmw(scq_member::tail_catch_up, base::tail_catch_up);
     static constexpr order catch_up_retry = load(scq_member::catch_up_retry, base::catch_up_retry);
-    static constexpr order budget_check = load(scq_member::budget_check, base::budget_check);
-    static constexpr order budget_spend = rmw(scq_member::budget_spend, base::budget_spend);
-    static constexpr order budget_refill = store(scq_member::budget_refill, base::budget_refill);
     static constexpr order look_head = load(scq_member::look_head, base::look_head);
     static constexpr order look_tail = load(scq_member::look_tail, base::look_tail);
     static constexpr order look_entry = load(scq_member::look_entry, base::look_entry);
+    static constexpr order mode_check = load(scq_member::mode_check, base::mode_check);
+    static constexpr order mode_set = store(scq_member::mode_set, base::mode_set);
     static constexpr order fresh_check = load(scq_member::fresh_check, base::fresh_check);
     static constexpr order fresh_take = rmw(scq_member::fresh_take, base::fresh_take);
     static constexpr order fresh_retry = load(scq_member::fresh_retry, base::fresh_retry);
@@ -108,15 +106,15 @@ struct weakened_scq {
            a::entry_retry != b::entry_retry || a::entry_consume != b::entry_consume ||
            a::head_check != b::head_check || a::tail_check != b::tail_check ||
            a::tail_catch_up != b::tail_catch_up || a::catch_up_retry != b::catch_up_retry ||
-           a::budget_check != b::budget_check || a::budget_spend != b::budget_spend ||
-           a::budget_refill != b::budget_refill || a::look_head != b::look_head ||
-           a::look_tail != b::look_tail || a::look_entry != b::look_entry ||
-           a::fresh_check != b::fresh_check || a::fresh_take != b::fresh_take ||
-           a::fresh_retry != b::fresh_retry || a::close_publish != b::close_publish ||
-           a::close_observe != b::close_observe || a::commit != b::commit || a::seal != b::seal ||
-           a::seal_refused != b::seal_refused || a::commit_done != b::commit_done ||
-           a::sealed_publish != b::sealed_publish || a::sealed_observe != b::sealed_observe ||
-           a::hint != b::hint || a::quiescent != b::quiescent;
+           a::look_head != b::look_head || a::look_tail != b::look_tail ||
+           a::look_entry != b::look_entry || a::mode_check != b::mode_check ||
+           a::mode_set != b::mode_set || a::fresh_check != b::fresh_check ||
+           a::fresh_take != b::fresh_take || a::fresh_retry != b::fresh_retry ||
+           a::close_publish != b::close_publish || a::close_observe != b::close_observe ||
+           a::commit != b::commit || a::seal != b::seal || a::seal_refused != b::seal_refused ||
+           a::commit_done != b::commit_done || a::sealed_publish != b::sealed_publish ||
+           a::sealed_observe != b::sealed_observe || a::hint != b::hint ||
+           a::quiescent != b::quiescent;
   }();
 };
 
@@ -153,7 +151,9 @@ void run_scq_ring_programs(scq_hunt& h) {
   h.with("capacity 2", ring_program<ring>({2, {2}, {2}}));
   h.with("two producers", ring_program<ring>({1, {1, 1}, {1}}));
   h.with("two consumers", ring_program<ring>({1, {1}, {1, 1}}));
-  h.with("polls past the budget", ring_program<ring>({1, {1}, {5}}));
+  h.with("polls an empty ring", ring_program<ring>({1, {1}, {5}}));
+  h.with("two laps, tickets mode", ring_program<ring>({2, {2}, {2}}, 2));
+  h.with("polls an empty ring, tickets mode", ring_program<ring>({2, {1}, {5}}, 2));
   h.with("close", ring_program<ring>({1, {1}, {2}, closing::by_a_thread}));
   h.with("close, two producers", ring_program<ring>({1, {1, 1}, {1}, closing::by_a_thread}));
   h.with("close, two consumers", ring_program<ring>({1, {1}, {1, 1}, closing::by_a_thread}));

@@ -30,7 +30,7 @@
 #include <cstring>
 #endif
 
-namespace mpmc::inline v1 {
+namespace mpmc::inline v2 {
 namespace detail {
 
 namespace vm {
@@ -288,4 +288,4 @@ class mapping {
 };
 
 }  // namespace memory
-}  // namespace mpmc::inline v1
+}  // namespace mpmc::inline v2

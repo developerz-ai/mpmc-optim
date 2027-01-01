@@ -52,7 +52,7 @@ struct recording {
 
 }  // namespace
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 template <class T>
 struct reclaim<recording<T>> {
@@ -68,7 +68,7 @@ struct reclaim<recording<T>> {
   }
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail
 
 namespace {
 

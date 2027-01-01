@@ -1,0 +1,85 @@
+name: bench
+
+# By hand only: a measurement answers a question, and the clock of a shared runner is no gate. Method:
+# docs/idea/19-benchmarking.md#github-hosted-runners.
+on:
+  workflow_dispatch:
+    inputs:
+      plan:
+        description: quick takes minutes, full more than an hour
+        type: choice
+        options: [quick, full]
+        default: quick
+      filter:
+        description: Regex on "cell queue", as bench.ts --filter. Empty means every cell
+        type: string
+        default: ''
+      baseline:
+        description: Compare with the headers of this tag, commit or origin/branch. Empty means with other queues
+        type: string
+        default: ''
+      rounds:
+        description: Machines per architecture. The CPU model changes from one to the next
+        type: choice
+        options: ['1', '2', '3', '4', '5']
+        default: '3'
+
+permissions:
+  contents: read
+
+# The only place that reads an input. In the text of a script it would be code.
+env:
+  BENCH_PLAN: ${{ inputs.plan }}
+  BENCH_FILTER: ${{ inputs.filter }}
+  BENCH_BASELINE: ${{ inputs.baseline }}
+
+jobs:
+  bench:
+    name: bench ${{ matrix.os }} ${{ matrix.round }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, ubuntu-26.04-arm]
+        round: ${{ fromJSON('{"1":[1],"2":[1,2],"3":[1,2,3],"4":[1,2,3,4],"5":[1,2,3,4,5]}')[inputs.rounds] }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the baseline may be any commit
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      # A harness that cannot see a slow queue on this machine has nothing to say about a fast one.
+      - run: bun scripts/bench.ts --selftest
+      # A runner is often still busy with its own start. One that stays busy fails: no --allow-busy.
+      - run: >-
+          bun scripts/bench.ts "--$BENCH_PLAN" --retries 5 --out out/bench
+          ${BENCH_FILTER:+--filter="$BENCH_FILTER"}
+          ${BENCH_BASELINE:+--baseline="$BENCH_BASELINE"}
+      - run: cat out/bench/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-${{ matrix.os }}-${{ matrix.round }}
+          path: out/bench
+          if-no-files-found: error
+
+  # One table over all machines. A machine that was refused costs its column, not the table.
+  merge:
+    needs: bench
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bench-*
+          path: out
+      - run: bun scripts/bench-merge.ts out ${BENCH_BASELINE:+--against baseline} >> "$GITHUB_STEP_SUMMARY"

@@ -1,6 +1,6 @@
 # mpmc-optim
 
-Header-only C++23 MPMC queues, bounded, lock-free, sharded and elastic (`include/mpmc`, CMake target `mpmc::mpmc`, `namespace mpmc::inline v1`), a C ABI over it, and the notes that justify both. Correct on Arm and x86-64 first, proved by checkers; then fast. No runtime dependency. v0.x: the API may still break, on purpose and named in the PR.
+Header-only C++23 MPMC queues, bounded, lock-free, sharded and elastic (`include/mpmc`, CMake target `mpmc::mpmc`, `namespace mpmc::inline v2`), a C ABI over it, and the notes that justify both. Correct on Arm and x86-64 first, proved by checkers; then fast. No runtime dependency. v0.x: the API may still break, on purpose and named in the PR.
 
 ## Response rules
 - Lead with the answer. Terse. Paths and commands exact.
@@ -61,7 +61,8 @@ Agents in one checkout: touch only the files in your brief, no git, build in `bu
 - **Green on x86 proves nothing about ordering.** x86 hides a missing acquire or release. Only the model checker, TSan and Arm see it.
 - **No `atomic_thread_fence`.** TSan does not model it, and Helgrind and DRD do not understand C++ atomics.
 - **Spacing is `mpmc::destructive_size`**, never 64 and never `std::hardware_destructive_interference_size`: that one changes with `-mtune`, and a layout must not.
-- **The C ABI is append-only.** Changing a struct field, a constant or a status value in `mpmc.h` breaks programs that were never recompiled.
+- **The C ABI is append-only.** Changing a struct field, a constant or a status value in `mpmc.h` breaks programs that were never recompiled. An exported function never calls another exported one: another loaded libmpmc may answer.
+- **A green gate shows only what its programs reach.** Each queue change gets a fresh `reviewer` who writes attack programs, then a second round on the fixes.
 - **A benchmark number carries machine, pinning, compiler, payload, capacity and spread**, or it is not written down.
 
 ## Definition of done: a new or changed ordering

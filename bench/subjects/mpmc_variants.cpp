@@ -19,6 +19,9 @@ constexpr std::size_t divide_up(std::size_t n, std::size_t by) noexcept {
 
 template <class T, wait_mode W>
 using lock_free = mpmc_queue<T, waiting_t<W>, mpmc::policy::lock_free>;
+template <class T, wait_mode W>
+using lock_free_contiguous =
+    mpmc_queue<T, waiting_t<W>, mpmc::policy::lock_free, mpmc::policy::contiguous>;
 
 // The shards hold the cell's capacity together, as the one ring of the other subjects does. Two
 // workloads are one thread that fills the queue through one handle, and a handle has one shard:
@@ -83,7 +86,14 @@ constexpr subject family[] = {
         .name = "mpmc-lock-free",
         .source = "include/mpmc",
         .contract = "bounded, FIFO, lock-free: a stalled thread costs one slot",
-        .settings = "lock_free; no_wait for poll, spin_then_park for block",
+        .settings = "lock_free, compact layout; no_wait for poll, spin_then_park for block",
+        .takes_allocator = true,
+    }),
+    describe<lock_free_contiguous, poll>({
+        .name = "mpmc-lock-free-contiguous",
+        .source = "include/mpmc",
+        .contract = "bounded, FIFO, lock-free: a stalled thread costs one slot",
+        .settings = "lock_free, contiguous layout, no_wait",
         .takes_allocator = true,
     }),
     describe<sharded, poll>({

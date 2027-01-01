@@ -8,6 +8,11 @@
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <thread>
+
+#if defined(__linux__)
+#include <sched.h>
+#endif
 
 #include "support/check.hpp"
 
@@ -33,6 +38,17 @@ static_assert(listed("1,") == malformed && listed(",1") == malformed &&
 static_assert(listed("-3") == malformed && listed("1-") == malformed);
 static_assert(listed("1-2-3") == malformed && listed("0x10") == malformed);
 static_assert(listed("1 2") == malformed && listed("99999999999999999999") == malformed);
+
+// Every cut of a parser, at the very end of its text: "1-" and "1," above for cpu_list, a space or a
+// newline that comes last here. A constant expression cannot throw, so none of them goes past it.
+static_assert(topology::parse::cpu_max("1 ") == 0 && topology::parse::cpu_max(" 1") == 0);
+static_assert(topology::parse::cgroup_path("\n").empty() &&
+              topology::parse::cgroup_path("0::/") == "/");
+static_assert(topology::parse::trimmed("a") == "a" && topology::parse::trimmed(" \n").empty());
+// And if one did, it would get nothing, where substr throws.
+static_assert(topology::parse::cut("ab", 0) == "ab" && topology::parse::cut("ab", 1, 9) == "b");
+static_assert(topology::parse::cut("ab", 0, 1) == "a" && topology::parse::cut("ab", 2).empty());
+static_assert(topology::parse::cut("ab", 3).empty() && topology::parse::cut({}, 1).empty());
 
 static_assert(topology::parse::cpu_max("max 100000\n") == 0);
 static_assert(topology::parse::cpu_max("200000 100000\n") == 2);
@@ -226,6 +242,28 @@ TEST("topology: missing and malformed files give the fallback") {
   check_facts(deep.read(), {.cpus = 2, .quota_cpus = 0, .cache_groups = 1});
 }
 
+// The kernel's files end below one page. What fills the buffer may be cut off, so it counts for nothing.
+TEST("topology: a file is read up to one page, and not in part") {
+  const auto padded = [](std::string text, std::size_t size) {
+    text.resize(size, ' ');
+    return text;
+  };
+  const tree t("page");
+  t.machine(2, 2);
+  t.write("sys/devices/system/cpu/online", padded("0-3", 4095));
+  t.cache(2, 3, "3", "Unified", padded("2-3", 4095));
+  t.write("proc/self/cgroup", "7:cpu:/" + std::string(3000, 'v') + "\n0::/a\n");
+  t.write("sys/fs/cgroup/a/cpu.max", "100000 100000\n");
+  check_facts(t.read(), {.cpus = 4, .quota_cpus = 1, .cache_groups = 2});
+
+  t.cache(2, 3, "3", "Unified", padded("2-3", 4096));
+  MPMC_CHECK_EQ(t.read().cache_groups, 0);
+  t.write("proc/self/cgroup", padded("0::/a\n", 4096));
+  MPMC_CHECK_EQ(t.read().quota_cpus, 0);
+  t.write("sys/devices/system/cpu/online", padded("0-3", 4096));
+  MPMC_CHECK_EQ(t.read().cpus, 0);
+}
+
 TEST("topology: a container that hides sysfs, and a machine with one cache group") {
   const tree bare("no-cache-dirs");  // CPUs are listed, their cache directories are not
   bare.write("sys/devices/system/cpu/online", "0-7\n");
@@ -256,5 +294,24 @@ TEST("topology: this machine gives a count a queue can be built with") {
               facts.quota_cpus, facts.cache_groups, shards);
   MPMC_CHECK(shards >= 1 && shards <= 64);
   MPMC_CHECK(facts.cpus == 0 || shards <= facts.cpus);
+  MPMC_CHECK_EQ(shards, topology::shard_count(facts));
   MPMC_CHECK_EQ(topology::suggested_shards(1), 1);
 }
+
+#if defined(__linux__)
+// Red first: with read("") in place of the mask, the facts do not change with the affinity.
+TEST("topology: a thread that may run on one CPU is told one shard") {
+  std::size_t cpus = 0;
+  std::size_t shards = 0;
+  std::thread([&] {
+    cpu_set_t mask;
+    CPU_ZERO(&mask);
+    CPU_SET(static_cast<std::size_t>(sched_getcpu()), &mask);
+    if (sched_setaffinity(0, sizeof mask, &mask) != 0) return;  // this thread only
+    cpus = topology::detect().cpus;
+    shards = topology::suggested_shards();
+  }).join();
+  MPMC_CHECK_EQ(cpus, 1);
+  MPMC_CHECK_EQ(shards, 1);
+}
+#endif

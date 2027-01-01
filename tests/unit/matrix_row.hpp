@@ -21,7 +21,7 @@ namespace mpmc_test {
 template <class T>
 std::string short_name() {
 #if defined(__clang__) || defined(__GNUC__)
-  std::string_view name = __PRETTY_FUNCTION__;  // "... [with T = mpmc::v1::policy::spin; ..."
+  std::string_view name = __PRETTY_FUNCTION__;  // "... [with T = mpmc::v2::policy::spin; ..."
   name.remove_prefix(name.find("T = ") + 4);
   name = name.substr(0, name.find_first_of(";]"));
 #else

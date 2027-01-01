@@ -31,7 +31,7 @@
 #include "segment_table.hpp"
 #include "ticket.hpp"
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 template <element T, class Cfg>
 class segment_pool {
@@ -50,8 +50,8 @@ class segment_pool {
     segment_type* const first = make(capacity);
     fixed_.value.capacity = first->capacity();
     fixed_.value.table.set(0, first);
-    grown_.value.count.store(1, orders::index_claim);  // before any other thread exists
-    grown_.value.claimed.store(1, orders::create_look);
+    grown_.value.count.store(1, orders::owned);  // before any other thread exists
+    grown_.value.claimed.store(1, orders::owned);
   }
   segment_pool(const segment_pool&) = delete;
   segment_pool& operator=(const segment_pool&) = delete;
@@ -67,7 +67,7 @@ class segment_pool {
   [[nodiscard]] std::size_t segment_capacity() const noexcept { return fixed_.value.capacity; }
   [[nodiscard]] std::size_t limit() const noexcept { return fixed_.value.limit; }
   [[nodiscard]] std::size_t size() const noexcept {
-    return grown_.value.count.load(orders::index_claim);
+    return grown_.value.count.load(orders::index_observe);
   }
 
   // What acquire() found. `notify`: a spare that was not ready when it was set aside is ready
@@ -81,12 +81,11 @@ class segment_pool {
   // new one. A spare is not ready while a consumer of its last elements is still in a slot;
   // such spares are stepped over, and a stack that holds no ready one is not touched.
   [[nodiscard]] acquired acquire() noexcept {
-    for (bool notify = false;;) {
-      // Before the look at the stack: with every segment claimed by then, a stack without a
-      // ready one is the answer.
+    for (;;) {
+      // Before the look at the stack, and with an edge from the last claim (create_look): with every
+      // segment claimed by then, a stack without a ready one is the answer.
       const bool may_grow = grown_.value.claimed.load(orders::create_look) < limit();
       acquired found = take_ready();
-      found.notify |= notify;
       if (found.segment != nullptr) {
         found.segment->reopen();
         return found;
@@ -96,9 +95,10 @@ class segment_pool {
         found.segment = create();
         return found;
       }
-      // The last ones were claimed since, and may be on the stack by now: look again. The next
-      // look may take another spare than the one that this look has to announce.
-      notify = found.notify;
+      // The last ones were claimed since, and may be on the stack by now: look again. A spare that
+      // this look put back ready needs no notify here. The next look takes it, or a ready one
+      // above it, and the caller notifies after the link or the release. Or another thread has
+      // taken it, and does.
     }
   }
   // Of a segment the caller holds and did not link. The caller notifies a producer.
@@ -130,6 +130,12 @@ class segment_pool {
     if (size() < limit()) return true;
     const ref::word top = grown_.value.spares.load(orders::chain_load);
     return any_ready(top) || grown_.value.spares.load(orders::chain_load) != top;
+  }
+  // Whether acquire() would come back with nothing, seen without a walk: every segment exists or
+  // is claimed, and after that look no spare is on the stack, ready or not. acquire()'s loads, in
+  // its order, which create_look keeps.
+  [[nodiscard]] bool dry() const noexcept {
+    return grown_.value.claimed.load(orders::create_look) >= limit() && ref::is_null(stack_word());
   }
   // The word of the spare stack: it changes with every push and pop.
   [[nodiscard]] ref::word stack_word() const noexcept {
@@ -227,7 +233,7 @@ class segment_pool {
       // The entry follows, and no ref, stack word or link names the index before this thread
       // publishes one.
       if (grown_.value.count.compare_exchange_weak(index, index + 1, orders::index_claim,
-                                                   orders::index_claim)) {
+                                                   orders::index_observe)) {
         break;
       }
     }
@@ -318,4 +324,4 @@ class segment_pool {
   block_of<grown> grown_{};
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

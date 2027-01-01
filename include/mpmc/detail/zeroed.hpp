@@ -1,7 +1,7 @@
 // The promise that lets a ring skip its initialisation pass.
 #pragma once
 
-namespace mpmc::inline v1 {
+namespace mpmc::inline v2 {
 
 // True when every byte `A::allocate` returns reads as zero, declared by the allocator with
 // `using allocates_zeroed = std::true_type;`. A ring whose slots are trivially default
@@ -10,4 +10,4 @@ namespace mpmc::inline v1 {
 template <class A>
 inline constexpr bool allocates_zeroed = requires { requires A::allocates_zeroed::value; };
 
-}  // namespace mpmc::inline v1
+}  // namespace mpmc::inline v2

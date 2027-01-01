@@ -2,10 +2,11 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
- * The archive of a platform is mpmc-c-<platform>.tar.gz. Only platforms that ci-ok grades: Windows
- * joins when its CI job does.
+ * The archive of a platform is mpmc-c-<platform>.tar.gz, on Windows too: `tar` is part of Windows 10
+ * and later, and one format means one packer, the same bytes for the same tree. Only platforms that
+ * ci-ok grades.
  */
-export const PLATFORMS = ['linux-x64', 'linux-arm64', 'macos-arm64'] as const;
+export const PLATFORMS = ['linux-x64', 'linux-arm64', 'macos-arm64', 'windows-x64'] as const;
 export type Platform = (typeof PLATFORMS)[number];
 
 export type Asset = {
@@ -50,10 +51,13 @@ export function releaseAssets(root: string, version: string): Asset[] {
   ];
 }
 
+/** Where Node and the assets disagree on a name. */
+const SYSTEMS: Readonly<Record<string, string>> = { darwin: 'macos', win32: 'windows' };
+
 export function hostPlatform(
   os: string = process.platform,
   arch: string = process.arch,
 ): Platform | null {
-  const name = `${os === 'darwin' ? 'macos' : os}-${arch}`;
+  const name = `${SYSTEMS[os] ?? os}-${arch}`;
   return PLATFORMS.find((platform) => platform === name) ?? null;
 }

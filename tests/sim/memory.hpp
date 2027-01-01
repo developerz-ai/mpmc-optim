@@ -52,7 +52,7 @@ struct allocator {
 
 }  // namespace sim
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 // The contract of reclaim.hpp at its worst: each sequence reads as zero or as before, whichever
 // is less convenient, and other threads run while the pages go. Now and then the system refuses.
@@ -75,4 +75,4 @@ struct reclaim<sim::allocator<T>> {
   }
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

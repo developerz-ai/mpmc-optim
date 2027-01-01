@@ -4,9 +4,11 @@
 #include <cstddef>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "model/elastic_programs.hpp"
+#include "model/elastic_wake_programs.hpp"
 #include "model/report.hpp"
 #include "support/check.hpp"
 
@@ -49,7 +51,9 @@ TEST("elastic: a segment is reused under a consumer that holds its old ref (hole
 }
 
 TEST("elastic: pages go back only when every consumer has left its slot (hole 3)") {
+  // The second: a consumer with an old head ref, on pages that were given back.
   prove_all<plain>({consumer_in_slot,
+                    {1, 4, "uouuuu", {"x", "ooo"}},
                     {1, 3, "uu", {"o", "o"}},
                     {1, 3, "uu", {"o", "ou"}},
                     {2, 3, "uuuu", {"O", "O"}}});
@@ -63,6 +67,24 @@ TEST("elastic: close races growth, and closed is exact across segments") {
       {1, 2, "u", {"u", "u", "c"}},
       {2, 2, "uu", {"U", "c", "o"}},
   });
+}
+
+template <class Cfg>
+void prove_told_of_the_close(const std::string& policy) {
+  for (const auto& [name, how] : {std::pair{"is_closed", told_by::is_closed},
+                                  {"push", told_by::push},
+                                  {"push_n", told_by::push_n}}) {
+    const std::string who = policy + ", told by " + name;
+    prove(who, elastic_closed_then_pop<Cfg>(how, 1, 1));
+    prove(who + ", with a spare", elastic_closed_then_pop<Cfg>(how, 2, 1));
+    prove(who + ", two closers", elastic_closed_then_pop<Cfg>(how, 2, 2));
+    prove(who + ", after uuoo", elastic_closed_then_pop<Cfg>(how, 2, 1, "uuoo"));
+  }
+}
+TEST("elastic: whoever was told of the close pops `closed`, not `empty`") {
+  prove_told_of_the_close<plain>("no_wait");
+  prove_told_of_the_close<model_config<policy::spin>>("spin");
+  prove_told_of_the_close<parking>("park");
 }
 
 TEST("elastic: bulk operations across segments") {
@@ -125,6 +147,17 @@ TEST("elastic, parking: a producer waits for room or for a segment") {
 // half a minute: run by hand, not here.
 TEST("elastic: a spare whose last consumer has not left is not taken") {
   prove_all<plain>({spare_not_ready});
+}
+
+// A producer that takes nothing in the end had a spare in its hands meanwhile. The pool is the
+// shipped one: what is watched is its answer, to drop the executions in which that producer does
+// find a segment.
+TEST("elastic, parking: a spare that was set aside, and is ready when it is put back") {
+  prove("3 x 1: a spare set aside", spare_set_aside<watched<false>>(), with_an_oracle());
+}
+
+TEST("elastic, parking: a spare that was taken and put back unused") {
+  prove("2 x 1: a spare returned", spare_returned<model_config<policy::park>>(), with_an_oracle());
 }
 
 TEST("elastic, parking: close reaches a sleeper on either side") {

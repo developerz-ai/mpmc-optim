@@ -22,6 +22,12 @@ set_target_properties(mpmc_c mpmc_c_shared PROPERTIES OUTPUT_NAME mpmc)
 if(WIN32)
   set_target_properties(mpmc_c PROPERTIES OUTPUT_NAME mpmc_static) # mpmc.lib belongs to mpmc.dll
 endif()
+if(MSVC AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
+  # The Visual C++ runtime inside the DLL, for the reason of -nostdlib++ below: a host in another
+  # language may not have it. The static library has to match its program, so it keeps the default.
+  set_target_properties(mpmc_c_shared PROPERTIES MSVC_RUNTIME_LIBRARY
+                                                 "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 
 foreach(library IN ITEMS mpmc_c mpmc_c_shared)
   target_sources(${library} PUBLIC FILE_SET HEADERS BASE_DIRS "${PROJECT_SOURCE_DIR}/include"

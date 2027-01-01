@@ -5,7 +5,9 @@
 // spare, as after elastic_queue::reserve_segments. Threads that create segments:
 // elastic_create_programs.hpp.
 // Giving pages back is modelled below: the discarded slots are overwritten by the thread that
-// discards them, sequences and elements both.
+// discards them, sequences and elements both. The sequences with a release store: that is the
+// assumption of detail/reclaim.hpp, that who reads such a zero sees what came before the call. With a
+// relaxed one "4 x 1, after uouuuu: x ooo" says `empty` with an element inside.
 #pragma once
 
 #include <array>
@@ -22,7 +24,7 @@
 #include "mpmc/detail/reclaim.hpp"
 #include "mpmc/detail/waiting.hpp"
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 // A discard under the checker: every sequence reads as zero afterwards, and the element storage
 // is written, so that a consumer still inside a slot is a data race or a dead object.
@@ -38,13 +40,13 @@ struct reclaim<mc::allocator<T>> {
     for (std::size_t i = 0; i < n; ++i) {
       slots[i].value.construct(-1, -1);
       slots[i].value.destroy();
-      slots[i].seq.store(0, std::memory_order_relaxed);
+      slots[i].seq.store(0, std::memory_order_release);
     }
     return true;
   }
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail
 
 namespace mc_test {
 
@@ -302,6 +304,18 @@ inline const elastic_shape woken_by_pop{1, 1, "u", {"B", "o"}};
 inline const elastic_shape woken_by_retire{1, 2, "uu", {"B", "oo"}};
 // Both pushes fit and nobody pops: one producer takes the last spare, the other finds none.
 inline const elastic_shape woken_by_link{2, 2, "uu", {"B", "B"}};
+// A producer takes a spare that it does not need after all, because a slot came free or another
+// one linked first, and puts it back beside a sleeper. Without the notify that follows, nobody
+// sleeps too long either. That producer P pushes again and does not say `full`, as the spare is
+// there. So it takes a slot, which a pop or a link made free after the sleeper had seen none, and
+// whose notify woke somebody, W:
+//   - after the spare was back: W finds it.
+//   - before: W takes the slot, and then P does not. Or W finds that P has it: W read P's claim,
+//     by a load or by a claim that it lost, and the claim is a release after the put, so W finds the
+//     spare. Or W took an earlier slot: what it looks at before it leaves (push_actionable)
+//     shows it one of the two, and it passes the wake on.
+inline const std::vector<elastic_shape> spare_not_needed{{1, 2, "u", {"oB", "u"}},
+                                                         {2, 3, "uu", {"B", "B"}}};
 // The head segment is drained and no consumer comes back to move the head off it.
 inline const elastic_shape drained_head_is_room{1, 2, "uu", {"o", "B"}};
 inline const elastic_shape woken_by_close{1, 2, "u", {"PP", "c"}};
@@ -318,6 +332,42 @@ inline const std::vector<elastic_shape> reuse{growth,
                                               stale_consumer,
                                               {1, 2, "u", {"u", "uou", "c"}},
                                               stale_producer};
+
+// A producer loses its claim to a thread that then takes the segment into its next tenure, and the
+// close makes the link of that tenure fail. The word that the lost compare-exchange hands back is of
+// the new tenure, and the producer tries it next: without the edge of tail_claim its guard may still
+// see the old ref, and the element is lost in a spare. What head_claim is for, stale_consumer shows.
+inline const elastic_shape lost_claim{1, 2, "", {"u", "uuou", "c"}};
+
+// A thread that was told of the close pops next, from a queue with nothing inside: `closed`, never
+// `empty`. Nobody else pushes, so a push_n that takes nothing was refused by the close, and its 0
+// must carry the edge as `closed` does. With two closers the one that loses may close the tail. With
+// one segment a producer that saw the tail closed and not why would take it for growth, and say 0
+// for `full`; with a spare it would go round until it sees the end.
+template <class Cfg>
+auto elastic_closed_then_pop(told_by how, std::size_t segments, std::size_t closers,
+                             const std::string& setup = "") {
+  return [how, segments, closers, setup](mc::program& p) {
+    auto& state = p.make<elastic_state<Cfg>>(std::size_t{1}, segments);
+    auto& q = state.q;
+    for (const char op : setup)
+      elastic_step(state, op, elastic_state<Cfg>::most - 1, state.notes[0]);
+    for (std::size_t i = 0; i < closers; ++i) {
+      p.thread([&q] {
+        if (q.chain.close()) q.waiting.wake_all();
+      });
+    }
+    p.thread([&, how] {
+      const auto build = [](auto& cell, std::size_t = 0) noexcept { cell.construct(0, 0); };
+      const bool closed = how == told_by::is_closed ? q.chain.is_closed()
+                          : how == told_by::push    ? q.chain.push(build) == status::closed
+                                                    : q.chain.push_n(1, build) == 0;
+      if (!closed) return;
+      mc::require(q.chain.pop([](item&) noexcept {}) == status::closed,
+                  "empty after the close was seen");
+    });
+  };
+}
 
 inline std::string name_of(const elastic_shape& s) {
   std::string name = std::to_string(s.segments) + " x " + std::to_string(s.capacity);

@@ -10,7 +10,11 @@ namespace {
 using namespace stress;
 namespace policy = mpmc::policy;
 
-TEST("compact, spin_then_park") { stress_matrix<mpmc::queue<wide>>("native default"); }
+TEST("the default") { stress_matrix<mpmc::queue<wide>>("native default"); }
+// `word`: a larger element fills its line, and compact then remaps nothing.
+TEST("compact, spin_then_park, one-word elements") {
+  stress_matrix<mpmc::queue<word, policy::compact>>("native compact word");
+}
 TEST("padded, no_wait, one-word elements") {
   stress_matrix<mpmc::queue<word, policy::padded, policy::no_wait>>("native padded no_wait");
 }

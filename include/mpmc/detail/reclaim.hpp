@@ -1,6 +1,12 @@
 // Giving the pages of an idle slot array back to the system while its address stays readable.
-// After a discard every byte of the array reads as zero or as what it held before: the owner
-// rewrites the sequences before the array is used again, and a late reader acts on neither.
+// After a discard every byte of the array reads as zero or as what it held before. The owner
+// rewrites the sequences before the array is used again.
+//
+// Assumption: a thread that reads such a zero sees what the discarding thread wrote before the call.
+// A consumer with an old head ref may read one as a sequence, takes it for `nothing there yet`, and
+// looks at the ref again. If it could still see the old ref it would say `empty` with elements
+// inside, or sleep on a closed queue. C++ knows of no such edge, and madvise(2) promises none:
+// docs/idea/23-open-questions.md.
 //
 // Opt-in by allocator, because only the allocator knows what its memory is. The primary template
 // never discards. Known here: the default allocator from the size at which it maps, and
@@ -20,7 +26,7 @@
 #include <sys/mman.h>
 #endif
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 namespace vm {
 
@@ -97,4 +103,4 @@ struct reclaim<memory::mapped_allocator<T, Options>> {
   }
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

@@ -2,7 +2,7 @@
 
 **Three class templates with one set of operation names, policies in the type, every operation `noexcept`, failure reported in the return value. No hot path allocates, except a push that grows an `elastic_queue`.** Names follow P0260 where the semantics match, so a later move to `std` is a rename.
 
-Signatures are the headers: [`queue.hpp`](../../include/mpmc/queue.hpp), [`sharded_queue.hpp`](../../include/mpmc/sharded_queue.hpp), [`elastic_queue.hpp`](../../include/mpmc/elastic_queue.hpp), [`topology.hpp`](../../include/mpmc/topology.hpp), [`policy.hpp`](../../include/mpmc/policy.hpp), [`handle.hpp`](../../include/mpmc/handle.hpp), [`stats.hpp`](../../include/mpmc/stats.hpp), [`status.hpp`](../../include/mpmc/status.hpp), [`concepts.hpp`](../../include/mpmc/concepts.hpp); one include: `<mpmc/mpmc.hpp>`. This doc owns the contract and the reasons. The C interface wraps `queue` with its default progress only: [27-c-abi.md](27-c-abi.md).
+Signatures are the headers: [`queue.hpp`](../../include/mpmc/queue.hpp), [`sharded_queue.hpp`](../../include/mpmc/sharded_queue.hpp), [`elastic_queue.hpp`](../../include/mpmc/elastic_queue.hpp), [`topology.hpp`](../../include/mpmc/topology.hpp), [`policy.hpp`](../../include/mpmc/policy.hpp), [`handle.hpp`](../../include/mpmc/handle.hpp), [`stats.hpp`](../../include/mpmc/stats.hpp), [`status.hpp`](../../include/mpmc/status.hpp), [`concepts.hpp`](../../include/mpmc/concepts.hpp); one include: `<mpmc/mpmc.hpp>`. This doc owns the contract and the reasons. The C interface wraps all of them: [27-c-abi.md](27-c-abi.md).
 
 ```cpp
 // check: run
@@ -39,7 +39,7 @@ Start with `queue`. Move when its row below does not fit. Algorithms and proofs:
 | Allocates | constructor | constructor | constructor, a push that grows, `reserve_segments()` | constructor |
 | Calls are made on | queue or handle | queue or handle | queue or handle | handles only |
 
-Shared atomic RMWs for one push and one pop: 1 + 1, and 6 + 4 with `lock_free` ([03-algorithms.md](03-algorithms.md#c-scq-lock-free-bounded-ring-shipped-as-policylock_free)). No throughput figure exists for any of them ([23-open-questions.md](23-open-questions.md)).
+Shared atomic RMWs for one push and one pop: 1 + 1, and 6 + 4 with `lock_free` ([03-algorithms.md](03-algorithms.md#c-scq-lock-free-bounded-ring-shipped-as-policylock_free)). Measured throughput and latency, on machines with 4 CPUs only: [benchmarks.md](../benchmarks.md#every-queue).
 
 ## Rules
 
@@ -205,7 +205,7 @@ How many shards: `mpmc::topology::suggested_shards()`, one per last-level-cache 
 |---|---|---|---|
 | wait | `no_wait`, `spin`, `spin_then_park`, `park` | `spin_then_park` | [07-waiting.md](07-waiting.md) |
 | progress | `mutex_free`, `lock_free` | `mutex_free` | [`policy::lock_free`](#policylock_free) |
-| layout | `compact`, `contiguous`, `padded` | `compact` | [09-cache-friendly-allocation.md](09-cache-friendly-allocation.md) |
+| layout | `contiguous`, `compact`, `padded` | `contiguous`; `compact` where `lock_free` selects the lock-free core (not with both single roles) | [09-cache-friendly-allocation.md](09-cache-friendly-allocation.md) |
 | capacity | `dynamic_capacity`, `static_capacity<N>` | `dynamic_capacity` | this doc |
 | producers | `multi_producer`, `single_producer` | `multi_producer` | [03-algorithms.md](03-algorithms.md) |
 | consumers | `multi_consumer`, `single_consumer` | `multi_consumer` | same |
@@ -260,7 +260,9 @@ P0260 status, as of 2026-11: R20 is dated 2026-07-12 and addressed to LEWG. It d
 
 ## ABI and versioning
 
-- Header-only C++: no library ABI, but users put `queue<T>` in their own interfaces. The namespace is `mpmc::inline v1`; a layout change bumps it.
+- Header-only C++: no library ABI, but users put `queue<T>` in their own interfaces. The namespace is `mpmc::inline v2`.
+- **A release bumps the inline namespace when code compiled against the older headers could share a queue object with new code and behave differently.** Size and member offsets are the obvious case. The other is the protocol: which words an operation reads and writes, what they mean, their orderings. Example: after v0.2.0 `close()` also raises a hint beside the head, and a failed pop looks at the closed bit only when the hint is up. Same size, same type name; without a bump an old `close()` and a new `pop()` link into one program, and the pop never says `closed`.
+- The link error is the point: with another namespace the mixed program does not link, instead of losing a close at run time. One bump covers everything that changes in a release. Not needed for a change that only one side of a call can see (speed, a new function), nor for a changed default: a policy is part of the type's name.
 - Everything that changes layout is in the type or the inline namespace, never `NDEBUG`. Of the two macros that exist, `MPMC_PARK_PORTABLE` may differ between translation units: the parking implementation is part of the queue type's name, so each unit parks its own queues and a queue handed to a unit built the other way does not link ([07-waiting.md](07-waiting.md)). `MPMC_DESTRUCTIVE_SIZE` is set for every translation unit or none. So are exceptions: on or off for every translation unit that includes the headers, because a constructor compiled both ways is one function to the linker, and a unit that catches may get the copy that aborts ([`detail/raise.hpp`](../../include/mpmc/detail/raise.hpp)). Linking the C library, which is built without, into a program with exceptions is safe: it shares no constructor with the program.
 - `<mpmc/version.hpp>` is generated from the git tag ([21-build-and-toolchain.md](21-build-and-toolchain.md)). Before 1.0 a minor release may break the API.
 - The C ABI has its own promise: [27-c-abi.md](27-c-abi.md).

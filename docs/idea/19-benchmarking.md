@@ -2,7 +2,7 @@
 
 **A number counts only with its machine, pinning, compiler, flags, payload, capacity, occupancy and spread, and only if the difference it claims is larger than run-to-run noise.** Everything else is a hypothesis ([01-vision.md](01-vision.md)).
 
-Run it with `bun scripts/bench.ts --quick` (`--selftest` first). The harness is [`bench/`](../../bench): one process per repetition, variants interleaved, and it refuses a busy machine. This file holds the method, never a result. Do not run benchmarks on a shared box.
+Run it with `bun scripts/bench.ts --quick` (`--selftest` first). The harness is [`bench/`](../../bench): one process per repetition, variants interleaved, and it refuses a busy machine. This file holds the method, never a result: those are in [benchmarks.md](../benchmarks.md). A shared box can show a ratio inside one run, repeated on several machines, and nothing else: [GitHub-hosted runners](#github-hosted-runners).
 
 ## Rules
 
@@ -225,6 +225,7 @@ Pitfalls:
 - What to do instead: keep ASLR on and use many process runs, so layout is sampled; vary link order or function alignment (`-falign-functions`, [21-build-and-toolchain.md](21-build-and-toolchain.md)) as an extra axis for any win under a few percent; confirm with a mechanism (fewer instructions, fewer misses, fewer HITMs).
 - Disabling ASLR picks one layout and measures it precisely. That is lower variance and the same bias. Use it for debugging a result, not for publishing one.
 - A change with no mechanism and a small speedup is layout noise until shown otherwise.
+- Worst in the refusal loops (`full-push`, `empty-poll`): a few instructions, so one more line of the code cache per lap shows. Measured 2026-12-29: `mpmc-sharded` in `full-push` at 0.84x and 0.86x of a build with the same 84 instructions (EPYC 9V45 and Xeon 8370C, GCC 15.2). A difference of that size there needs the instruction count or the disassembly before it is called a regression.
 
 ## Statistics
 
@@ -240,6 +241,9 @@ Pitfalls:
 - Samples inside one process are correlated. Ten million op latencies from one run are one observation of that run's layout and schedule, for the purpose of comparing builds.
 - Tail percentiles need samples: p99.99 from 10,000 samples is one data point. Pool across runs or run longer, and report the sample count.
 - Never average percentiles across threads or runs. Merge the histograms, then read the percentile.
+- Judge p50 and p99, each by its interval. A noisy p99 is a tie by itself, and hides that the median got worse. `report.md` decides on one metric per cell; `bench-merge.ts` marks both.
+- "The ranges of all processes are disjoint" is stricter than "the 95% intervals do not overlap", and with 11 processes it hides losses. Use the intervals.
+- An interval that is wide because the processes fall into two groups is not noise around one value. Look at the single runs in `results.json`: the median says which group had the majority, not how fast the queue is.
 - Many cells, many tests: at a 0.05 threshold a 200-cell matrix yields about 10 false "wins" by chance. Require replication on a second machine or apply a correction (Holm).
 - Georges et al. is the standard reference for why single-number comparisons mislead ([OOPSLA 2007](https://dl.acm.org/doi/10.1145/1297027.1297033)).
 
@@ -278,6 +282,8 @@ command:     <the one command that reruns this>
 
 ## Regression gates in CI
 
+Of these, only the layout asserts are built (As of 2026-12): CI runs no benchmark.
+
 | Gate | Signal | Where | Catches | Misses |
 |---|---|---|---|---|
 | Instruction count | `perf stat -e instructions:u -x, -- ./micro` or `valgrind --tool=cachegrind` ([16-sanitizers-and-valgrind.md](16-sanitizers-and-valgrind.md)) | Every PR | Lost inlining, extra branches, accidental copies on the uncontended path | Everything about coherence: the cost that matters most for MPMC |
@@ -285,10 +291,25 @@ command:     <the one command that reruns this>
 | Threaded throughput and tail | The matrix base cells, Mann-Whitney against the stored baseline plus an effect threshold | Nightly, dedicated runner | Real regressions | Small ones below noise |
 
 - Instruction counts repeat to a fraction of a percent, which is why SQLite steers its optimisation work with Cachegrind ([sqlite.org/cpu.html](https://sqlite.org/cpu.html)). They are a proxy. A change that removes instructions and adds a contended line is a regression the gate will applaud.
-- Hosted CI VMs often expose no PMU, so `perf stat -e instructions` reports `<not supported>`. Cachegrind works anywhere. Hypothesis to check per runner type.
+- GitHub-hosted runners give the harness no hardware counters: none in 36 runs on 8 CPU models, x86-64 and Arm (2026-12-29). Cachegrind works anywhere.
 - Gate on single-thread binaries only. Instruction counts of spinning threads measure how long they spun.
 - Thresholds are set from the measured run-to-run spread of the gate itself, not picked. Record the spread first.
 - Never gate PRs on wall-clock time from shared runners.
+
+## GitHub-hosted runners
+
+[`bench.yml`](../../.github/workflows/bench.yml) measures on them, by hand only, so anybody can repeat a result. They are shared machines, and a claim from them has these limits (as of 2026-12):
+
+| Fact | So |
+|---|---|
+| The CPU model changes from run to run: Xeon 6975P-C, 8370C and 8573C, EPYC 7763, 9V74 and 9V45, Neoverse-N2 and V3 so far | Compare inside one run only. A claim needs the same sign on several models: `rounds` starts that many machines per architecture |
+| 4 vCPUs. On x86-64 that is two cores with SMT, on Arm four cores | `2x2` on x86-64 pairs each consumer with a producer on one core. Nothing here speaks for many cores, several L3 groups or sockets |
+| Most pass the quiet check (at most half a CPU busy, at most 1% stolen), some at the second look | `--retries` looks again, then the job fails. Never `--allow-busy` |
+| No hardware counters | A runner says that something is slower, not why. Find the cause on a machine with a PMU |
+
+- `quick` finds what to look at. Before a decision, repeat the cells in question with `full`: 11 processes instead of 5.
+- [`bench-merge.ts`](../../scripts/bench-merge.ts) puts the machines side by side: medians, or the ratio to a baseline, to the best competitor or to one queue, with the losses first.
+- Leave out cells where both sides are the same code: from 25 bytes of payload up, `compact` and `contiguous` are. They show noise, not a tie.
 
 ## Harness choice
 

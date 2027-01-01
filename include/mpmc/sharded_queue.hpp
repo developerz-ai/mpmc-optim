@@ -42,7 +42,7 @@
 #include "queue.hpp"
 #include "stats.hpp"
 
-namespace mpmc::inline v1 {
+namespace mpmc::inline v2 {
 
 namespace detail {
 
@@ -226,4 +226,4 @@ class basic_sharded_queue : public detail::shard_ops {
 template <class T, class... Policies>
 using sharded_queue = basic_sharded_queue<T, detail::make_config<Policies...>>;
 
-}  // namespace mpmc::inline v1
+}  // namespace mpmc::inline v2

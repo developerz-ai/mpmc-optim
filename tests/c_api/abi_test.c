@@ -1,4 +1,4 @@
-/* ABI version 1, written out a second time. A line here that stops compiling is a broken promise to
+/* The ABI, version by version, written out a second time. A line here that stops compiling is a broken promise to
  * every program that is already linked: change mpmc.h back, not this file. Additions are new lines. */
 #include <stddef.h>
 #include <string.h>
@@ -22,11 +22,17 @@ PIN(MPMC_MEMORY_LAZY == 0);
 PIN(MPMC_MEMORY_PREFAULT == 1);
 PIN(MPMC_MEMORY_HUGE == 2);
 PIN(MPMC_FOREVER == UINT64_MAX);
-PIN(MPMC_ABI_VERSION >= 1);
 PIN(MPMC_ELEMENT_SIZE_MAX >= 1024);
+/* Version 2. */
+PIN(MPMC_ABI_VERSION >= 2);
+PIN(MPMC_KIND_BOUNDED == 0);
+PIN(MPMC_KIND_LOCK_FREE == 1);
+PIN(MPMC_KIND_ELASTIC == 2);
+PIN(MPMC_KIND_SHARDED == 3);
+PIN(MPMC_PARTS_MAX >= 4096);
 
 PIN(_Generic((mpmc_status)0, int32_t: 1, default: 0));
-PIN(sizeof(mpmc_options) >= 32);
+PIN(sizeof(mpmc_options) >= 40);
 PIN(_Alignof(mpmc_options) == _Alignof(uint64_t));
 
 #define PIN_FIELD(name, type, offset)            \
@@ -39,6 +45,8 @@ PIN_FIELD(element_size, uint32_t, 16);
 PIN_FIELD(wait, uint32_t, 20);
 PIN_FIELD(memory, uint32_t, 24);
 PIN_FIELD(reserved, uint32_t, 28);
+PIN_FIELD(kind, uint32_t, 32);
+PIN_FIELD(parts, uint32_t, 36);
 
 /* Each initialiser needs a warning-free conversion, so a changed signature does not compile. */
 static const struct {
@@ -60,11 +68,15 @@ static const struct {
   const char* (*status_string)(mpmc_status);
   const char* (*version)(void);
   uint32_t (*abi_version)(void);
+  mpmc_status (*open_producer)(mpmc_queue*, mpmc_queue**);
+  mpmc_status (*open_consumer)(mpmc_queue*, mpmc_queue**);
+  uint32_t (*parts)(const mpmc_queue*);
 } functions = {
-    mpmc_create,        mpmc_destroy,   mpmc_try_push,    mpmc_try_pop,     mpmc_push,
-    mpmc_pop,           mpmc_push_for,  mpmc_pop_for,     mpmc_try_push_n,  mpmc_try_pop_n,
-    mpmc_close,         mpmc_is_closed, mpmc_capacity,    mpmc_size_approx, mpmc_element_size,
-    mpmc_status_string, mpmc_version,   mpmc_abi_version,
+    mpmc_create,        mpmc_destroy,   mpmc_try_push,    mpmc_try_pop,       mpmc_push,
+    mpmc_pop,           mpmc_push_for,  mpmc_pop_for,     mpmc_try_push_n,    mpmc_try_pop_n,
+    mpmc_close,         mpmc_is_closed, mpmc_capacity,    mpmc_size_approx,   mpmc_element_size,
+    mpmc_status_string, mpmc_version,   mpmc_abi_version, mpmc_open_producer, mpmc_open_consumer,
+    mpmc_parts,
 };
 
 int main(void) {

@@ -263,6 +263,8 @@ Elsewhere:
 
 "Proved" means: this program, at this size, under this model. The checker is itself tested: litmus tests (`litmus_test.cpp`), seeded bugs (`detection_test.cpp`), and the search against two brute-force enumerations (`differential_test.cpp`). x86-64 and AArch64 only; skipped under TSan and RTSan (it switches stacks by hand).
 
+**A missing ordering that nobody thought of has no program and no mutant.** For one rule of the elastic queue, `full` only where room was missing, [`elastic_differential_test.cpp`](../../tests/model/elastic_differential_test.cpp) goes through small programs by itself: each runs with `seq_cst` at every operation and with the shipped orders, and what only the second refuses lacks an edge. It found three that a review had not (2026-12-29), and it goes red on the headers of v0.2.0. It says nothing about larger programs, nor about a refusal that `seq_cst` allows too.
+
 External checkers, as a second opinion (none run here):
 
 | Tool | Checks | Notes |
@@ -307,6 +309,17 @@ Source: [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml).
 | When | Contents |
 |---|---|
 | Every PR | Repo checks and snippets (x86-64, arm64); `dev` and `release` builds on GCC 14, GCC 15, Clang 20, Clang 22, arm64 included; ASan+UBSan; TSan; model and mutation; clang-tidy; release rehearsal |
-| main, tags, weekly; PRs touching platform code or CI | macOS arm64, libc++, Windows (reports only) |
+| main, tags, weekly; PRs touching platform code or CI | macOS arm64, libc++, [Windows](#windows) |
 | main, tags, weekly; PRs touching packaging, install rules, release code or CI | vcpkg and Conan package routes |
 | Not on PRs | Valgrind, long stress (x86-64, arm64), TSan arm64, long fuzz |
+
+### Windows
+
+As of 2026-12: Windows Server 2025, x64 only, MSVC 19.52. Graded like macOS.
+
+| Runs | Does not run |
+|---|---|
+| Tests labelled `unit`, `stress` and `fuzz`: the queues, waiting on `WaitOnAddress` and on the portable path, mapped memory, the C interface, a replay of the fuzz corpus | Model checker, mutants, simulator: their stack switch is not written for Windows |
+| The release rehearsal: the single header and the amalgamated C source with `cl /sdl`; FetchContent; the prebuilt C library through `find_package`, with plain `cl`, and loaded by Bun, whose Workers share a queue | Tests that `fork` (misuse caught at run time) or need pthreads (C threads); `compile-fail` and `consumer`, which pass GCC's flags; sanitizers, Valgrind, the search for new fuzz inputs |
+
+So nothing there can see a weak ordering: x86 hides it. That proof is the model checker's, TSan's and Arm's, on the same headers.

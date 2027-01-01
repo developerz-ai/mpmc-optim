@@ -65,6 +65,22 @@ TEST("elastic, segments made by threads: the words of the chain, one step weaker
   must_be_caught<elastic_member::chain_load>();
 }
 
+// Each write that takes the last room of one place, and each look that finds it gone.
+template <elastic_member M>
+void must_refuse(const create_shape& s) {
+  trial<M> t;
+  t.with(name_of(s), create_program<creating<policy::no_wait, weakened<M>>>(s));
+  t.must_have_failed();
+}
+TEST("elastic, segments made by threads: what orders the places where room can be") {
+  must_refuse<elastic_member::create_claim>(spare_then_last_claim.front());
+  must_refuse<elastic_member::create_look>(spare_then_last_claim.front());
+  must_refuse<elastic_member::tail_claim>(spare_then_last_slot);
+  must_refuse<elastic_member::spare_observe>(drained_then_last_spare);
+  must_refuse<elastic_member::index_claim>(spare_then_last_index);
+  must_refuse<elastic_member::index_observe>(spare_then_last_index);
+}
+
 // Of the segments themselves nothing rests on this edge. An allocator with plain state does.
 template <elastic_member M>
 void must_be_caught_by_the_ledger() {
@@ -76,7 +92,7 @@ void must_be_caught_by_the_ledger() {
   t.must_have_failed();
 }
 TEST("elastic, segments made by threads: the claim that a refusal gives back, one step weaker") {
-  must_be_caught_by_the_ledger<elastic_member::create_claim>();
+  must_be_caught_by_the_ledger<elastic_member::create_claim_acquire>();
   must_be_caught_by_the_ledger<elastic_member::create_return>();
 }
 

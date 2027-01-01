@@ -1,4 +1,12 @@
-import { type Group, type Headline, isOurs, metricsOf, type Row, verdictInGroup } from './analysis';
+import {
+  fairnessOf,
+  type Group,
+  type Headline,
+  isOurs,
+  metricsOf,
+  type Row,
+  verdictInGroup,
+} from './analysis';
 import { type Cell, cellName, type Subject } from './cells';
 import type { Result } from './driver';
 import type { Machine } from './facts';
@@ -6,6 +14,8 @@ import type { Timing } from './matrix';
 import { type Estimate, median, type Verdict } from './stats';
 
 export type ReportInput = {
+  /** Day of the run, UTC. */
+  readonly date: string;
   readonly machine: Machine;
   readonly timing: Timing;
   readonly command: string;
@@ -34,19 +44,24 @@ export const number = (value: number, digits: number) =>
         minimumFractionDigits: digits,
         maximumFractionDigits: digits,
       });
-const interval = (e: Estimate, digits: number) =>
+export const interval = (e: Estimate, digits: number) =>
   `${number(e.median, digits)} [${number(e.low, digits)}, ${number(e.high, digits)}]`;
-const table = (head: readonly string[], rows: readonly (readonly string[])[]) =>
+export const table = (head: readonly string[], rows: readonly (readonly string[])[]) =>
   [head, head.map(() => '---'), ...rows].map((cells) => `| ${cells.join(' | ')} |`).join('\n');
-const mebi = (bytes: number) =>
+export const mebi = (bytes: number) =>
   bytes >= 2 ** 20 ? `${Math.round(bytes / 2 ** 20)} MiB` : `${Math.round(bytes / 2 ** 10)} KiB`;
-const count = (headlines: readonly Headline[], verdict: Verdict) =>
+export const count = (headlines: readonly Headline[], verdict: Verdict) =>
   headlines.filter((h) => h.verdict === verdict).length;
 
-const VERDICT: Readonly<Record<Verdict, string>> = { win: '**win**', loss: 'LOSS', tie: 'tie' };
+export const VERDICT: Readonly<Record<Verdict, string>> = {
+  win: '**win**',
+  loss: 'LOSS',
+  tie: 'tie',
+};
 
 function machineSection({ machine: m, timing, ...run }: ReportInput): string {
   return `\`\`\`text
+date:       ${run.date}
 machine:    ${m.cpu}, ${m.cpus} CPUs on ${m.cores} cores, ${m.l3Groups} L3 group(s), ${m.numaNodes} NUMA node(s)
 caches:     L1d ${mebi(m.caches.l1d)}, L2 ${mebi(m.caches.l2)}, L3 ${mebi(m.caches.l3)}
 virtual:    ${m.virtualised}, ${(run.stolenShare * 100).toFixed(1)}% of CPU time stolen during the run
@@ -118,7 +133,7 @@ function notesOf(cell: Cell, row: Row): string {
     return values.length === row.results.length ? median(values) : null;
   };
   const holds = row.results[0]?.capacity ?? cell.capacity;
-  const jain = over((r) => Math.min(r.producers?.jain ?? 1, r.consumers?.jain ?? 1));
+  const jain = fairnessOf(cell, row);
   const perOp = (label: string, read: (r: Result) => number | null) => {
     const value = over((r) => {
       const events = read(r);
@@ -129,7 +144,7 @@ function notesOf(cell: Cell, row: Row): string {
   return [
     cell.batch > 1 && !row.contender.subject.native_batch && 'batch is a loop',
     holds !== cell.capacity && `holds ${holds}`,
-    cell.workload === 'throughput' && jain !== null && `Jain ${jain.toFixed(2)}`,
+    jain !== null && `Jain ${jain.toFixed(2)}`,
     perOp('instructions', (r) => r.counters.instructions),
     perOp('cycles', (r) => r.counters.cycles),
     perOp('cache misses', (r) => r.counters.cache_misses),
@@ -163,8 +178,13 @@ ${table(
 ${warnings.length ? `\n${[...new Set(warnings)].join('\n')}\n` : ''}`;
 }
 
+export const renderQueues = (subjects: readonly Subject[]) =>
+  table(
+    ['Name', 'Source', 'Promises', 'Settings'],
+    subjects.map((s) => [s.name, s.source, s.contract, s.settings]),
+  );
+
 export function renderReport(input: ReportInput): string {
-  const subjects = input.subjects.map((s) => [s.name, s.source, s.contract, s.settings]);
   const busy = input.busy
     ? `> **NOT A RESULT.** The machine was busy: ${input.busy}. These numbers only show that the harness runs.\n\n`
     : '';
@@ -178,7 +198,7 @@ ${summarySection(input)}
 
 ## Queues
 
-${table(['Name', 'Source', 'Promises', 'Settings'], subjects)}
+${renderQueues(input.subjects)}
 
 ## Every cell
 

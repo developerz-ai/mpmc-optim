@@ -61,23 +61,25 @@ struct shape {
   std::size_t pop_batch = 0;
 };
 
-// Names for a trace, in the order the ring creates its atomics and cells.
-inline std::vector<std::string> ring_names(std::size_t capacity) {
+// Names for a trace, in the order the ring creates its atomics and cells. spsc_ring has no hint of a
+// close.
+inline std::vector<std::string> ring_names(std::size_t capacity, bool has_hint = true) {
   std::vector<std::string> names;
   for (std::size_t i = 0; i < capacity; ++i) {
     names.push_back("seq" + std::to_string(i));
     names.push_back("cell" + std::to_string(i));
   }
   names.insert(names.end(), {"tail", "head"});
+  if (has_hint) names.push_back("closing");
   return names;
 }
 
 // What the caller did before it closed the ring, one cell per thread that may look at it: a
 // `closed` result happens-after the close, or the look is a data race.
 using close_notes = std::array<mc::cell<int>, mc::max_threads>;
-inline mc::options with_names(std::size_t capacity) {
+inline mc::options with_names(std::size_t capacity, bool has_hint = true) {
   mc::options opts;
-  opts.names = ring_names(capacity);
+  opts.names = ring_names(capacity, has_hint);
   for (int t = 0; t < mc::max_threads; ++t) opts.names.push_back("note" + std::to_string(t));
   return opts;
 }
@@ -183,11 +185,19 @@ void judge(ring_state<Ring>& state, const shape& s) {
               "a full ring took an element");
 }
 
-// The program of a shape. The ring starts one lap before the 64-bit wrap.
+// The program of a shape. The ring starts one lap before the 64-bit wrap. `warm_up` elements go
+// through it before the threads start: what that leaves behind is the ring's business.
 template <class Ring>
-auto ring_program(const shape& s) {
-  return [s](mc::program& p) {
+auto ring_program(const shape& s, std::size_t warm_up = 0) {
+  return [s, warm_up](mc::program& p) {
     auto& state = p.make<ring_state<Ring>>(s.capacity);
+    for (std::size_t i = 0; i < warm_up; ++i) {
+      mc::require(state.ring.push([](auto& cell) { cell.construct(0, 0); }) == status::ok,
+                  "warm-up");
+    }
+    for (std::size_t i = 0; i < warm_up; ++i) {
+      mc::require(state.ring.pop([](item&) {}) == status::ok, "warm-up");
+    }
     p.finally([&] { judge(state, s); });
     p.finally([&] {
       if (s.close == closing::never) return;
@@ -231,6 +241,25 @@ auto closed_flag_program() {
       if (ring.is_closed()) mc::require(note.get() == 1, "closed without a close");
     });
     p.finally([&] { note.destroy(); });
+  };
+}
+
+// The hint of a close never hides it: whoever saw the ring closed gets `closed` from the next pop of
+// the empty ring. A push_n that takes nothing from an empty ring can only have met the closed bit.
+enum class told_by : std::uint8_t { is_closed, push, push_n };
+template <class Ring>
+auto closed_then_pop_program(told_by how, std::size_t capacity = 1) {
+  return [how, capacity](mc::program& p) {
+    auto& ring = p.make<Ring>(capacity, typename Ring::allocator_type{}, detail::first_lap{1});
+    p.thread([&] { mc::require(ring.close(), "the first close did not close"); });
+    p.thread([&, how] {
+      const auto build = [](auto& cell, std::size_t = 0) { cell.construct(0, 0); };
+      const bool closed = how == told_by::is_closed ? ring.is_closed()
+                          : how == told_by::push    ? ring.push(build) == status::closed
+                                                    : ring.push_n(1, build) == 0;
+      if (!closed) return;
+      mc::require(ring.pop([](item&) {}) == status::closed, "empty after the close was seen");
+    });
   };
 }
 

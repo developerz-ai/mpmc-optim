@@ -5,8 +5,9 @@ the source of truth for rules, `docs/idea/` for design. Stay under 12,000 charac
 
 ## Stack
 
-Header-only C++23 MPMC queues in `include/mpmc/` (bounded, `policy::lock_free`, sharded, elastic), and a C ABI over the bounded one (`include/mpmc/mpmc.h`, `src/`). GCC and Clang, libstdc++ and libc++, x86-64 and AArch64, Linux
-and macOS. No runtime dependency. Repo tooling is Bun TypeScript in `scripts/`; tests use `tests/support/check.hpp`, no
+Header-only C++23 MPMC queues in `include/mpmc/` (bounded, `policy::lock_free`, sharded, elastic), and a C ABI over all
+of them (`include/mpmc/mpmc.h`, `src/`). GCC and Clang, libstdc++ and libc++, x86-64 and AArch64, Linux and macOS; MSVC
+on Windows x64, graded, where the model checker and the simulator do not run. No runtime dependency. Repo tooling is Bun TypeScript in `scripts/`; tests use `tests/support/check.hpp`, no
 framework. The gate is `bin/check`. CI's `ci-ok` job is red when any leg is red.
 
 ## Evidence a finding needs
@@ -57,6 +58,9 @@ framework. The gate is `bin/check`. CI's `ci-ok` job is red when any leg is red.
 - A header that does not compile alone, needs exceptions or RTTI, or leaks a macro without the `MPMC_` prefix.
 - C ABI: a struct field, constant or status value changed, removed or reordered instead of appended. An exception, a C++
   runtime symbol or an unprefixed symbol that crosses the boundary. Queue logic written in the wrapper.
+- C ABI, every kind (`docs/idea/27-c-abi.md`): a function that works for some kinds or ends and is not refused with
+  `MPMC_INVALID` by the rest; an exported function that calls another exported one; an allocation after `mpmc_create`
+  and `mpmc_open_*`.
 
 **Tests**
 - Library code edited, macro-patched or `#ifdef`-ed for a test. Tests enter through `detail::use_backend`,

@@ -25,8 +25,12 @@
 //     producer asleep at the segment limit waits for a segment, and no pop need follow.
 //   - A drained head segment is a spare in waiting: a producer that finds none moves the head
 //     off it itself, pass_drained_head(), and does not depend on a consumer coming back.
+//   - `full` and `empty` are answered with loads only: stays_full(), nothing_at(). Whoever is refused
+//     asks again and again. Per element, only the slot is read of what the other side writes; a push
+//     also reads the head ref, the spare stack and one slot of the head segment, which change once a
+//     segment. The exception is an allocator that refuses: each push claims, asks and gives back.
 //   - `closed` from a pop: the head segment is drained, its next is end, and the head ref is
-//     still the same after both were read: shift_head().
+//     still the same after both were read: next_head().
 //
 // Mutex-free, not lock-free: a producer stalled between claim and publish stops consumers at
 // its ticket, as in the ring, and the chain meanwhile grows behind it up to the limit. Linking,
@@ -54,12 +58,12 @@
 #include "ticket.hpp"
 #include "waiting.hpp"
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 // What gave a producer room, other than a pop.
 enum class room : std::uint8_t {
   linked,    // a segment was linked: the tail has free slots
-  returned,  // a spare that was taken to be linked went back on the stack
+  returned,  // a spare that was taken went back on the stack: unused, or set aside and now ready
   retired,   // a segment left the chain and is a spare
   reserved,  // spares were allocated
 };
@@ -110,23 +114,27 @@ class chain {
   // tail segment is full and no other is to be had (limit, or the allocator refused).
   template <class Build>
   MPMC_ALWAYS_INLINE status push(Build&& build) noexcept {
-    const ref::word r = tail_.value.load(orders::chain_load);
-    const found first = pool().at(r).push(still(tail_.value, r), build);
-    if (first == found::ok) [[likely]]
-      return status::ok;
-    static_assert(std::is_nothrow_constructible_v<std::remove_cvref_t<Build>, Build>);
-    return push_slow<std::remove_cvref_t<Build>>(r, first, std::forward<Build>(build));
+    for (;;) {
+      const ref::word r = tail_.value.load(orders::chain_load);
+      segment_type& s = pool().at(r);
+      const found what = s.push(still(tail_.value, r), build);
+      if (what == found::ok) [[likely]]
+        return status::ok;
+      if (const status t = shift_tail(r, s, what); t != status::ok) return t;
+    }
   }
 
   // `take(T&)` consumes the element in place. Runs iff the result is ok.
   template <class Take>
   MPMC_ALWAYS_INLINE status pop(Take&& take) noexcept {
-    const ref::word r = head_.value.load(orders::chain_load);
-    const found first = pool().at(r).pop(still(head_.value, r), take);
-    if (first == found::ok) [[likely]]
-      return status::ok;
-    static_assert(std::is_nothrow_constructible_v<std::remove_cvref_t<Take>, Take>);
-    return pop_slow<std::remove_cvref_t<Take>>(r, first, std::forward<Take>(take));
+    for (;;) {
+      const ref::word r = head_.value.load(orders::chain_load);
+      segment_type& s = pool().at(r);
+      const found what = s.pop(still(head_.value, r), take);
+      if (what == found::ok) [[likely]]
+        return status::ok;
+      if (const status t = shift_head(r, s, what); t != status::ok) return t;
+    }
   }
 
   // `build(cell&, i)`, i ascending from 0. One claim, as the ring's: the run of free slots at
@@ -257,33 +265,46 @@ class chain {
   [[nodiscard]] static auto still(const link& word, ref::word r) noexcept {
     return [&word, r]() noexcept { return word.load(orders::guard) == r; };
   }
-  // chain_publish: pairs with chain_load. False when the ref was not `from`.
+  // False when the ref was not `from`. A look first (guard): most callers come after the thread
+  // that moved it, and a compare-exchange that fails takes the line from everybody who reads it.
+  // The look cannot miss that the ref has yet to leave `from`: it returns nothing older than what the
+  // caller's past holds, and `from` is in there. The caller read it in this word. Or, for the tail, it
+  // read the link behind `from`, in the tenure of `from` because the head ref was loaded with
+  // chain_load, and whoever made that link had come by `from` in the tail ref.
+  // chain_publish: pairs with chain_load.
   static bool move(link& word, ref::word from, ref::word to) noexcept {
-    return word.compare_exchange_strong(from, to, orders::chain_publish, orders::chain_retry);
+    return word.load(orders::guard) == from &&
+           word.compare_exchange_strong(from, to, orders::chain_publish, orders::chain_retry);
   }
 
-  template <class Build>
-  MPMC_COLD status push_slow(ref::word r, found why, Build build) noexcept {
-    for (;;) {
-      if (why == found::ok) return status::ok;
-      if (const status s = shift_tail(r, pool().at(r), why); s != status::ok) return s;
-      r = tail_.value.load(orders::chain_load);
-      why = pool().at(r).push(still(tail_.value, r), build);
-    }
+  // A push that is refused and a pop that finds nothing are answered without a call: a caller
+  // that polls lives on these two.
+  [[nodiscard]] MPMC_ALWAYS_INLINE status shift_tail(ref::word r, segment_type& s,
+                                                     found why) noexcept {
+    if (why == found::not_ready && stays_full(r)) return status::full;
+    return next_tail(r, s, why);
   }
-  template <class Take>
-  MPMC_COLD status pop_slow(ref::word r, found why, Take take) noexcept {
-    for (;;) {
-      if (why == found::ok) return status::ok;
-      if (const status s = shift_head(r, pool().at(r), why); s != status::ok) return s;
-      r = head_.value.load(orders::chain_load);
-      why = pool().at(r).pop(still(head_.value, r), take);
-    }
+  [[nodiscard]] MPMC_ALWAYS_INLINE status shift_head(ref::word r, segment_type& s,
+                                                     found why) noexcept {
+    if (why == found::not_ready) return status::empty;
+    return next_head(r, s, why);
+  }
+
+  // Of a tail segment that a push under `r` found full: whether grow() would come back with
+  // nothing. Its looks, in its order, and no write: neither a spare nor a new segment, and no
+  // drained head segment. The head segment is not drained when it is the tail segment, which was
+  // seen open. `false` may be wrong, and grow() then finds out.
+  [[nodiscard]] MPMC_ALWAYS_INLINE bool stays_full(ref::word r) const noexcept {
+    if (!pool().dry()) return false;
+    const ref::word oldest = head_.value.load(orders::chain_load);
+    if (oldest != r && pool().at(oldest).drained()) return false;
+    // `r` may have been closed and followed by a segment with room since it was seen full.
+    return tail_.value.load(orders::guard) == r;
   }
 
   // After a push into `s`, the tail segment under `r`, found `why`. ok: something changed or the
   // ref was stale, try again. Otherwise what the push reports.
-  [[nodiscard]] status shift_tail(ref::word r, segment_type& s, found why) noexcept {
+  [[nodiscard]] MPMC_COLD status next_tail(ref::word r, segment_type& s, found why) noexcept {
     if (why == found::not_ready) {
       if (grow(r, s)) return status::ok;
       // `s` may have been closed and followed by a segment with room since it was seen full.
@@ -316,6 +337,9 @@ class chain {
       fixed_.value.wake(room::linked);
     } else {
       spares().release(*fresh);  // room in `s`, or another thread linked or closed first
+      // This producer goes on and takes a slot, and a sleeper that loses that slot to it sees the
+      // spare (tail_claim). Told all the same: acquire() may have put this very spare back before,
+      // and leaves the notify to its caller.
       fixed_.value.wake(room::returned);
     }
     return true;
@@ -346,9 +370,8 @@ class chain {
     return s.drained() && pass(r, s, s.next());
   }
 
-  // After a pop from `s`, the head segment under `r`, found `why`. ok: try again.
-  [[nodiscard]] status shift_head(ref::word r, segment_type& s, found why) noexcept {
-    if (why == found::not_ready) return status::empty;
+  // After a pop from `s`, the head segment under `r`, found it closed or `r` stale. ok: try again.
+  [[nodiscard]] MPMC_COLD status next_head(ref::word r, segment_type& s, found why) noexcept {
     if (why != found::closed) return status::ok;
     const ref::word next = s.next();
     if (pass(r, s, next)) return status::ok;
@@ -367,4 +390,4 @@ class chain {
   block_of<link> head_{};
 };
 
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail

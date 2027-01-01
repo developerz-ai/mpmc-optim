@@ -10,6 +10,7 @@ import threading
 from ctypes import POINTER, byref, c_char_p, c_int32, c_int64, c_uint32, c_uint64, c_void_p
 
 OK, FULL, EMPTY, CLOSED, TIMEOUT, INVALID, NO_MEMORY = range(7)
+BOUNDED, LOCK_FREE, ELASTIC, SHARDED = KINDS = range(4)
 FOREVER = 2**64 - 1
 PER_PRODUCER = 5000
 PRODUCERS = CONSUMERS = 3
@@ -24,7 +25,12 @@ class Options(ctypes.Structure):
         ("wait", c_uint32),
         ("memory", c_uint32),
         ("reserved", c_uint32),
+        ("kind", c_uint32),
+        ("parts", c_uint32),
     ]
+
+
+VERSION_1_SIZE = 32
 
 
 class Message(ctypes.Structure):
@@ -44,7 +50,10 @@ SIGNATURES = {
     "mpmc_try_pop_n": (c_int64, [c_void_p, c_void_p, c_uint64]),
     "mpmc_close": (c_int32, [c_void_p]),
     "mpmc_is_closed": (c_int32, [c_void_p]),
+    "mpmc_open_producer": (c_int32, [c_void_p, POINTER(c_void_p)]),
+    "mpmc_open_consumer": (c_int32, [c_void_p, POINTER(c_void_p)]),
     "mpmc_capacity": (c_uint64, [c_void_p]),
+    "mpmc_parts": (c_uint32, [c_void_p]),
     "mpmc_status_string": (c_char_p, [c_int32]),
     "mpmc_abi_version": (c_uint32, []),
 }
@@ -64,20 +73,24 @@ def check(condition, what):
         raise AssertionError(what)
 
 
-def create(mpmc, capacity, element_size):
-    options = Options(
-        struct_size=ctypes.sizeof(Options), capacity=capacity, element_size=element_size
-    )
+def create(mpmc, capacity, element_size, size=ctypes.sizeof(Options), **more):
+    options = Options(struct_size=size, capacity=capacity, element_size=element_size, **more)
     queue = c_void_p()
     status = mpmc.mpmc_create(byref(options), byref(queue))
     check(status == OK, mpmc.mpmc_status_string(status))
     return queue
 
 
+def open_end(function, queue):
+    end = c_void_p()
+    check(function(queue, byref(end)) == OK, "open")
+    return end
+
+
 def on_one_thread(mpmc):
-    check(ctypes.sizeof(Options) == 32, "layout of mpmc_options")
-    check(mpmc.mpmc_abi_version() >= 1, "abi version")
-    queue = create(mpmc, 5, 3)
+    check(ctypes.sizeof(Options) == 40, "layout of mpmc_options")
+    check(mpmc.mpmc_abi_version() >= 2, "abi version")
+    queue = create(mpmc, 5, 3, size=VERSION_1_SIZE)
     check(mpmc.mpmc_capacity(queue) == 8, "capacity")
     items = bytes(range(18))
     check(mpmc.mpmc_try_push_n(queue, items, 6) == 6, "push_n")
@@ -91,24 +104,35 @@ def on_one_thread(mpmc):
     check(mpmc.mpmc_try_push_n(queue, items, 6) == -CLOSED, "negated status")
     mpmc.mpmc_destroy(queue)
 
+    sharded = create(mpmc, 5, 3, kind=SHARDED)
+    parts = mpmc.mpmc_parts(sharded)
+    check(1 <= parts <= 64 and mpmc.mpmc_capacity(sharded) == 8 * parts, "the library's choice")
+    check(mpmc.mpmc_try_push(sharded, items) == INVALID, "a sharded queue is used through ends")
+    mpmc.mpmc_destroy(sharded)
 
-def across_threads(mpmc):
-    queue = create(mpmc, 16, ctypes.sizeof(Message))
+
+def across_threads(mpmc, kind):
+    parts = 3 if kind in (ELASTIC, SHARDED) else 0
+    queue = create(mpmc, 16, ctypes.sizeof(Message), kind=kind, parts=parts)
     received = [[] for _ in range(CONSUMERS)]
     failures = []
 
     def produce(producer):
+        end = open_end(mpmc.mpmc_open_producer, queue)
         for sequence in range(PER_PRODUCER):
             message = Message(producer, sequence, producer * 1_000_003 + sequence)
-            check(mpmc.mpmc_push(queue, byref(message)) == OK, "push")
+            check(mpmc.mpmc_push(end, byref(message)) == OK, "push")
+        mpmc.mpmc_destroy(end)
 
     def consume(consumer):
+        end = open_end(mpmc.mpmc_open_consumer, queue)
         message = Message()
-        while (status := mpmc.mpmc_pop(queue, byref(message))) == OK:
+        while (status := mpmc.mpmc_pop(end, byref(message))) == OK:
             expected = message.producer * 1_000_003 + message.sequence
             check(message.check == expected, "torn message")
             received[consumer].append((message.producer, message.sequence))
         check(status == CLOSED, "pop")
+        mpmc.mpmc_destroy(end)
 
     def start(body, number):
         def guarded():
@@ -142,5 +166,6 @@ def across_threads(mpmc):
 if __name__ == "__main__":
     library = load(sys.argv[1])
     on_one_thread(library)
-    across_threads(library)
-    print(f"{PRODUCERS * PER_PRODUCER} messages across threads")
+    for kind in KINDS:
+        across_threads(library, kind)
+    print(f"{PRODUCERS * PER_PRODUCER} messages across threads, on each of {len(KINDS)} kinds")

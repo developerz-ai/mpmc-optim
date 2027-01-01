@@ -76,7 +76,7 @@ export function requireTargets(
 
 const ALL = ['all'];
 const NOTHING_TO_BUILD = { ok: true, output: '' };
-/** These tests run a compiler or CMake themselves, on what these targets built. */
+/** These tests run on what these targets built, most with a compiler or CMake of their own. */
 const NEEDS: Readonly<Record<string, readonly string[]>> = {
   'compile-fail': [],
   consumer: ['mpmc_c', 'mpmc_c_shared'], // they install the tree
@@ -89,7 +89,7 @@ export function targetsFor(tests: readonly TestCase[], known: ReadonlySet<string
     const needs = labels.flatMap((label) => NEEDS[label] ?? []);
     const driven = labels.some((label) => label in NEEDS);
     if (!driven && !known.has(name)) return ALL;
-    for (const target of driven ? needs : [name]) if (known.has(target)) targets.add(target);
+    for (const target of [name, ...needs]) if (known.has(target)) targets.add(target);
   }
   return [...targets];
 }

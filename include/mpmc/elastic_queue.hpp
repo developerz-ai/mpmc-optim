@@ -73,7 +73,7 @@
 #include "stats.hpp"
 #include "status.hpp"
 
-namespace mpmc::inline v1 {
+namespace mpmc::inline v2 {
 
 /// As many segments as can be named: 2^24 - 2. The queue then stops growing only when the
 /// allocator refuses.
@@ -160,4 +160,4 @@ class MPMC_EMPTY_BASES basic_elastic_queue : public detail::producer_ops<T, Cfg>
 template <class T, class... Policies>
 using elastic_queue = basic_elastic_queue<T, detail::make_config<Policies...>>;
 
-}  // namespace mpmc::inline v1
+}  // namespace mpmc::inline v2

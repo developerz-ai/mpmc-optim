@@ -68,7 +68,7 @@ __declspec(dllimport) void __stdcall WakeByAddressAll(void* address);
 #endif
 #endif
 
-namespace mpmc::inline v1::detail {
+namespace mpmc::inline v2::detail {
 
 #if MPMC_PARK_IMPL == 0
 inline namespace park_portable {
@@ -272,6 +272,6 @@ inline void unpark_on(std::uint32_t* word, std::uint32_t) noexcept {
 #endif
 
 }  // namespace park_portable, park_futex, park_wait_on_address or park_os_sync
-}  // namespace mpmc::inline v1::detail
+}  // namespace mpmc::inline v2::detail
 
 #undef MPMC_PARK_IMPL

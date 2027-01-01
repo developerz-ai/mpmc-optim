@@ -5,7 +5,7 @@
 #include <expected>
 #include <string_view>
 
-namespace mpmc::inline v1 {
+namespace mpmc::inline v2 {
 
 enum class [[nodiscard]] status : std::uint8_t {
   ok,
@@ -28,4 +28,4 @@ enum class [[nodiscard]] status : std::uint8_t {
 template <class T>
 using pop_result = std::expected<T, status>;
 
-}  // namespace mpmc::inline v1
+}  // namespace mpmc::inline v2

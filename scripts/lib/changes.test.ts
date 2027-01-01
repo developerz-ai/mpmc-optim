@@ -42,6 +42,8 @@ test('platform code, the build and CI need every platform', () => {
     'include/mpmc/detail/park.hpp',
     'cmake/MpmcDev.cmake',
     'include/mpmc/mpmc.h',
+    'include/mpmc/topology.hpp',
+    'scripts/lib/release/toolchain.ts',
     'tests/memory/mapping_test.cpp',
     '.github/workflows/ci.yml',
   ];
