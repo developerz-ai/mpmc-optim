@@ -8,7 +8,7 @@ add_library(mpmc::c_shared ALIAS mpmc_c_shared)
 add_library(mpmc::c ALIAS mpmc_c) # an installed package decides by what is there: mpmcConfig.cmake.in
 
 set_target_properties(mpmc_c PROPERTIES EXPORT_NAME c_static)
-# The soname is 1 for good: from 1.0 on mpmc.h only grows. Also in a build before the tag v1.0.0, which
+# The soname is 1 in all of 1.x: mpmc.h only grows. Also in a build before the tag v1.0.0, which
 # calls itself 0.2.0: what it has is the ABI of 1.0, and not the one that libmpmc.so.0.2 stood for. Its
 # file is libmpmc.so.0.2.0, so beside a release ldconfig points libmpmc.so.1 to the release.
 set_target_properties(

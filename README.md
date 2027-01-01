@@ -117,7 +117,7 @@ int main() {
 - **FIFO.** One order for the whole queue, not only per producer. The sharded queue is the exception.
 - **You choose per call.** `push` and `pop` wait, `try_push` and `try_pop` never do, `try_push_for` and `try_pop_for` give up after a timeout, a stop token ends any wait. `full` and `empty` mean "not right now". Bulk forms move many elements at once, waiting or not.
 - **Close and drain.** After `close()` pushes are refused, pops hand out what is left and then report `closed`. Every waiting thread wakes up.
-- **Failure is a value.** Every operation is `noexcept`. So an element needs a move constructor and a destructor that do not throw.
+- **Failure is a value.** Every operation is `noexcept`. So an element needs a move constructor and a destructor that do not throw. To push a copy, copying must not throw either: a `std::string` goes in with `push(std::move(s))`.
 - **Mutex-free by default, not lock-free.** A thread that the system suspends in the middle of a push or pop can hold up the others until it runs again. Lock-free only with `policy::lock_free`, and [only for what it says](docs/idea/06-progress-and-reclamation.md#what-policylock_free-claims).
 
 ## 📦 Install
@@ -146,7 +146,7 @@ FetchContent_MakeAvailable(mpmc)
 target_link_libraries(app PRIVATE mpmc::mpmc)
 ```
 
-With [CPM](https://github.com/cpm-cmake/CPM.cmake) the first four lines are `CPMAddPackage("gh:developerz-ai/mpmc-optim@1.0.0")`. After an install, `find_package(mpmc CONFIG REQUIRED)` works, and `mpmc` for pkg-config and Meson.
+With [CPM](https://github.com/cpm-cmake/CPM.cmake) the first four lines are `CPMAddPackage("gh:developerz-ai/mpmc-optim@1.0.0")`. `cmake -B build && sudo cmake --install build` in the source tree installs it. Then `find_package(mpmc CONFIG REQUIRED)` works, and for pkg-config and Meson `mpmc`, or `mpmc-c` for a C program.
 
 **vcpkg**, then `find_package(mpmc CONFIG REQUIRED)`
 
@@ -185,7 +185,7 @@ A second thread on a `single_` side is undefined behaviour, and `checked` is how
 
 ## 🔌 C and other languages
 
-Every queue behind one C11 header, for elements of up to 1024 bytes. `options.kind` picks bounded (the default), lock-free, elastic or sharded, and `options.parts` the segments or shards. A sharded queue is used through one end per thread, `mpmc_open_producer` and `mpmc_open_consumer`: [kinds](docs/idea/27-c-abi.md#kinds).
+Every queue behind one C11 header, for elements of up to 1024 bytes. `options.kind` picks bounded (the default), lock-free, elastic or sharded. `options.parts` is the number of segments, which an elastic queue must be given, or of shards. A sharded queue is used through one end per thread, `mpmc_open_producer` and `mpmc_open_consumer`: [kinds](docs/idea/27-c-abi.md#kinds).
 
 ```c
 #include <mpmc/mpmc.h>

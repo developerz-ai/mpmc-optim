@@ -68,7 +68,7 @@ static void arrays_arrive_whole(const mpmc_options* options, ends q) {
     const int timed = count % 2;
     const array sent = {in.block, in.items, count * options->element_size};
     fill(sent, count);
-    const int64_t pushed = timed ? mpmc_push_n_for(q.in, in.items, count, 0) /* there is room */
+    const int64_t pushed = timed ? mpmc_push_n_for(q.in, in.items, count, MPMC_FOREVER - 1)
                                  : mpmc_push_n(q.in, in.items, count);
     CHECK(pushed == (int64_t)count);
     CHECK(mpmc_size_approx(q.queue) == count);
@@ -80,7 +80,8 @@ static void arrays_arrive_whole(const mpmc_options* options, ends q) {
   free(out.block);
 }
 
-/* More than fits: what fits goes in, and the rest is the caller's. The array ends where the queue does,
+/* More than fits: what fits goes in, and the rest is the caller's. Where a run of elements is less than
+ * the queue (a segment), the time can be up with room left, and the next call goes on. The array ends where the queue does,
  * so a sanitizer sees a push that reads an element before it has a slot. */
 static void a_push_stops_at_the_timeout(const mpmc_options* options, ends q, uint64_t timeout,
                                         uint64_t count) {
@@ -88,7 +89,15 @@ static void a_push_stops_at_the_timeout(const mpmc_options* options, ends q, uin
   const array in = array_of(most, options->element_size);
   const array out = array_of(most, options->element_size);
   fill(in, timeout);
-  CHECK(mpmc_push_n_for(q.in, in.items, count, timeout) == (int64_t)most);
+  uint64_t sent = 0;
+  while (sent < most) {
+    const unsigned char* rest = in.items + sent * options->element_size;
+    const int64_t n = mpmc_push_n_for(q.in, rest, count - sent, timeout);
+    CHECK(n > 0);
+    if (n <= 0) break;
+    sent += (uint64_t)n;
+  }
+  CHECK(sent == most);
   CHECK(mpmc_push_n_for(q.in, in.items, count, timeout) == -MPMC_TIMEOUT); /* never -MPMC_FULL */
   CHECK(mpmc_push_n_for(q.in, in.items, 1, timeout) == -MPMC_TIMEOUT);
   CHECK(mpmc_size_approx(q.queue) == most);

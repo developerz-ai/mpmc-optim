@@ -129,16 +129,16 @@ class forwarder : public Base {
     if constexpr (CanBlock) return p_.try_push_bulk_until(items, at);
     return none();
   }
-  status push(tracked&& t, std::stop_token stop) noexcept override {
+  status push(tracked&& t, const std::stop_token& stop) noexcept override {
     if constexpr (CanBlock) return p_.push(std::move(t), stop);
     return refused();
   }
   status try_push_for(tracked&& t, std::chrono::nanoseconds timeout,
-                      std::stop_token stop) noexcept override {
+                      const std::stop_token& stop) noexcept override {
     if constexpr (CanBlock) return p_.try_push_for(std::move(t), timeout, stop);
     return refused();
   }
-  bulk_result push_bulk(std::span<tracked> items, std::stop_token stop) noexcept override {
+  bulk_result push_bulk(std::span<tracked> items, const std::stop_token& stop) noexcept override {
     if constexpr (CanBlock)
       return p_.push_bulk(std::make_move_iterator(items.begin()), items.size(), stop);
     return none();
@@ -178,16 +178,17 @@ class forwarder : public Base {
     if constexpr (CanBlock) return c_.try_pop_bulk_until(std::back_inserter(out), max, at);
     return none();
   }
-  pop_result pop(std::stop_token stop) noexcept override {
+  pop_result pop(const std::stop_token& stop) noexcept override {
     if constexpr (CanBlock) return c_.pop(stop);
     return std::unexpected(refused());
   }
-  pop_result try_pop_for(std::chrono::nanoseconds timeout, std::stop_token stop) noexcept override {
+  pop_result try_pop_for(std::chrono::nanoseconds timeout,
+                         const std::stop_token& stop) noexcept override {
     if constexpr (CanBlock) return c_.try_pop_for(timeout, stop);
     return std::unexpected(refused());
   }
   bulk_result pop_bulk(std::vector<tracked>& out, std::size_t max,
-                       std::stop_token stop) noexcept override {
+                       const std::stop_token& stop) noexcept override {
     if constexpr (CanBlock) return c_.pop_bulk(std::back_inserter(out), max, stop);
     return none();
   }

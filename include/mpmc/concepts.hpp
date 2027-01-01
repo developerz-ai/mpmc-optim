@@ -26,7 +26,10 @@ namespace detail {
 
 // The object that runs an F once a stop is requested: what C++26 calls Token::callback_type<F>.
 template <class Token, class F>
-struct stop_callback_of {
+struct stop_callback_of {};
+template <class Token, class F>
+  requires requires { typename Token::template callback_type<F>; }
+struct stop_callback_of<Token, F> {
   using type = typename Token::template callback_type<F>;
 };
 #if defined(__cpp_lib_jthread)

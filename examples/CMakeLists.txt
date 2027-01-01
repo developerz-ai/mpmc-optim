@@ -6,6 +6,7 @@ if(MPMC_HAVE_JTHREAD)
       pipeline
       low_latency
       thread_pool
+      logger
       elastic
       sharded
       lock_free)

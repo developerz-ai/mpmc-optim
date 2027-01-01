@@ -27,6 +27,8 @@
  *             push that fails has not queued the element; a pop that fails has not written *item.
  *   NULL      A NULL queue or element gives MPMC_INVALID, or 0 from the functions that only report
  *             a number.
+ *   Nothing   An _n function that is asked for 0 elements returns 0 and looks at nothing else, unless
+ *             the queue is NULL.
  *   Ends      Take the place of the queue in every function: mpmc_open_producer. A push on a consumer
  *             end and a pop on a producer end give MPMC_INVALID.
  *   Waiting   Ends with an element (or room for one), with mpmc_close or with the timeout. Signals
@@ -42,10 +44,11 @@
  *   - Calling from a signal handler.
  * Killing a thread inside a call (pthread_cancel, TerminateThread) can leave the queue stuck.
  *
- * Compatibility. What this header declares never changes: not a value, not a field, not a signature.
- * Later versions only add, and the library keeps its name, libmpmc.so.1. Three numbers may grow: the
- * limits MPMC_ELEMENT_SIZE_MAX and MPMC_PARTS_MAX, and MPMC_ABI_VERSION, which counts the additions.
- * The rules for additions are at mpmc_options and mpmc_status. */
+ * Compatibility. In all of 1.x nothing that this header declares changes: not a value, not a field,
+ * not a signature. Later versions only add, and the library keeps its name, libmpmc.so.1. Three
+ * numbers may grow: MPMC_ABI_VERSION, which counts the additions, and the limits
+ * MPMC_ELEMENT_SIZE_MAX and MPMC_PARTS_MAX, which count as one. The rules for additions are at
+ * mpmc_options and mpmc_status. */
 #ifndef MPMC_MPMC_H
 #define MPMC_MPMC_H
 
@@ -72,7 +75,7 @@ extern "C" {
 #endif
 
 /* Counts the additions to this header. A library has everything declared here when
- * mpmc_abi_version() >= MPMC_ABI_VERSION. Version 2, the first one that is for good, added the kinds
+ * mpmc_abi_version() >= MPMC_ABI_VERSION. Version 2, the first one of 1.x, added the kinds
  * other than bounded, the ends, mpmc_parts and the _n functions that wait. */
 #define MPMC_ABI_VERSION 2
 
@@ -266,10 +269,10 @@ MPMC_API int64_t mpmc_push_n(mpmc_queue* queue, const void* items, uint64_t coun
  * is normal: it never waits for a second element. */
 MPMC_API int64_t mpmc_pop_n(mpmc_queue* queue, void* items, uint64_t count) MPMC_NOEXCEPT;
 
-/* The same, but all the waits of a call end timeout_ns nanoseconds of monotonic time after it began.
- * Time up with nothing moved is -MPMC_TIMEOUT, never -MPMC_FULL or -MPMC_EMPTY. Time up during a push
- * returns how many went in: call again with the rest. While there is room a push goes on without
- * waiting, whatever the time. 0 tries without waiting; MPMC_FOREVER never runs out. */
+/* The same for at most timeout_ns nanoseconds of monotonic time. Time up with nothing moved is
+ * -MPMC_TIMEOUT, never -MPMC_FULL or -MPMC_EMPTY. Time up during a push returns how many went in: call
+ * again with the rest. That can happen with room left, as a long batch takes time of its own. 0 is one
+ * mpmc_try_push_n or mpmc_try_pop_n; MPMC_FOREVER never runs out. */
 MPMC_API int64_t mpmc_push_n_for(mpmc_queue* queue, const void* items, uint64_t count,
                                  uint64_t timeout_ns) MPMC_NOEXCEPT;
 MPMC_API int64_t mpmc_pop_n_for(mpmc_queue* queue, void* items, uint64_t count,
@@ -280,7 +283,8 @@ MPMC_API int64_t mpmc_pop_n_for(mpmc_queue* queue, void* items, uint64_t count,
  * producer. */
 MPMC_API mpmc_status mpmc_close(mpmc_queue* queue) MPMC_NOEXCEPT;
 
-/* 1 after mpmc_close, else 0. A closed queue can still hold elements: pop until CLOSED. */
+/* 1 after mpmc_close, else 0. A closed queue can still hold elements: pop until CLOSED. While another
+ * thread is inside mpmc_close, a push on a sharded queue can say CLOSED shortly before this says 1. */
 MPMC_API int32_t mpmc_is_closed(const mpmc_queue* queue) MPMC_NOEXCEPT;
 
 /* The most elements the queue can hold: options.capacity or more, today the next power of two, times
@@ -298,7 +302,8 @@ MPMC_API uint64_t mpmc_size_approx(const mpmc_queue* queue) MPMC_NOEXCEPT;
 /* options.element_size. */
 MPMC_API uint32_t mpmc_element_size(const mpmc_queue* queue) MPMC_NOEXCEPT;
 
-/* "ok", "full", ...; "unknown" for any other value. Static storage, never NULL. */
+/* "ok", "full", ...; "unknown" for any other value. A negated status, as the _n functions return it,
+ * has the same text. Static storage, never NULL. */
 MPMC_API const char* mpmc_status_string(mpmc_status status) MPMC_NOEXCEPT;
 
 /* The version of the library that runs, "1.2.3". Static storage. */

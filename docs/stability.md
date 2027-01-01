@@ -56,7 +56,7 @@ A new `status` value comes only from functions that are new too: a `switch` over
 | Name | soname `libmpmc.so.1` for all of 1.x. On Linux each function carries a symbol version (`MPMC_1.0`), so an older library is refused at program start |
 | `mpmc.h` | Nothing declared changes. Functions, fields and values are only added |
 | Counter | `MPMC_ABI_VERSION` counts the additions |
-| Limits | `MPMC_ELEMENT_SIZE_MAX` and `MPMC_PARTS_MAX` may grow |
+| Limits | `MPMC_ELEMENT_SIZE_MAX` and `MPMC_PARTS_MAX` may grow, which raises the counter |
 
 The rules for additions: [27-c-abi.md](idea/27-c-abi.md).
 

@@ -42,16 +42,19 @@ TEST_MATRIX("a stop ends every kind of wait") {
   if (!config.can_block) return;
   const auto q = config.make(capacity);
   std::vector<tracked> out;
-  stops([&](std::stop_token s) { MPMC_CHECK_EQ(q->pop(s), empty); });
-  stops([&](std::stop_token s) { MPMC_CHECK_EQ(q->try_pop_for(forever, s), empty); });
-  stops([&](std::stop_token s) { MPMC_CHECK_EQ(q->pop_bulk(out, 3, s), nothing(status::empty)); });
+  stops([&](const std::stop_token& s) { MPMC_CHECK_EQ(q->pop(s), empty); });
+  stops([&](const std::stop_token& s) { MPMC_CHECK_EQ(q->try_pop_for(forever, s), empty); });
+  stops([&](const std::stop_token& s) {
+    MPMC_CHECK_EQ(q->pop_bulk(out, 3, s), nothing(status::empty));
+  });
   fill(*q);
   tracked mine(9);
-  stops([&](std::stop_token s) { MPMC_CHECK_EQ(q->push(std::move(mine), s), status::full); });
-  stops([&](std::stop_token s) {
+  stops(
+      [&](const std::stop_token& s) { MPMC_CHECK_EQ(q->push(std::move(mine), s), status::full); });
+  stops([&](const std::stop_token& s) {
     MPMC_CHECK_EQ(q->try_push_for(std::move(mine), forever, s), status::full);
   });
-  stops([&](std::stop_token s) {
+  stops([&](const std::stop_token& s) {
     MPMC_CHECK_EQ(q->push_bulk({&mine, 1}, s), nothing(status::full));
   });
   MPMC_CHECK_EQ(mine.value(), 9);
@@ -70,8 +73,11 @@ TEST_MATRIX("a stop requested before the call wins over an element, room and clo
   MPMC_CHECK_EQ(q->try_pop(), 1);
   tracked mine(2);
   MPMC_CHECK_EQ(q->push(std::move(mine), token), status::full);
-  MPMC_CHECK_EQ(q->push_bulk({&mine, 1}, token), nothing(status::full));
+  // NOLINTNEXTLINE(bugprone-use-after-move): a push that fails has not moved from it
   MPMC_CHECK_EQ(mine.value(), 2);
+  tracked batch[] = {tracked(3)};
+  MPMC_CHECK_EQ(q->push_bulk(batch, token), nothing(status::full));
+  MPMC_CHECK_EQ(batch[0].value(), 3);
   q->close();
   MPMC_CHECK_EQ(q->pop(token), empty);
 }
@@ -95,9 +101,9 @@ template <class Queue>
 void stops_both_ends(Queue& q, int fits) {
   auto out = q.producer();
   auto in = q.consumer();
-  stops([&](std::stop_token s) { MPMC_CHECK_EQ(in.pop(s), empty); });
+  stops([&](const std::stop_token& s) { MPMC_CHECK_EQ(in.pop(s), empty); });
   for (int i = 0; i < fits; ++i) MPMC_CHECK_EQ(out.try_push(i), status::ok);
-  stops([&](std::stop_token s) { MPMC_CHECK_EQ(out.push(-1, s), status::full); });
+  stops([&](const std::stop_token& s) { MPMC_CHECK_EQ(out.push(-1, s), status::full); });
   for (int i = 0; i < fits; ++i) MPMC_CHECK_EQ(in.pop(), i);
 }
 TEST("a stop ends a wait on an elastic and on a sharded queue") {
@@ -121,6 +127,7 @@ TEST("a token need not be std::stop_token") {
   static_assert(mpmc::stoppable_token<always_stopped>);
   static_assert(mpmc::stoppable_token<std::stop_token>);
   static_assert(!mpmc::stoppable_token<int>);
+  static_assert(!mpmc::stoppable_token<std::stop_source>);  // its token is meant
   mpmc::queue<int> q(2);
   MPMC_CHECK_EQ(q.push(1), status::ok);
   MPMC_CHECK_EQ(q.pop(always_stopped{}), empty);

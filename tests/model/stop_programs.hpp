@@ -13,7 +13,8 @@ namespace mc_test {
 
 // One request, and at most one callback at a time: the program has one call that can be stopped.
 class stop_state {
-  enum : std::uint32_t { requested = 1, registered = 2 };
+  static constexpr std::uint32_t requested = 1;
+  static constexpr std::uint32_t registered = 2;
   mc::atomic<std::uint32_t> word_;
   mc::atomic<std::uint32_t> called_;  // 1: request() has run the callback it found
   void (*call_)(void*) = nullptr;     // written before `registered` is released

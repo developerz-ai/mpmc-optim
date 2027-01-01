@@ -94,15 +94,15 @@ class operations {
                                          deadline at) noexcept = 0;
 
   // The waiting calls once more, with a stop token.
-  virtual status push(tracked&& t, std::stop_token stop) noexcept = 0;
+  virtual status push(tracked&& t, const std::stop_token& stop) noexcept = 0;
   virtual status try_push_for(tracked&& t, std::chrono::nanoseconds timeout,
-                              std::stop_token stop) noexcept = 0;
-  virtual bulk_result push_bulk(std::span<tracked> items, std::stop_token stop) noexcept = 0;
-  virtual pop_result pop(std::stop_token stop) noexcept = 0;
+                              const std::stop_token& stop) noexcept = 0;
+  virtual bulk_result push_bulk(std::span<tracked> items, const std::stop_token& stop) noexcept = 0;
+  virtual pop_result pop(const std::stop_token& stop) noexcept = 0;
   virtual pop_result try_pop_for(std::chrono::nanoseconds timeout,
-                                 std::stop_token stop) noexcept = 0;
+                                 const std::stop_token& stop) noexcept = 0;
   virtual bulk_result pop_bulk(std::vector<tracked>& out, std::size_t max,
-                               std::stop_token stop) noexcept = 0;
+                               const std::stop_token& stop) noexcept = 0;
 
   virtual void close() noexcept = 0;
   [[nodiscard]] virtual bool is_closed() const noexcept = 0;

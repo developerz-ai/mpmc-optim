@@ -21,7 +21,10 @@ struct transfer {
   MPMC_ALWAYS_INLINE static status push(Q& q, Tally&& tally, const Limit& limit,
                                         Build&& build) noexcept {
     [[maybe_unused]] const auto scope = q.checks_.enter(side::producer);
-    if (stopped(limit)) return status::full;
+    if (stopped(limit)) {
+      tally.refused(status::full);
+      return status::full;
+    }
     const status s = q.waiting_.template await<side::producer>(
         limit, tally,
         [&]() noexcept {
@@ -43,7 +46,10 @@ struct transfer {
                                                                    const Limit& limit) noexcept {
     using T = typename Q::value_type;
     [[maybe_unused]] const auto scope = q.checks_.enter(side::consumer);
-    if (stopped(limit)) return pop_result<T>(std::unexpect, status::empty);
+    if (stopped(limit)) {
+      tally.refused(status::empty);
+      return pop_result<T>(std::unexpect, status::empty);
+    }
     pop_result<T> result = q.waiting_.template await<side::consumer>(
         limit, tally,
         [&]() noexcept {
@@ -125,13 +131,15 @@ struct transfer {
     return r;
   }
 
-  // Waits until all `count` are in, or the queue is closed, or the limit is reached. Consumers hear
-  // of each run before the next wait: they are who makes the room.
+  // Until all `count` are in, or the queue is closed, or the limit is reached: also while there is
+  // room, as a long batch takes time of its own. Consumers hear of each run before the next one: they
+  // are who makes the room.
   template <class Q, class Tally, class Limit, class Build>
   static bulk_result push_all(Q& q, Tally&& tally, const Limit& limit, std::size_t count,
                               Build&& build) noexcept {
     [[maybe_unused]] const auto scope = q.checks_.enter(side::producer);
-    bulk_result all{0, status::ok};
+    if (count == 0) return {0, status::ok};
+    bulk_result all{0, status::full};
     const auto attempt = [&]() noexcept {
       return push_run(q, count - all.count,
                       [&](auto& cell, std::size_t i) noexcept { build(cell, all.count + i); });
@@ -140,19 +148,17 @@ struct transfer {
       all.count += r.count;
       all.why = r.why;
     };
-    const auto stop = [&]() noexcept {
-      if (!stopped(limit)) return false;
-      all.why = status::full;
-      return true;
-    };
-    if (count == 0 || stop()) return all;
-    add(attempt());
+    if (!stopped(limit)) add(attempt());
     if (all.count != count && all.why != status::closed) {
-      // One deadline for all the waits. A call that never waits does not read the clock.
-      const auto until = deadline_of<typename Q::config::backend>(limit);
+      using backend = typename Q::config::backend;
+      // One deadline for the rest. A call that its first run ends does not read the clock.
+      const auto until = deadline_of<backend>(limit);
       const auto rest = until_or_stopped(until, limit);
       do {
-        if (stop()) break;
+        if (stopped(limit) || (until && backend::now() >= *until)) {
+          all.why = status::full;
+          break;
+        }
         add(q.waiting_.template await<side::producer>(
             rest, tally, attempt, [&q]() noexcept { return q.core_.push_actionable(); }));
       } while (all && all.count != count);
@@ -168,7 +174,10 @@ struct transfer {
                               Take&& take) noexcept {
     [[maybe_unused]] const auto scope = q.checks_.enter(side::consumer);
     if (max == 0) return {0, status::ok};
-    if (stopped(limit)) return {0, status::empty};
+    if (stopped(limit)) {
+      tally.refused(status::empty);
+      return {0, status::empty};
+    }
     const bulk_result r = q.waiting_.template await<side::consumer>(
         limit, tally, [&]() noexcept { return pop_run(q, max, take); },
         [&q]() noexcept { return q.core_.pop_actionable(); });

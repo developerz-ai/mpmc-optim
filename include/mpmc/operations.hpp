@@ -211,7 +211,8 @@ class producer_ops {
                         const Stop&... stop) noexcept {
     return insert_all(self, limited(no_limit{}, stop...), items.size(), copy_of(items));
   }
-  /// The same for at most `timeout`, or until `deadline`, in all. `full` when the time is up.
+  /// The same for at most `timeout`, counted from the end of the first run of elements, or until
+  /// `deadline`. `full` when the time is up, also with room left: a long batch takes time of its own.
   template <class Rep, class Period, class... Stop>
     requires Cfg::can_block && std::is_nothrow_copy_constructible_v<T> && maybe_stop<Stop...>
   bulk_result try_push_bulk_for(this mutable_self auto&& self, std::span<const T> items,

@@ -88,13 +88,13 @@ The count has the only two orderings of the C library, `holder_orders` in [`obje
 
 ## ABI promise
 
-From 1.0 on nothing declared in `mpmc.h` changes: no value, field or signature. A library before 1.0 promised nothing beyond its minor version.
+In all of 1.x nothing declared in `mpmc.h` changes: no value, field or signature. A library before 1.0 promised nothing beyond its minor version.
 
 | What says it | Who reads it |
 |---|---|
-| Soname `libmpmc.so.1`, for good | The dynamic linker. A build between 0.2.0 and the tag `v1.0.0` has it too: its ABI is that of 1.0 |
+| Soname `libmpmc.so.1`, in all of 1.x | The dynamic linker. A build between 0.2.0 and the tag `v1.0.0` has it too: its ABI is that of 1.0 |
 | Symbol versions: `MPMC_1.0`, later `MPMC_1.1` with what 1.1 adds | The dynamic linker, when a program starts: an older library is refused there, and not at the first call of a missing function |
-| `MPMC_ABI_VERSION`, raised by every addition | A host that loads the library by hand, and an older struct |
+| `MPMC_ABI_VERSION`, raised by every addition and by a higher `_MAX` limit | A host that loads the library by hand, and an older struct |
 
 Adding a function: declare it, a new node at the end of `exports.map`, a line in [`abi_test.c`](../../tests/c_api/abi_test.c). The list in [`two_versions_test.c`](../../tests/c_api/two_versions_test.c) is what 1.0 has: never edit it.
 

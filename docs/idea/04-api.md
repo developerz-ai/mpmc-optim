@@ -100,6 +100,9 @@ A `_for` timeout or `_until` deadline ends a wait: `full` for a push, `empty` fo
 | `try_push`, `try_pop` and other calls that never wait | Take no token |
 
 - `close()` is the other way to end a consumer, and lets it drain.
+- End a loop on any failed `pop(stop)`, not on `closed` alone: once the stop is requested the answer is `empty`, for ever.
+- What a stopped consumer leaves stays in the queue. With the producers gone: `while (auto v = q.try_pop()) give_back(*v);`.
+- A batch that may fill up for a while is one `pop_bulk`, then `try_pop_bulk_until` with one deadline for the rest: [`logger.cpp`](../../examples/logger.cpp).
 - A stop callback is registered only before a thread sleeps. Registering takes a lock of the stop state, which every call given the same token shares.
 - libc++ before 20 has `std::stop_token` only with `-fexperimental-library`.
 
@@ -173,7 +176,7 @@ int main() {
 
 - On `queue`: one claim for a `try_` batch, its elements are consecutive, no other producer's element lands inside. A `push_bulk` makes several claims, and others may land between them. The other queues differ: [`lock_free`](#policylock_free), [`elastic_queue`](#elastic_queue), [`sharded_queue`](#sharded_queue).
 - A short count is normal: one claim moves at most `capacity()` elements, and on an `elastic_queue` stops at the end of a segment.
-- All the waits of one timed push share one deadline. While there is room it goes on, whatever the time.
+- A timed `push_bulk` has one deadline for all its claims, and ends at it with room left or not. It looks at the clock between claims, from the second one on: a batch that fits in one claim costs no clock read, and a timeout of 0 makes one claim.
 - An iterator that throws terminates (`noexcept`). Reserve before `back_inserter`: it allocates inside the slot window.
 
 ## Handles
@@ -324,7 +327,8 @@ How many shards: `mpmc::topology::suggested_shards()`, one per last-level-cache 
 | Constructor | May throw `invalid_argument`, `length_error`, `bad_alloc`. Built with `-fno-exceptions`: one line on stderr and abort |
 | Every other call | `noexcept` |
 | Element move and destroy | Required `noexcept` by `element<T>` |
-| `try_emplace`, `try_push(const T&)`, every bulk push | Constrained on nothrow construction |
+| `try_emplace`, `push(const T&)` and `try_push(const T&)`, every bulk push | Constrained on nothrow construction. A `std::string` is moved in: `push(std::move(s))` |
+| A push of another type, which converts to `T` | The same. `queue<std::function<void()>>::push(lambda)` is refused when the capture does not fit inside: `push(std::function<void()>(lambda))` |
 | Callbacks | Constrained by `sink` |
 
 After a ticket claim there is no rollback. For a type that may throw: construct outside, then `try_push(std::move(obj))`.

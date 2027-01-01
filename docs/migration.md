@@ -7,7 +7,7 @@
 | 0.2 | 1.0 | Do |
 |---|---|---|
 | `sharded_queue<T> q(shards, min_shard_capacity)` | `q(min_shard_capacity, shards)`. **Both are integers: `q(4, 1024)` now means 1,024 shards of 4 slots** | Swap the two arguments in every call. With `static_capacity<N>` nothing changes: `q(shards)` |
-| `q.try_push_bulk(vec)` or `(span)` moved out of the elements | It **copies** | To move: `q.try_push_bulk(std::make_move_iterator(vec.begin()), vec.size())`. A move-only type does not compile until you do |
+| `q.try_push_bulk(vec)` or `(span)` moved out of the elements | It **copies** | To move: `q.try_push_bulk(std::make_move_iterator(vec.begin()), vec.size())`. A type that cannot be copied, or whose copy may throw (`std::string`), does not compile until you do |
 | `if (q.try_push_bulk(...))`, `!q.try_pop_bulk(...)`: "moved something" | `why == ok`. Differs only when 0 elements were asked for: that is `ok` | Test `.count` if 0 can be asked for |
 | `counters`: `full` and `empty` counted single operations | A refused bulk call counts too | Adjust what reads them |
 | Default layout: the index remap (`policy::compact`) | `contiguous` ([why](idea/09-cache-friendly-allocation.md#which-layout-is-the-default)) | Speed only. The old layout is `policy::interleaved` |

@@ -90,8 +90,10 @@ int main(void) {
   CHECK(strcmp(functions.status_string(MPMC_OK), "ok") == 0);
   for (mpmc_status s = MPMC_OK; s <= MPMC_NO_MEMORY; ++s) {
     CHECK(strcmp(functions.status_string(s), "unknown") != 0);
+    CHECK(strcmp(functions.status_string(-s), functions.status_string(s)) == 0);
   }
-  CHECK(strcmp(functions.status_string(-1), "unknown") == 0);
+  CHECK(strcmp(functions.status_string(-MPMC_FULL), "full") == 0);
+  CHECK(strcmp(functions.status_string(INT32_MIN), "unknown") == 0);
   CHECK(strcmp(functions.status_string(MPMC_NO_MEMORY + 1), "unknown") == 0);
   return 0;
 }

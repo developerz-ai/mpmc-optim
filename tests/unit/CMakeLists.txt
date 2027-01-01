@@ -8,6 +8,8 @@ mpmc_add_test(mpmc_unit
   LABELS unit)
 # Compares against a std::deque; shares its interpreter with the fuzz target.
 mpmc_add_test(mpmc_unit_model SOURCES model_test.cpp LABELS unit)
+# The time and the sleeps are the test's own.
+mpmc_add_test(mpmc_unit_batch_time SOURCES batch_time_test.cpp LABELS unit)
 # `stress` as well where two threads share a queue: the tsan preset runs only that label.
 mpmc_add_test(mpmc_unit_wait SOURCES wait_test.cpp deadline_test.cpp wait_bulk_test.cpp stop_test.cpp
               LABELS unit stress PROCESSORS 2)

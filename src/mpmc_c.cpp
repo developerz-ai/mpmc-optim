@@ -106,7 +106,7 @@ std::size_t one_call(const mpmc_queue* queue, std::uint64_t count) noexcept {
 }
 
 // Runs of elements, and one element at a time while the queue is full: each wait ends with one in.
-// Time limits the waiting only. After it, elements still go in for as long as there is room.
+// The time is looked at between them, as in C++: it ends a long batch also while there is room.
 std::int64_t push_all(mpmc_queue* queue, const void* items, std::uint64_t count,
                       std::uint64_t timeout_ns) noexcept {
   if (const std::int64_t wrong = wrong_array(queue, items, count); wrong != 0 || count == 0)
@@ -125,7 +125,8 @@ std::int64_t push_all(mpmc_queue* queue, const void* items, std::uint64_t count,
     }
     if (moved < 0) return done != 0 ? static_cast<std::int64_t>(done) : moved;
     done += static_cast<std::uint64_t>(moved);
-    if (done == count) return static_cast<std::int64_t>(done);
+    if (done == count || left.now() == std::chrono::nanoseconds::zero())
+      return static_cast<std::int64_t>(done);
     next += static_cast<std::size_t>(moved) * queue->element_size;
     moved = queue->operations->try_push_n(queue, next, one_call(queue, count - done));
   }
@@ -279,7 +280,8 @@ uint32_t mpmc_element_size(const mpmc_queue* queue) noexcept {
 }
 
 const char* mpmc_status_string(mpmc_status status) noexcept {
-  switch (status) {
+  const std::int64_t value = status;  // wide enough to negate any of them
+  switch (value < 0 ? -value : value) {
     case MPMC_OK: return "ok";
     case MPMC_FULL: return "full";
     case MPMC_EMPTY: return "empty";
