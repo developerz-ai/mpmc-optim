@@ -1,14 +1,14 @@
 // Parking on a 32-bit word: futex on Linux, WaitOnAddress on Windows, os_sync_wait_on_address on
-// Apple systems that have it, a striped mutex and condition variable elsewhere.
+// Apple systems that have it. Elsewhere, and anywhere with MPMC_PARK_PORTABLE, a mutex and a
+// condition variable that the owner of the word keeps beside it: park_state.
 //
-// MPMC_PARK_PORTABLE selects the last one on any system.
+// Which of the two it is, is part of the namespace (abi.hpp), and so of the name of every queue
+// type. A program may hold translation units built either way (a library for an older system,
+// MPMC_PARK_PORTABLE in one of them): each parks its own queues, and handing a queue from one such
+// unit to another does not link, which is the honest answer.
 //
-// Each implementation lives in an inline namespace of its own, and so does whatever is built on it:
-// native_backend, and through it every queue type. A program may hold translation units built for
-// different implementations (a library for an older system, MPMC_PARK_PORTABLE in one of them), and
-// a linker that kept one of two functions with the same name would wake one unit's sleepers with
-// the other unit's primitive. With the names apart each unit parks its own queues; handing a queue
-// from one such unit to another does not link, which is the honest answer.
+// Nothing here is shared between queues, and nothing is static: two shared libraries that hold one
+// queue, each with its own copy of these inline functions, wake each other's sleepers.
 #pragma once
 
 #include <chrono>
@@ -18,6 +18,9 @@
 
 #if defined(MPMC_PARK_PORTABLE)
 #define MPMC_PARK_IMPL 0
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
 #elif defined(__linux__)
 #define MPMC_PARK_IMPL 1
 #include <linux/futex.h>
@@ -27,28 +30,11 @@
 #include <cerrno>
 #elif defined(_WIN32)
 #define MPMC_PARK_IMPL 2
-#elif defined(__APPLE__) && __has_include(<os/os_sync_wait_on_address.h>)
-#include <Availability.h>
-// Weakly linked below these deployment targets, and a weak call needs a runtime availability check.
-#if (defined(__MAC_OS_X_VERSION_MIN_REQUIRED) && __MAC_OS_X_VERSION_MIN_REQUIRED >= 140400) || \
-    (defined(__IPHONE_OS_VERSION_MIN_REQUIRED) && __IPHONE_OS_VERSION_MIN_REQUIRED >= 170400)
+#else  // abi.hpp has looked: an Apple system with os_sync_wait_on_address
 #define MPMC_PARK_IMPL 3
 #include <os/os_sync_wait_on_address.h>
 #include <time.h>
 #include <cerrno>
-#else
-#define MPMC_PARK_IMPL 0
-#endif
-#else
-#define MPMC_PARK_IMPL 0
-#endif
-
-#if MPMC_PARK_IMPL == 0
-#include <atomic>
-#include <condition_variable>
-#include <cstddef>
-#include <mutex>
-#include <new>
 #endif
 
 #if MPMC_PARK_IMPL == 2
@@ -71,19 +57,6 @@ __declspec(dllimport) void __stdcall WakeByAddressAll(void* address);
 #endif
 
 namespace mpmc::inline MPMC_ABI_TAG::detail {
-
-#if MPMC_PARK_IMPL == 0
-inline namespace park_portable {
-#elif MPMC_PARK_IMPL == 1
-inline namespace park_futex {
-#elif MPMC_PARK_IMPL == 2
-inline namespace park_wait_on_address {
-#else
-inline namespace park_os_sync {
-#endif
-
-// Names the implementation in the type of what is built on it: backend.hpp.
-struct park_implementation {};
 
 #if MPMC_PARK_IMPL == 1 || MPMC_PARK_IMPL == 3
 // The clock behind steady_clock, read directly: steady_clock::now() is a function of the C++ runtime
@@ -112,11 +85,13 @@ using park_clock = std::chrono::steady_clock;
 #endif
 using park_deadline = park_clock::time_point;
 
+#if MPMC_PARK_IMPL != 0
 // Sleeps while `*word == expected`. False only when the deadline passed. May wake spuriously.
 // A null deadline means no deadline. The caller's errno survives.
 bool park_on(std::uint32_t* word, std::uint32_t expected, const park_deadline* deadline) noexcept;
 // Wakes up to `count` sleepers. May wake more.
 void unpark_on(std::uint32_t* word, std::uint32_t count) noexcept;
+#endif
 
 #if MPMC_PARK_IMPL == 1
 
@@ -216,40 +191,20 @@ inline void unpark_on(std::uint32_t* word, std::uint32_t count) noexcept {
 
 #else
 
-struct park_bucket {
+// Where the sleepers of one word are, for a system that keeps no such place itself. It lives and
+// dies with the word: whoever destroys it has no sleeper left, which the owner's contract says
+// already (a queue is not destroyed under a thread that is inside one of its calls).
+struct park_state {
   std::mutex mutex;
   std::condition_variable wake;
 };
 
-// Words share buckets, so a wake may reach a sleeper on another word: a spurious wake, which the
-// contract allows.
-inline park_bucket& park_bucket_of(const std::uint32_t* word) noexcept {
-  constexpr std::size_t count = 64;
-  // Built on first use in static storage and never destroyed. A thread may sleep here after main
-  // has returned, detached or joined by the destructor of a static object, and a destructor of
-  // these would take the mutex away from under it. Storage without one registers nothing to run
-  // at exit, and allocates nothing.
-  alignas(park_bucket) static unsigned char storage[count * sizeof(park_bucket)];
-  // One by one: an array placement new may ask for more room than the elements take.
-  static park_bucket* const buckets = [] {
-    for (std::size_t i = 0; i < count; ++i) {
-      ::new (static_cast<void*>(storage + i * sizeof(park_bucket))) park_bucket;
-    }
-    // reinterpret_cast, launder: the objects were just created in this storage.
-    return std::launder(reinterpret_cast<park_bucket*>(storage));
-  }();
-  // The address is only hashed, never dereferenced through the integer. Multiplicative hash: the
-  // top six bits index the table.
-  const std::uint64_t key = reinterpret_cast<std::uintptr_t>(word) / alignof(std::uint32_t);
-  return buckets[(key * 0x9e37'79b9'7f4a'7c15ull) >> 58];
-}
-
-inline bool park_on(std::uint32_t* word, std::uint32_t expected,
-                    const park_deadline* deadline) noexcept {
-  park_bucket& bucket = park_bucket_of(word);
-  std::unique_lock lock(bucket.mutex);
-  // Compared under the bucket lock, which unpark_on takes after the word changed: a wake cannot
-  // fall between this load and the sleep. acquire: sees the value whose change is being announced.
+// As the native pair above, on a word whose sleepers are in `state`.
+inline bool park_on(std::uint32_t* word, std::uint32_t expected, const park_deadline* deadline,
+                    park_state& state) noexcept {
+  std::unique_lock lock(state.mutex);
+  // Compared under the lock, which unpark_on takes after the word changed: a wake cannot fall
+  // between this load and the sleep. acquire: sees the value whose change is being announced.
 #if defined(__cpp_lib_atomic_ref)
   const std::uint32_t now = std::atomic_ref<std::uint32_t>(*word).load(std::memory_order_acquire);
 #else
@@ -257,23 +212,28 @@ inline bool park_on(std::uint32_t* word, std::uint32_t expected,
 #endif
   if (now != expected) return true;
   if (deadline == nullptr) {
-    bucket.wake.wait(lock);
+    state.wake.wait(lock);
     return true;
   }
-  return bucket.wake.wait_until(lock, *deadline) == std::cv_status::no_timeout;
+  return state.wake.wait_until(lock, *deadline) == std::cv_status::no_timeout;
 }
 
-inline void unpark_on(std::uint32_t* word, std::uint32_t) noexcept {
-  park_bucket& bucket = park_bucket_of(word);
+inline void unpark_on(std::uint32_t count, park_state& state) noexcept {
   {
-    const std::lock_guard lock(bucket.mutex);
+    // Empty, and needed: a sleeper that compared the old word is inside wait() once this returns.
+    const std::lock_guard lock(state.mutex);
   }
-  bucket.wake.notify_all();  // a count cannot be aimed at one word of a shared bucket
+  // Every sleeper here sleeps on the one word, so one wake reaches one of them, as a futex wake
+  // does. A sleeper whose deadline passes meanwhile may swallow it: park_on's contract says so.
+  if (count == 1) {
+    state.wake.notify_one();
+  } else {
+    state.wake.notify_all();
+  }
 }
 
 #endif
 
-}  // namespace park_portable, park_futex, park_wait_on_address or park_os_sync
 }  // namespace mpmc::inline MPMC_ABI_TAG::detail
 
 #undef MPMC_PARK_IMPL

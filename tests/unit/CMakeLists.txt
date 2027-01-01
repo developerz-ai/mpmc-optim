@@ -43,6 +43,23 @@ if(NOT "${MPMC_TEST_LAUNCHER}" MATCHES "valgrind")
                 TIMEOUT 20)
   list(APPEND portable mpmc_unit_exit_detached_portable)
 endif()
+# One portable queue in two shared libraries that share no symbol of the headers: its parking state
+# is in the queue, not in a table that each library would have a copy of.
+if(UNIX)
+  mpmc_add_test(mpmc_unit_shared_park_portable SOURCES shared_park_test.cpp LABELS unit stress
+                PROCESSORS 2 TIMEOUT 30)
+  set(shared_park mpmc_unit_shared_park_portable)
+  foreach(side IN ITEMS sleeper waker)
+    add_library(mpmc_unit_shared_park_${side} SHARED shared_park_${side}.cpp)
+    target_link_libraries(mpmc_unit_shared_park_${side} PRIVATE mpmc::mpmc mpmc_warnings
+                                                                Threads::Threads)
+    target_link_libraries(mpmc_unit_shared_park_portable PRIVATE mpmc_unit_shared_park_${side})
+    list(APPEND shared_park mpmc_unit_shared_park_${side})
+  endforeach()
+  set_target_properties(${shared_park} PROPERTIES CXX_VISIBILITY_PRESET hidden
+                                                  VISIBILITY_INLINES_HIDDEN ON)
+  list(APPEND portable ${shared_park})
+endif()
 foreach(target IN LISTS portable)
   target_compile_definitions(${target} PRIVATE MPMC_PARK_PORTABLE)
 endforeach()
