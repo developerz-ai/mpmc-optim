@@ -105,6 +105,10 @@ jobs:
           - { name: mutation, os: ubuntu-26.04, stages: mutation }
           - { name: tidy, os: ubuntu-26.04, stages: 'tidy,tidy-tests' }
           - { name: rehearsal, os: ubuntu-26.04, stages: rehearsal }
+          - name: libc++
+            os: ubuntu-26.04
+            stages: libcxx
+            apt: libc++-22-dev libc++abi-22-dev
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -116,6 +120,7 @@ jobs:
           name: ${{ matrix.name }}
           stages: ${{ matrix.stages }}
           compiler: ${{ matrix.compiler }}
+          apt: ${{ matrix.apt }}
 
   # main, tags and weekly. Also a pull request that touches platform code, the build or CI itself,
   # so a port is proved before it merges.
@@ -137,10 +142,6 @@ jobs:
             stages: dev,release,rehearsal
             compiler: clang++
             stress: '0.25' # three cores: what is new here is the parking, not the ring
-          - name: libc++
-            os: ubuntu-26.04
-            stages: libcxx
-            apt: libc++-22-dev libc++abi-22-dev
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
@@ -155,7 +156,6 @@ jobs:
           name: ${{ matrix.name }}
           stages: ${{ matrix.stages }}
           compiler: ${{ matrix.compiler }}
-          apt: ${{ matrix.apt }}
 
   # vcpkg and Conan install the release this tree would make. A pull request runs it when it touches
   # the packaging, the install rules or the release code.
@@ -232,11 +232,27 @@ jobs:
           stages: ${{ matrix.stages }}
           apt: ${{ matrix.apt }}
 
+  # The image of the dev container, in which contributors repeat a job of this file. Nothing here
+  # builds with it, and the package archives move: once a week, before a contributor finds out.
+  container:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bin/check --ci dev-gcc-14
+
   # The one required check. It must report on every run: a skipped aggregator would pass. A job may
   # be skipped only for the reason written here.
   ci-ok:
     if: always()
-    needs: [changes, repo, gate, platforms, packages, windows, long]
+    needs: [changes, repo, gate, platforms, packages, windows, long, container]
     runs-on: ubuntu-26.04
     timeout-minutes: 2
     steps:
@@ -245,7 +261,8 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           jq '.[] |= .result' <<< "$NEEDS"
-          jq -e --argjson pr "$([ "$EVENT" = pull_request ] && echo true || echo false)" '
+          jq -e --argjson pr "$([ "$EVENT" = pull_request ] && echo true || echo false)" \
+            --argjson weekly "$([ "$EVENT" = schedule ] && echo true || echo false)" '
             def passed(skippable): .result == "success" or (skippable and .result == "skipped");
             .changes.outputs as $changed
             | (.changes | passed(false))
@@ -254,4 +271,5 @@ jobs:
               and (.platforms | passed($pr and $changed.platforms == "false"))
               and (.windows | passed($pr and $changed.platforms == "false"))
               and (.packages | passed($pr and $changed.packages == "false"))
-              and (.long | passed($pr))' <<< "$NEEDS"
+              and (.long | passed($pr))
+              and (.container | passed($weekly | not))' <<< "$NEEDS"

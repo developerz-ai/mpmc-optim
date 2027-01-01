@@ -9,4 +9,8 @@ command -v bun >/dev/null || {
 }
 bun install --frozen-lockfile
 bun scripts/doctor.ts
+echo
+echo "The quick gate. The first build takes minutes:"
 bin/check --quick
+echo
+echo "Ready. What to run when: bun scripts/help.ts"

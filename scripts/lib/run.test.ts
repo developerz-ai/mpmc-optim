@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { run } from './run';
+import { passThrough, run } from './run';
 import { ScriptError } from './script-error';
 
 const cwd = import.meta.dir;
@@ -29,4 +29,12 @@ test('a missing binary is a coded error', () => {
 test('a hung command is killed at its deadline', () => {
   const hang = ['bun', '-e', 'setInterval(() => {}, 1000)'];
   expect(codeOf(() => run(hang, { cwd, timeoutMs: 200 }))).toBe('MPMC_SPAWN_TIMED_OUT');
+});
+
+test('a command that prints for itself reports its exit code, and a missing one is coded', async () => {
+  expect(await passThrough(['bun', '-e', 'process.exit(3)'], { cwd })).toBe(3);
+  const env = { MPMC_PROBE: '4' };
+  const code = 'process.exit(Number(process.env.MPMC_PROBE))';
+  expect(await passThrough(['bun', '-e', code], { cwd, env })).toBe(4);
+  await expect(passThrough(['mpmc-no-such-binary'], { cwd })).rejects.toThrow(ScriptError);
 });

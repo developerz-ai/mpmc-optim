@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
+import { REPO_ROOT } from '../paths';
 import { ScriptError } from '../script-error';
-import { type Presets, testSettings } from './presets';
+import { type Presets, readPresets, testSettings } from './presets';
 
 const presets: Presets = {
   testPresets: [
@@ -32,4 +33,12 @@ test('a preset inherits environment and filters, nearest definition first', () =
 test('an unknown preset names the public ones', () => {
   expect(() => testSettings(presets, 'nope')).toThrow(ScriptError);
   expect(() => testSettings(presets, 'nope')).toThrow('no test preset nope');
+});
+
+test('no macro of CMake reaches a test as text', () => {
+  for (const { name, hidden } of readPresets().testPresets ?? []) {
+    if (hidden) continue;
+    expect(JSON.stringify(testSettings(readPresets(), name).env)).not.toContain('$' + '{');
+  }
+  expect(testSettings(readPresets(), 'coverage').env.LLVM_PROFILE_FILE).toStartWith(REPO_ROOT);
 });

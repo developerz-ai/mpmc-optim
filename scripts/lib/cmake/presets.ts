@@ -43,7 +43,12 @@ export function testSettings(presets: Presets, name: string): TestSettings {
   const parents = [preset.inherits ?? []].flat().map((parent) => testSettings(presets, parent));
   // The preset wins over its parents, and an earlier parent over a later one.
   const own = {
-    env: preset.environment ?? {},
+    env: Object.fromEntries(
+      Object.entries(preset.environment ?? {}).map(([key, value]) => [
+        key,
+        value.replaceAll(`$\{sourceDir}`, REPO_ROOT),
+      ]),
+    ),
     include: preset.filter?.include?.label,
     exclude: preset.filter?.exclude?.label,
   };

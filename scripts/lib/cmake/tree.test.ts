@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readlinkSync,
   rmSync,
   statSync,
   utimesSync,
@@ -48,6 +49,8 @@ test.skipIf(!Bun.which('ninja'))('a configured tree picks up a changed CMake fil
   age(ninja, 0.2);
   expect((await configure(tree)).ok).toBe(true);
   expect(existsSync(join(dir, 'reran'))).toBe(false);
+  // Where clangd finds it.
+  expect(readlinkSync(join(root, 'compile_commands.json'))).toBe('dev/compile_commands.json');
 
   age(join(dir, 'CMakeLists.txt'), 0.3);
   expect((await configure(tree)).ok).toBe(true);

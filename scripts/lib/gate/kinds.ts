@@ -28,6 +28,8 @@ export type Stage = {
   readonly what: string;
   readonly heavy: boolean;
   readonly tools: readonly ToolName[];
+  /** The one compiler it builds with. A stage that picks several or none has no answer. */
+  readonly compiler?: (context: Pick<Context, 'compiler'>) => string;
   /** The build directory it owns while it runs. */
   readonly lock?: (context: Pick<Context, 'compiler'>) => string;
   readonly run: (context: Context, tools: Paths) => Promise<Outcome>;
@@ -77,25 +79,26 @@ type TestStage = Pick<Stage, 'name' | 'tier' | 'what'> & {
 };
 
 export const testStage = ({ preset, select, tools = [], env, ...stage }: TestStage): Stage => {
-  const tree = ({ compiler }: Pick<Context, 'compiler'>): Tree => ({
+  const builder = ({ compiler }: Pick<Context, 'compiler'>) => compiler ?? compilerFor(preset);
+  const tree = (context: Pick<Context, 'compiler'>): Tree => ({
     preset,
-    compiler: compiler ?? compilerFor(preset),
+    compiler: builder(context),
   });
   return {
     ...stage,
     tools: ['cmake', 'ninja', ...tools],
     heavy: true,
+    compiler: builder,
     lock: (context) => treeDir(tree(context)),
     run: async (context, paths) => {
       const symbolizer = paths['llvm-symbolizer'];
       const report = await runTests(tree(context), select, context.cores, {
-        ...(symbolizer ? { LLVM_SYMBOLIZER_PATH: symbolizer } : {}),
-        ...env,
+        env: { ...(symbolizer ? { LLVM_SYMBOLIZER_PATH: symbolizer } : {}), ...env },
       });
       const left = report.notRun.length ? `, NOT RUN: ${report.notRun.join(', ')}` : '';
       if (report.ok && left && context.strict) return failed(`tests${left}`, '');
       const slow = report.slowest.length ? `, slowest: ${report.slowest.join(', ')}` : '';
-      if (report.ok) return passed(`${report.ran} tests, ${tree(context).compiler}${left}${slow}`);
+      if (report.ok) return passed(`${report.ran} tests, ${builder(context)}${left}${slow}`);
       if (report.step !== 'test') return failed(`${report.step} failed`, report.output);
       // A gate that finds no tests has not checked anything.
       if (!report.ran)

@@ -33,7 +33,7 @@ export type Affected = 'all' | readonly string[];
  * is code: the consumer_readme test builds its CMake and C blocks.
  */
 const NOT_CODE =
-  /^(docs\/|\.claude\/|\.dz\/|(CLAUDE|AGENTS|CONTRIBUTING|SECURITY|CHANGELOG)\.md$|\.mcp\.json$|\.github\/(dependabot\.yml|pull_request_template\.md)$)/;
+  /^(docs\/|\.claude\/|\.devcontainer\/|\.dz\/|\.github\/ISSUE_TEMPLATE\/|(CLAUDE|AGENTS|CONTRIBUTING|SECURITY|CHANGELOG)\.md$|\.(editorconfig|mcp\.json)$|\.github\/(dependabot\.yml|pull_request_template\.md)$)/;
 /** A test header is not here: another folder may include it. */
 const TEST_SOURCE = /^tests\/([^/]+)\/(.*\.cpp|CMakeLists\.txt)$/;
 

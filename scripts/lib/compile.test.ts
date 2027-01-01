@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkSnippets, linkFlags } from './compile';
-import { requireCompilers } from './compilers';
+import { compilerFor } from './compilers';
 import type { SnippetMode } from './snippets';
 
 let dir: string;
@@ -14,7 +14,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const codes = async (mode: SnippetMode, code: string) => {
   const snippet = { file: 'a.md', line: 3, mode, code };
-  const findings = await checkSnippets([snippet], requireCompilers('g++'), dir);
+  const findings = await checkSnippets([snippet], [compilerFor('dev')], dir);
   return findings.map((finding) => finding.code);
 };
 

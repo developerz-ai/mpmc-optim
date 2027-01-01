@@ -1,0 +1,19 @@
+{
+  "name": "mpmc-optim",
+  "build": { "dockerfile": "Dockerfile", "context": "..", "target": "ci" },
+  "remoteUser": "ubuntu",
+  // As bin/check --ci runs it: ThreadSanitizer needs personality(), the memory tests mbind().
+  "runArgs": ["--init", "--security-opt", "seccomp=unconfined"],
+  // A checkout that the host builds too keeps its directories apart.
+  "containerEnv": { "MPMC_BUILD_ROOT": "build/devcontainer" },
+  "postCreateCommand": "bun install --frozen-lockfile && bun scripts/doctor.ts",
+  "customizations": {
+    "vscode": {
+      "extensions": ["llvm-vs-code-extensions.vscode-clangd", "biomejs.biome"],
+      "settings": {
+        "clangd.path": "clangd-22",
+        "clangd.arguments": ["--compile-commands-dir=build/devcontainer"]
+      }
+    }
+  }
+}

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { ScriptError } from './script-error';
 
 export const BUMPS = ['patch', 'minor', 'major'] as const;
@@ -55,4 +57,23 @@ export function nextTag(tags: readonly string[], bump: Bump): string {
   if (bump === 'major') return `v${major + 1}.0.0`;
   if (bump === 'minor') return `v${major}.${minor + 1}.0`;
   return `v${major}.${minor}.${patch + 1}`;
+}
+
+const ABI_HEADER = 'include/mpmc/detail/abi.hpp';
+
+/**
+ * The inline namespace of the headers names their release. Two releases that share a name share symbols,
+ * and the linker keeps one of two functions that differ. So every tag has its own, a patch release that
+ * changes no header included.
+ */
+export function requireAbiRelease(tag: string, root: string): void {
+  const header = readFileSync(join(root, ABI_HEADER), 'utf8');
+  const found = /^#define MPMC_ABI_RELEASE (\S+)$/m.exec(header)?.[1];
+  const wanted = tag.replaceAll('.', '_');
+  if (found === wanted) return;
+  throw new ScriptError(
+    'MPMC_ABI_RELEASE',
+    `${tag} needs MPMC_ABI_RELEASE ${wanted}, and ${ABI_HEADER} has ${found ?? 'none'}`,
+    `set it to ${wanted} in a pull request first, or cut the release it names`,
+  );
 }

@@ -50,6 +50,12 @@ export async function checkFormat(
   return [...findings, { file: '.clang-format', line: 1, code: 'format', message }];
 }
 
+/** The line of the first error in the header itself. An error in what it includes has none there. */
+function firstError(header: string, output: string): number {
+  const found = [...output.matchAll(/^(?:\.\/)?([^:\n]+):(\d+):(?:\d+:)? (?:fatal )?error: /gm)];
+  return Number(found.find(([, file]) => file === header)?.[2] ?? 1);
+}
+
 /** Compiles each header on its own: it must include what it uses. */
 export const checkHeaders = (
   compilers: readonly string[],
@@ -67,7 +73,9 @@ export const checkHeaders = (
         { cwd: REPO_ROOT },
       );
       const message = `${compiler}: ${output.trim()}`;
-      return ok ? [] : [{ file: header, line: 1, code: 'header', message }];
+      return ok
+        ? []
+        : [{ file: header, line: firstError(header, output), code: 'header', message }];
     });
     return findings.flat();
   });

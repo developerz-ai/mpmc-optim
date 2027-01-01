@@ -1,0 +1,6 @@
+# Blank issues stay open: for questions, and for corrections of the docs.
+blank_issues_enabled: true
+contact_links:
+  - name: Vulnerability
+    url: https://github.com/developerz-ai/mpmc-optim/security/advisories/new
+    about: Memory corruption, leaked data or a hang within the documented contract. Report it privately.

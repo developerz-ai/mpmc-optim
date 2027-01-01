@@ -309,7 +309,7 @@ A surviving mutant means: the order is stronger than needed (weaken it, or argue
 
 ## Coverage
 
-`clang++ -fprofile-instr-generate -fcoverage-mapping` (`-fcoverage-mcdc` accepted on 22) or `g++ --coverage` (`-fcondition-coverage` accepted on 16). Line coverage of a retry loop says nothing about interleavings; use it only to find untested branches (full, closed, wrap).
+`clang++ -fprofile-instr-generate -fcoverage-mapping` (`-fcoverage-mcdc` accepted on 22) or `g++ --coverage` (`-fcondition-coverage` accepted on 16). Here: `bun scripts/test.ts coverage unit` prints a table and writes HTML. Line coverage of a retry loop says nothing about interleavings; use it only to find untested branches (full, closed, wrap).
 
 ## CI tiers
 

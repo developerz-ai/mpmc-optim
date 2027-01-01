@@ -26,6 +26,8 @@ As of 2026-11. Tool behaviour below checked on CMake 3.28.3, Ninja 1.11.1, Clang
 | `release` | baseline ISA, builds our benchmarks |
 | `bench` | `-march=x86-64-v3`, competitors on |
 
+The container of CI's Linux jobs ([`.devcontainer/Dockerfile`](../../.devcontainer/Dockerfile)) has every compiler that `ci.yml` names: `bin/check --ci <job>` runs a job in it, and editors open it as a dev container. Seccomp is off there: ThreadSanitizer needs `personality()`, which Docker's default profile denies. A weekly CI job builds the image and runs one job in it.
+
 Not shipped: `msan` (needs an instrumented libc++), PGO, BOLT, an LTO preset.
 
 Pitfalls:

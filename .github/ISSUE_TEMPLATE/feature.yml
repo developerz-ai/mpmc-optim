@@ -1,0 +1,23 @@
+name: Feature
+description: Something the library or its tooling should do
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Some things are out of scope for good: see the [non-goals](https://github.com/developerz-ai/mpmc-optim/blob/main/docs/idea/01-vision.md#non-goals).
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you are building, and what you cannot do today. Threads, capacity, element size and platform if they matter.
+    validations: { required: true }
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What using it would look like. A few lines of code say more than a description.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do instead today

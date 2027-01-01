@@ -1,3 +1,4 @@
+import { scriptDoc } from './catalog';
 import { ScriptError } from './script-error';
 
 export type Finding = {
@@ -23,11 +24,15 @@ export function report(name: string, findings: readonly Finding[], argv: readonl
   return findings.length ? 1 : 0;
 }
 
-/** Runs a script body. A ScriptError prints its code and fix, and anything else stays a crash. */
+/** Runs a script body, or prints its doc comment for --help. A ScriptError prints its code and fix, and anything else stays a crash. */
 export async function runScript(
   body: (argv: readonly string[]) => number | Promise<number>,
 ): Promise<never> {
   const argv = process.argv.slice(2);
+  if (argv.includes('--help') || argv.includes('-h')) {
+    console.log(scriptDoc(process.argv[1] ?? ''));
+    process.exit(0);
+  }
   try {
     process.exit(await body(argv));
   } catch (error) {

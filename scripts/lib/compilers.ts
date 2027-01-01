@@ -5,9 +5,22 @@ import { lookup, type Tool } from './tools';
 const MIN_GCC = 14;
 const MIN_CLANG = 20;
 
-/** The compilers to use: MPMC_CXX (space separated) or both defaults. */
-export function compilerNames(configured = process.env.MPMC_CXX): string[] {
-  return (configured?.trim() || 'clang++ g++').split(/\s+/);
+/** Packages install versioned names, and the plain one is often missing or an old version. */
+const DEFAULTS = {
+  'clang++': ['clang++', 'clang++-22', 'clang++-21', 'clang++-20'],
+  'g++': ['g++', 'g++-16', 'g++-15', 'g++-14'],
+};
+
+const isInstalled = (name: string) => lookup(compilerTool(name)).ok;
+
+/** The compilers to use: MPMC_CXX (space separated), or a Clang and a GCC that are installed. */
+export function compilerNames(
+  configured = process.env.MPMC_CXX,
+  installed: (name: string) => boolean = isInstalled,
+): string[] {
+  const chosen = configured?.trim();
+  if (chosen) return chosen.split(/\s+/);
+  return Object.entries(DEFAULTS).map(([plain, names]) => names.find(installed) ?? plain);
 }
 
 export function compilerTool(command: string): Tool {
@@ -23,7 +36,7 @@ export function compilerTool(command: string): Tool {
           apt: 'sudo apt-get install -y clang-22 lld-22   # not packaged: https://apt.llvm.org',
           brew: 'xcode-select --install',
         }
-      : { apt: 'sudo apt-get install -y g++-15', brew: 'brew install gcc@15' },
+      : { apt: 'sudo apt-get install -y g++-14', brew: 'brew install gcc@15' },
   };
 }
 
@@ -47,8 +60,6 @@ export function requireCompilers(configured?: string): string[] {
 /** Clang gives the better sanitizer reports; GCC on the plain builds keeps both compilers in use. */
 const CLANG_PRESETS = ['clang', 'libcxx', 'tidy', 'asan-ubsan', 'tsan', 'rtsan', 'coverage'];
 
-const isInstalled = (name: string) => lookup(compilerTool(name)).ok;
-
 /**
  * The compiler a preset builds with unless the caller names one. A default that is not installed
  * gives way to the other. One that MPMC_CXX asks for does not: the result would be about the wrong
@@ -60,7 +71,7 @@ export function compilerFor(
   installed: (name: string) => boolean = isInstalled,
 ): string {
   const chosen = Boolean(configured?.trim());
-  const names = compilerNames(configured).filter((name) => chosen || installed(name));
+  const names = compilerNames(configured, installed).filter((name) => chosen || installed(name));
   const wantsClang = CLANG_PRESETS.includes(preset);
   const name = names.find((candidate) => candidate.includes('clang') === wantsClang) ?? names[0];
   if (name && (!chosen || installed(name))) return name;

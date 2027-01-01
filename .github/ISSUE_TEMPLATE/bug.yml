@@ -1,0 +1,59 @@
+name: Bug
+description: The library does not do what its documentation says
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A wrong ordering with no fix is a good report: give the interleaving, thread by thread.
+        Memory corruption, a leak of another element's data or a hang within the documented contract: [report it privately](https://github.com/developerz-ai/mpmc-optim/security/advisories/new).
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: The smallest program that shows it, or the interleaving step by step. Add the sanitizer report or the seed (`MPMC_SEED`) if there is one.
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+    validations: { required: true }
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual
+      description: How often, too. "1 run in 1000" is useful.
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Release or commit, and how it was installed.
+      placeholder: v1.0.0, FetchContent
+    validations: { required: true }
+  - type: dropdown
+    id: architecture
+    attributes:
+      label: CPU architecture
+      description: Arm allows executions that x86 never shows.
+      options: [x86-64, AArch64, other (say which under Actual)]
+    validations: { required: true }
+  - type: input
+    id: compiler
+    attributes:
+      label: Compiler and standard library
+      placeholder: Clang 22.1 with libc++, Ubuntu 26.04
+    validations: { required: true }
+  - type: input
+    id: flags
+    attributes:
+      label: Flags
+      placeholder: -O2 -march=x86-64-v3 -fno-exceptions
+    validations: { required: true }
+  - type: input
+    id: queue
+    attributes:
+      label: Queue type, with its policies and the element
+      description: From C, the fields of `mpmc_options`.
+      placeholder: mpmc::queue<job, mpmc::policy::park, mpmc::policy::single_consumer>
+    validations: { required: true }

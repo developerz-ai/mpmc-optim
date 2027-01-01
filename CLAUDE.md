@@ -45,7 +45,7 @@ Code questions: ask the `ulsp` MCP server (`explore`) before a grep and read loo
 | Once, before a commit, in the background | `bin/check` | The gate CI runs: all of the above, sanitizers, stress, model checker, mutants, clang-tidy, release rehearsal |
 | Storage, parking or a release | `bin/check --full` | Adds libc++, Valgrind, fuzzing, package installs, tidy on the tests, 10 times longer stress |
 
-One stage failed: `bin/check --only <stage>` reruns it, `bin/check --list` names them. A skipped stage is not a pass: `bun scripts/doctor.ts` says what is missing.
+One stage failed: `bin/check --only <stage>` reruns it, `bin/check --list` names them. CI is red and the gate was green: `bin/check --ci <job>` runs that Linux job in its container, with its compiler. The default gate has neither every compiler nor `tidy-tests`: its last lines say what CI adds. A skipped stage is not a pass: `bun scripts/doctor.ts` says what is missing.
 
 Agents in one checkout: touch only the files in your brief, no git, build in `build/agent-<name>/`, name files instead of `--changed`, `-j2`. The coordinator owns git and the full gate.
 

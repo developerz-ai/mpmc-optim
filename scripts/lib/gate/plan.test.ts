@@ -3,7 +3,7 @@ import { ScriptError } from '../script-error';
 import { planStages } from './plan';
 import type { Result } from './schedule';
 import { STAGES } from './stages';
-import { clip, verdict } from './summary';
+import { clip, leftOut, verdict } from './summary';
 
 const names = (stages: readonly { name: string }[]) => stages.map((stage) => stage.name);
 
@@ -56,4 +56,11 @@ test('a long log keeps its head and its tail', () => {
   expect(short.at(-1)).toBe('line 999');
   expect(short).toContain('... 900 lines cut ...');
   expect(clip('a\nb', 100)).toBe('a\nb');
+});
+
+test('what was left out says what a pull request will run anyway', () => {
+  expect(leftOut(['tidy-tests', 'fuzz'], ['dev', 'tidy-tests'])).toBe(
+    'not in this run, but in every pull request: tidy-tests\nnot in this run: fuzz',
+  );
+  expect(leftOut([], ['dev'])).toBe('');
 });
