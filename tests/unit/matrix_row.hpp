@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -72,6 +73,10 @@ class forwarder : public Base {
     fail(__FILE__, __LINE__, "a no_wait queue has no blocking calls");
     return status::closed;
   }
+  static std::size_t none() noexcept {
+    static_cast<void>(refused());
+    return 0;
+  }
 
  public:
   forwarder(Producer& p, Consumer& c) noexcept : p_(p), c_(c) {}
@@ -103,6 +108,34 @@ class forwarder : public Base {
     return refused();
   }
 
+  std::size_t push_bulk(std::span<tracked> items) noexcept override {
+    if constexpr (CanBlock) return p_.push_bulk(items);
+    return none();
+  }
+  std::size_t try_push_bulk_for(std::span<tracked> items,
+                                std::chrono::nanoseconds timeout) noexcept override {
+    if constexpr (CanBlock) return p_.try_push_bulk_for(items, timeout);
+    return none();
+  }
+  std::size_t try_push_bulk_until(std::span<tracked> items,
+                                  operations::deadline at) noexcept override {
+    if constexpr (CanBlock) return p_.try_push_bulk_until(items, at);
+    return none();
+  }
+  status push(tracked&& t, std::stop_token stop) noexcept override {
+    if constexpr (CanBlock) return p_.push(std::move(t), stop);
+    return refused();
+  }
+  status try_push_for(tracked&& t, std::chrono::nanoseconds timeout,
+                      std::stop_token stop) noexcept override {
+    if constexpr (CanBlock) return p_.try_push_for(std::move(t), timeout, stop);
+    return refused();
+  }
+  std::size_t push_bulk(std::span<tracked> items, std::stop_token stop) noexcept override {
+    if constexpr (CanBlock) return p_.push_bulk(items, stop);
+    return none();
+  }
+
   pop_result try_pop() noexcept override { return c_.try_pop(); }
   status try_consume(sink_ref f) noexcept override { return c_.try_consume(f); }
   std::size_t try_pop_bulk(std::vector<tracked>& out, std::size_t max) noexcept override {
@@ -122,6 +155,33 @@ class forwarder : public Base {
   pop_result try_pop_until(operations::deadline at) noexcept override {
     if constexpr (CanBlock) return c_.try_pop_until(at);
     return std::unexpected(refused());
+  }
+  std::size_t pop_bulk(std::vector<tracked>& out, std::size_t max) noexcept override {
+    if constexpr (CanBlock) return c_.pop_bulk(std::back_inserter(out), max);
+    return none();
+  }
+  std::size_t try_pop_bulk_for(std::vector<tracked>& out, std::size_t max,
+                               std::chrono::nanoseconds timeout) noexcept override {
+    if constexpr (CanBlock) return c_.try_pop_bulk_for(std::back_inserter(out), max, timeout);
+    return none();
+  }
+  std::size_t try_pop_bulk_until(std::vector<tracked>& out, std::size_t max,
+                                 operations::deadline at) noexcept override {
+    if constexpr (CanBlock) return c_.try_pop_bulk_until(std::back_inserter(out), max, at);
+    return none();
+  }
+  pop_result pop(std::stop_token stop) noexcept override {
+    if constexpr (CanBlock) return c_.pop(stop);
+    return std::unexpected(refused());
+  }
+  pop_result try_pop_for(std::chrono::nanoseconds timeout, std::stop_token stop) noexcept override {
+    if constexpr (CanBlock) return c_.try_pop_for(timeout, stop);
+    return std::unexpected(refused());
+  }
+  std::size_t pop_bulk(std::vector<tracked>& out, std::size_t max,
+                       std::stop_token stop) noexcept override {
+    if constexpr (CanBlock) return c_.pop_bulk(std::back_inserter(out), max, stop);
+    return none();
   }
 
   void close() noexcept override { p_.close(); }

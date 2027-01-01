@@ -4,7 +4,7 @@
 //   if (q.push(std::move(j)) == mpmc::status::closed) ...
 //   while (auto j = q.pop()) run(*j);                // ends when q is closed and drained
 //
-// The operations and their names are the bounded queue's (queue.hpp), so code can switch type.
+// The operations and their names are the bounded queue's (operations.hpp), so code can switch type.
 // What differs:
 //   - A push that finds the tail segment full links another one, new or reused, and goes on.
 //     FIFO order holds across that. `full` means that no segment is to be had now: the limit
@@ -68,8 +68,8 @@
 #include "detail/transfer.hpp"
 #include "detail/waiting.hpp"
 #include "handle.hpp"
+#include "operations.hpp"
 #include "policy.hpp"
-#include "queue.hpp"
 #include "stats.hpp"
 #include "status.hpp"
 

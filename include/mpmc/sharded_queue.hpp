@@ -21,7 +21,7 @@
 // itself has no producer to bind. A pop on the queue would have no home shard and no random
 // state of its own, and would start every scan at the same place.
 //
-// Handles have the operations of mpmc::queue (queue.hpp), with the meanings above.
+// Handles have the operations of mpmc::queue (operations.hpp), with the meanings above.
 // How it works: detail/shards.hpp, detail/shard_ends.hpp.
 #pragma once
 
@@ -38,8 +38,8 @@
 #include "detail/side.hpp"
 #include "detail/ticket.hpp"
 #include "handle.hpp"
+#include "operations.hpp"
 #include "policy.hpp"
-#include "queue.hpp"
 #include "stats.hpp"
 
 namespace mpmc::inline v2 {

@@ -33,6 +33,7 @@ struct shard_checks {
 template <element T, class Cfg>
 struct producer_end {
   using value_type = T;
+  using config = Cfg;
   using shard_type = shard<T, Cfg>;
 
   producer_end(shard_hub<T, Cfg>& hub, std::size_t index, std::uint64_t /*seed*/) noexcept
@@ -170,6 +171,7 @@ class shard_cursor {
 template <element T, class Cfg>
 struct consumer_end {
   using value_type = T;
+  using config = Cfg;
 
   consumer_end(shard_hub<T, Cfg>& hub, std::size_t index, std::uint64_t seed) noexcept
       : core_(hub.shards.data(), hub.shards.count(), index, seed),

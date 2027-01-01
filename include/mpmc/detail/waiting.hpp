@@ -13,6 +13,9 @@
 //   `empty`, not `closed`, and sleep again. The late publish wakes one, and closed-and-drained
 //   counts as actionable, so the chain carries `closed` to every sleeper.
 //   Bulk. One notify(n) after the last publish; if it wakes fewer than n, chaining covers it.
+//
+// A stop token ends a wait too. Its callback interrupts the eventcount, and the waiter looks at the
+// token after prepare(): see eventcount::interrupt.
 #pragma once
 
 #include <algorithm>
@@ -24,6 +27,7 @@
 #include <optional>
 #include <utility>
 
+#include "../concepts.hpp"
 #include "../policy.hpp"
 #include "../status.hpp"
 #include "config.hpp"
@@ -37,6 +41,30 @@ namespace mpmc::inline v2::detail {
 // How long a call may wait: not at all, without limit, or until a deadline.
 struct no_waiting {};
 struct no_limit {};
+// As long as `limit` says, or until a stop is requested.
+template <class Limit, class Token>
+struct stoppable {
+  const Limit& limit;
+  const Token& token;
+};
+
+// The limit of a call with its optional last argument, a stop token.
+template <class Limit>
+const Limit& limited(const Limit& limit) noexcept {
+  return limit;
+}
+template <class Limit, class Token>
+stoppable<Limit, Token> limited(const Limit& limit, const Token& token) noexcept {
+  return {limit, token};
+}
+template <class Limit>
+constexpr bool stopped(const Limit&) noexcept {
+  return false;
+}
+template <class Limit, class Token>
+bool stopped(const stoppable<Limit, Token>& l) noexcept {
+  return l.token.stop_requested();
+}
 
 // `d` as a To: never less than `d`, and clamped to what To and whole seconds can hold. The limits
 // are compared in floating-point seconds, where no duration overflows.
@@ -94,7 +122,36 @@ std::optional<park_deadline> deadline_of(std::chrono::time_point<Clock, Duration
   }
 }
 
+// A deadline worked out before, by a call that waits more than once.
+template <class Backend>
+std::optional<park_deadline> deadline_of(std::optional<park_deadline> at) noexcept {
+  return at;
+}
+template <class Backend, class Limit, class Token>
+std::optional<park_deadline> deadline_of(const stoppable<Limit, Token>& l) noexcept {
+  return deadline_of<Backend>(l.limit);
+}
+
+// The same limit, its time already worked out.
+template <class Limit>
+const std::optional<park_deadline>& until_or_stopped(const std::optional<park_deadline>& until,
+                                                     const Limit&) noexcept {
+  return until;
+}
+template <class Limit, class Token>
+auto until_or_stopped(const std::optional<park_deadline>& until,
+                      const stoppable<Limit, Token>& l) noexcept {
+  return stoppable<std::optional<park_deadline>, Token>{until, l.token};
+}
+
+// What a bulk attempt did. `result` is ok, or says why `count` is 0.
+struct moved {
+  std::size_t count;
+  status result;
+};
+
 constexpr status status_of(status s) noexcept { return s; }
+constexpr status status_of(const moved& m) noexcept { return m.result; }
 template <class T>
 constexpr status status_of(const pop_result<T>& r) noexcept {
   return r ? status::ok : r.error();
@@ -154,11 +211,30 @@ class waiting {
     return S == side::producer ? sleepers_.not_full : sleepers_.not_empty;
   }
 
+  // What a stop request calls while a thread of side S waits.
+  template <class Eventcount>
+  struct interrupter {
+    Eventcount* at;
+    void operator()() const noexcept { at->interrupt(); }
+  };
+  struct nothing {};
+  template <side S, class Limit>
+  [[nodiscard]] nothing listen(const Limit&) noexcept {
+    return {};
+  }
+  template <side S, class Limit, class Token>
+    requires Cfg::parks
+  [[nodiscard]] auto listen(const stoppable<Limit, Token>& l) noexcept {
+    interrupter call{&sleepers_of<S>()};
+    return stop_callback_for<Token, decltype(call)>(l.token, call);
+  }
+
   template <side S, class Limit, class Tally, class Attempt, class Actionable>
   MPMC_COLD auto await_slow(const Limit& limit, Tally& tally, Attempt& attempt,
                             Actionable& actionable) noexcept {
     const std::optional<park_deadline> until = deadline_of<typename Cfg::backend>(limit);
     const park_deadline* const deadline = until ? &*until : nullptr;
+    [[maybe_unused]] const auto listener = listen<S>(limit);
     bool slept = false;
     const auto leave = [&](auto result) noexcept {
       if constexpr (Cfg::parks) {
@@ -172,12 +248,13 @@ class waiting {
         if constexpr (Cfg::parks) {
           spin_end = std::min(spin_end, Cfg::backend::now() + spin_before_park);
         }
-        for (spin_budget<typename Cfg::backend> budget(spin_end); budget.spin();) {
+        for (spin_budget<typename Cfg::backend> budget(spin_end);
+             !stopped(limit) && budget.spin();) {
           if (auto r = attempt(); !must_wait(status_of(r))) return leave(std::move(r));
         }
       }
       if constexpr (!Cfg::parks) {
-        return attempt();  // policy::spin stops spinning only at the deadline
+        return attempt();  // policy::spin stops spinning at the deadline or the stop only
       } else {
         auto& sleepers = sleepers_of<S>();
         const auto key = sleepers.prepare();
@@ -186,7 +263,8 @@ class waiting {
           sleepers.cancel();
           return leave(std::move(recheck));
         }
-        if (deadline != nullptr && Cfg::backend::now() >= *deadline) {
+        // The token after the key: a stop that this look misses changes the epoch, and no one sleeps.
+        if (stopped(limit) || (deadline != nullptr && Cfg::backend::now() >= *deadline)) {
           sleepers.cancel();
           return recheck;  // nothing to sleep for: not a park
         }

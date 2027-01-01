@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <memory>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -65,6 +66,10 @@ class operations {
   virtual status push(tracked&& t) noexcept = 0;
   virtual status try_push_for(tracked&& t, std::chrono::nanoseconds timeout) noexcept = 0;
   virtual status try_push_until(tracked&& t, deadline at) noexcept = 0;
+  virtual std::size_t push_bulk(std::span<tracked> items) noexcept = 0;
+  virtual std::size_t try_push_bulk_for(std::span<tracked> items,
+                                        std::chrono::nanoseconds timeout) noexcept = 0;
+  virtual std::size_t try_push_bulk_until(std::span<tracked> items, deadline at) noexcept = 0;
 
   virtual pop_result try_pop() noexcept = 0;
   virtual status try_consume(sink_ref f) noexcept = 0;
@@ -74,6 +79,22 @@ class operations {
   virtual pop_result pop() noexcept = 0;
   virtual pop_result try_pop_for(std::chrono::nanoseconds timeout) noexcept = 0;
   virtual pop_result try_pop_until(deadline at) noexcept = 0;
+  virtual std::size_t pop_bulk(std::vector<tracked>& out, std::size_t max) noexcept = 0;
+  virtual std::size_t try_pop_bulk_for(std::vector<tracked>& out, std::size_t max,
+                                       std::chrono::nanoseconds timeout) noexcept = 0;
+  virtual std::size_t try_pop_bulk_until(std::vector<tracked>& out, std::size_t max,
+                                         deadline at) noexcept = 0;
+
+  // The waiting calls once more, with a stop token.
+  virtual status push(tracked&& t, std::stop_token stop) noexcept = 0;
+  virtual status try_push_for(tracked&& t, std::chrono::nanoseconds timeout,
+                              std::stop_token stop) noexcept = 0;
+  virtual std::size_t push_bulk(std::span<tracked> items, std::stop_token stop) noexcept = 0;
+  virtual pop_result pop(std::stop_token stop) noexcept = 0;
+  virtual pop_result try_pop_for(std::chrono::nanoseconds timeout,
+                                 std::stop_token stop) noexcept = 0;
+  virtual std::size_t pop_bulk(std::vector<tracked>& out, std::size_t max,
+                               std::stop_token stop) noexcept = 0;
 
   virtual void close() noexcept = 0;
   [[nodiscard]] virtual bool is_closed() const noexcept = 0;

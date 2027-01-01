@@ -18,6 +18,11 @@
 // A timeout racing a wake: wait() may report the deadline and still have taken the wake, without
 // the ordering a wake gives. Its caller therefore passes a wake on: see waiting.hpp.
 // A waiter that sleeps through exactly 2^32 notifies between its key and its sleep misses them.
+// interrupt() is for a change that is not in the queue and not seq_cst: a stop request. It skips the
+// look, so a waiter needs no store-load pair with it. Key read before the bump: the kernel refuses
+// the sleep, or the wake comes. Key read after it: an acquire read of the release bump, so the
+// recheck sees what the interrupter wrote before. It wakes everybody, after its bump: a sleeper that
+// took a notify's wake for this one costs nobody, because whoever slept beside it is awake too.
 #pragma once
 
 #include <atomic>
@@ -74,6 +79,8 @@ class alignas(destructive_size) eventcount {
       wake(n);
   }
   void notify_all() noexcept { notify(~std::uint32_t{0}); }
+  // Wakes everybody, and turns back whoever is between prepare() and wait().
+  void interrupt() noexcept { wake(~std::uint32_t{0}); }
 
  private:
   MPMC_COLD void wake(std::uint32_t n) noexcept {

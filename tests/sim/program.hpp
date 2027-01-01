@@ -1,12 +1,13 @@
 // One random program over one queue, and the sleeper oracle.
 //
 // A program is 1 to 3 producers and 1 to 3 consumers that each make a random mix of try, bulk,
-// timed and blocking calls through a handle; some close the queue; some stop on the way until
-// nobody else can run. When every thread is asleep or done, the oracle asks, for each sleeper,
+// timed and blocking calls through a handle; some close the queue; some request a stop of another's
+// call; some stop on the way until nobody else can run. When every thread is asleep or done, the oracle asks, for each sleeper,
 // the try form of the call it sleeps in, on its own handle:
 //
 //   no consumer sleeps while a try_pop returns an element or `closed`
 //   no producer sleeps while a try_push returns ok or `closed`
+//   nobody sleeps whose stop was requested
 //
 // A sleeper for which it does has lost a wake: nobody is left to send one. With nobody inside a
 // call, `empty` and `full` have no excuse either (at_rest). Then the main thread closes the
@@ -26,6 +27,7 @@
 //   static std::string flaw(const queue&);  a promise of its own, judged at the end
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -36,6 +38,7 @@
 #include "backend.hpp"
 #include "history.hpp"
 #include "recorder.hpp"
+#include "stop.hpp"
 #include "world.hpp"
 
 namespace sim {
@@ -80,7 +83,9 @@ class program {
   bool last_producer_closes_ = false;
   bool closes_early_ = false;
   bool batches_ = false;
-  int timed_ = 0;  // per cent of calls
+  bool stops_ = false;
+  std::array<stop_state, world::max_threads> stop_{};  // of each thread's blocking calls
+  int timed_ = 0;                                      // per cent of calls
   // The main thread's next number as a producer: another for each handle, as a sharded queue
   // keeps the order of one handle only.
   int filler_ = main_thread - 1;
@@ -94,11 +99,25 @@ class program {
     w_.me().waits = side::none;
     return result;
   }
+  // The stop state of a thread, for its next blocking call.
+  stop_state& next_stop(int me) {
+    stop_state& mine = stop_[static_cast<std::size_t>(me)];
+    mine.again();
+    return mine;
+  }
+  void maybe_stop_another() {
+    if (stops_ && w_.random.one_in(5)) {
+      stop_[w_.random.below(static_cast<std::uint64_t>(w_.size()))].request();
+    }
+  }
 
   void produce(int me, int calls) {
     using std::chrono::microseconds;
     auto end = q_->producer();
-    const auto probe = [&end] { return end.try_push(item(-1)); };
+    const stop_state& mine = stop_[static_cast<std::size_t>(me)];
+    const auto probe = [&end, &mine] {
+      return mine.peek() ? status::closed : end.try_push(item(-1));
+    };
     for (int k = 0; k < calls && !w_.failed(); ++k) {
       const auto roll = static_cast<int>(w_.random.below(100));
       if (closes_early_ && w_.random.one_in(6)) calls_.close(*q_, me);
@@ -107,8 +126,14 @@ class program {
           calls_.other(me, [this] { Subject::tune(*q_, w_.random); });
         }
       }
+      maybe_stop_another();
       if (batches_ && roll < 20) {
         calls_.push_batch(end, me, 2 + w_.random.below(3));
+      } else if (batches_ && roll < 35) {
+        stop_state& stop = next_stop(me);
+        const std::size_t n = 2 + w_.random.below(3);
+        static_cast<void>(
+            blocking(side::producer, probe, [&] { return calls_.push_all(end, me, n, stop); }));
       } else if (roll < 35) {
         static_cast<void>(calls_.try_push(end, me));
       } else if (roll < 35 + timed_) {
@@ -120,10 +145,13 @@ class program {
         });
         if (s == status::full && w_.clock_us < until) w_.fail("a timed push gave up early");
       } else {
+        stop_state& stop = next_stop(me);
         const status s = blocking(side::producer, probe, [&] {
-          return calls_.push(end, me, [](auto& e, item& v) { return e.push(std::move(v)); });
+          return calls_.push(
+              end, me,
+              [&stop](auto& e, item& v) { return e.push(std::move(v), stop_token{&stop}); }, &stop);
         });
-        if (s == status::full) w_.fail("a blocking push said full");
+        if (s == status::full && !stop.peek()) w_.fail("a blocking push said full");
       }
     }
     if (--producing_ == 0 && last_producer_closes_) calls_.close(*q_, me);
@@ -133,15 +161,22 @@ class program {
   void consume(int me, int calls) {
     using std::chrono::microseconds;
     auto end = q_->consumer();
-    const auto probe = [&end] {
+    const stop_state& mine = stop_[static_cast<std::size_t>(me)];
+    const auto probe = [&end, &mine] {
+      if (mine.peek()) return status::closed;
       const auto r = end.try_pop();
       return r ? status::ok : r.error();
     };
     for (int k = 0; k < calls && !w_.failed(); ++k) {
       const auto roll = static_cast<int>(w_.random.below(100));
       status s = status::ok;
+      maybe_stop_another();
       if (batches_ && roll < 20) {
         calls_.pop_batch(end, me, 2 + w_.random.below(3));
+      } else if (batches_ && roll < 35) {
+        stop_state& stop = next_stop(me);
+        const std::size_t n = 2 + w_.random.below(3);
+        s = blocking(side::consumer, probe, [&] { return calls_.pop_some(end, me, n, stop); });
       } else if (roll < 35) {
         s = calls_.try_pop(end, me);
       } else if (roll < 35 + timed_) {
@@ -152,9 +187,11 @@ class program {
         });
         if (s == status::empty && w_.clock_us < until) w_.fail("a timed pop gave up early");
       } else {
-        s = blocking(side::consumer, probe,
-                     [&] { return calls_.pop(end, me, [](auto& e) { return e.pop(); }); });
-        if (s == status::empty) w_.fail("a blocking pop said empty");
+        stop_state& stop = next_stop(me);
+        s = blocking(side::consumer, probe, [&] {
+          return calls_.pop(end, me, [&stop](auto& e) { return e.pop(stop_token{&stop}); }, &stop);
+        });
+        if (s == status::empty && !stop.peek()) w_.fail("a blocking pop said empty");
       }
       if (s == status::closed) return;
     }
@@ -176,7 +213,7 @@ class program {
   void judge_full(bool refused) {
     if constexpr (contract.full != full_rule::unchecked) {
       const std::size_t fits = Subject::floor_at_rest(*q_, refused);
-      if (const std::size_t in = calls_.log().inside(); in < fits) {
+      if (const std::size_t in = calls_.inside(); in < fits) {
         w_.fail("full with " + std::to_string(in) +
                 " inside and nobody in a call: " + std::to_string(fits) + " always fit");
       }
@@ -190,7 +227,7 @@ class program {
       if (t.now == state::parked) sleeps[t.waits == side::producer ? 0 : 1] = true;
     }
     if (sleeps[0]) judge_full(w_.memory.refuse_one_in != 0);
-    if (sleeps[1] && calls_.log().inside() != 0) w_.fail("a consumer sleeps beside an element");
+    if (sleeps[1] && calls_.inside() != 0) w_.fail("a consumer sleeps beside an element");
     if (sleeps[0] || sleeps[1]) return;
     // Everybody is done. What the program left behind, half empty segments and spares that
     // came back late, shows in how much goes in now, and again after some pops.
@@ -238,6 +275,7 @@ class program {
     last_producer_closes_ = r.one_in(2);
     closes_early_ = r.one_in(4);
     batches_ = r.one_in(3);
+    stops_ = r.one_in(3);
     timed_ = static_cast<int>(r.below(3)) * 15;
     // The threads may start on a queue that is part full, full, or at its limit.
     fill(r.below(Subject::fits(*q_).floor + 3));

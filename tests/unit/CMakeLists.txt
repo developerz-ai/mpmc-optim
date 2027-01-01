@@ -9,7 +9,8 @@ mpmc_add_test(mpmc_unit
 # Compares against a std::deque; shares its interpreter with the fuzz target.
 mpmc_add_test(mpmc_unit_model SOURCES model_test.cpp LABELS unit)
 # `stress` as well where two threads share a queue: the tsan preset runs only that label.
-mpmc_add_test(mpmc_unit_wait SOURCES wait_test.cpp deadline_test.cpp LABELS unit stress PROCESSORS 2)
+mpmc_add_test(mpmc_unit_wait SOURCES wait_test.cpp deadline_test.cpp wait_bulk_test.cpp stop_test.cpp
+              LABELS unit stress PROCESSORS 2)
 # Its own executable: it replaces the global operator new.
 mpmc_add_test(mpmc_unit_allocator SOURCES allocator_test.cpp LABELS unit)
 foreach(test IN ITEMS mpmc_unit mpmc_unit_model mpmc_unit_wait mpmc_unit_allocator)
@@ -30,8 +31,8 @@ endif()
 add_library(mpmc_unit_matrix_portable STATIC matrix_mm.cpp matrix_ms.cpp matrix_sm.cpp matrix_ss.cpp matrix_lf.cpp)
 target_link_libraries(mpmc_unit_matrix_portable PUBLIC mpmc::mpmc mpmc_test_support
                                                 PRIVATE mpmc_warnings)
-mpmc_add_test(mpmc_unit_wait_portable SOURCES wait_test.cpp deadline_test.cpp LABELS unit stress
-              PROCESSORS 2)
+mpmc_add_test(mpmc_unit_wait_portable SOURCES wait_test.cpp deadline_test.cpp wait_bulk_test.cpp
+              stop_test.cpp LABELS unit stress PROCESSORS 2)
 target_link_libraries(mpmc_unit_wait_portable PRIVATE mpmc_unit_matrix_portable)
 # What is left of the process after main: see the two files.
 mpmc_add_test(mpmc_unit_exit_static_portable SOURCES wait_exit_static.cpp LABELS unit TIMEOUT 20)
