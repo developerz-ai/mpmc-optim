@@ -95,6 +95,7 @@ static void a_push_stops_at_the_timeout(const mpmc_options* options, ends q, uin
     const int64_t n = mpmc_push_n_for(q.in, rest, count - sent, timeout);
     CHECK(n > 0);
     if (n <= 0) break;
+    if (timeout == 0) CHECK((uint64_t)n == options->capacity); /* one run, with room left or not */
     sent += (uint64_t)n;
   }
   CHECK(sent == most);

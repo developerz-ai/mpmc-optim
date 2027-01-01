@@ -83,6 +83,7 @@ TEST("a timed bulk push has one deadline for all its waits") {
 TEST("a timed bulk push ends at its deadline with room left") {
   const std::function<void(int)> slowly = [](int) { scripted_time::clock += 10ms; };
   scripted_time::clock = {};
+  scripted_time::meanwhile = [] { MPMC_CHECK(!"there is room: nobody sleeps"); };
   elastic<> q(2, 8);  // a run is two elements
   auto out = q.producer();
   // Two elements and 20 ms, then the timeout begins; two more, and it is over.
@@ -95,6 +96,23 @@ TEST("a timed bulk push ends at its deadline with room left") {
   MPMC_CHECK_EQ(out.push_bulk(numbers{&slowly}, 6), (bulk_result{6, status::ok}));
   MPMC_CHECK_EQ(out.stats().pushed, 14);
   MPMC_CHECK_EQ(out.stats().full, 2);
+}
+
+TEST("a bulk push that ends as its time does says what is true") {
+  const std::function<void(int)> slowly = [](int) { scripted_time::clock += 10ms; };
+  scripted_time::clock = {};
+  elastic<> q(2, 8);
+  // The time is up with the last run, and everything is in.
+  MPMC_CHECK_EQ(q.try_push_bulk_for(numbers{&slowly}, 4, 15ms), (bulk_result{4, status::ok}));
+  // 0 is one run, also when no time passes.
+  MPMC_CHECK_EQ(q.try_push_bulk_for(numbers{&at_once}, 6, 0ms), (bulk_result{2, status::full}));
+  // Closed is the better reason.
+  const std::function<void(int)> closes = [&](int) {
+    slowly(0);
+    q.close();
+  };
+  MPMC_CHECK_EQ(q.try_push_bulk_for(numbers{&closes}, 6, 50ms), (bulk_result{2, status::closed}));
+  MPMC_CHECK_EQ(q.try_push_bulk_for(numbers{&at_once}, 6, 0ms), (bulk_result{0, status::closed}));
 }
 
 TEST("a bulk push sees a stop between two runs") {

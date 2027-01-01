@@ -329,7 +329,7 @@ How many shards: `mpmc::topology::suggested_shards()`, one per last-level-cache 
 | Every other call | `noexcept` |
 | Element move and destroy | Required `noexcept` by `element<T>` |
 | `try_emplace`, `push(const T&)` and `try_push(const T&)`, every bulk push | Constrained on nothrow construction. A `std::string` is moved in: `push(std::move(s))` |
-| A push of another type, which converts to `T` | The same. `queue<std::function<void()>>::push(lambda)` is refused when the capture does not fit inside: `push(std::function<void()>(lambda))` |
+| A push of another type, which converts to `T` | The same. `queue<std::function<void()>>::push(lambda)` does not compile when the capture does not fit inside, and with libc++ never: `push(std::function<void()>(lambda))` |
 | Callbacks | Constrained by `sink` |
 
 After a ticket claim there is no rollback. For a type that may throw: construct outside, then `try_push(std::move(obj))`.

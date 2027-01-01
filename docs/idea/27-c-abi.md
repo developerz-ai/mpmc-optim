@@ -13,7 +13,7 @@
 | Failure is the return value: `errno` preserved, nothing printed or thrown | Built `-fno-exceptions -fno-rtti`; allocation failure is `MPMC_NO_MEMORY` |
 | Timed calls report `MPMC_TIMEOUT`, never full or empty | One meaning per code |
 | `mpmc_push_n` and `mpmc_pop_n` wait. They compose the calls that are there: runs, and one element per wait. Partly done is the count, and the next call says why | No instantiation of their own: 1.2 KB for all kinds together (GCC 16, x86-64). C++ has the same semantics in `push_bulk` and `pop_bulk` |
-| `mpmc_push_n_for` has one timeout for all its waits, from the call on. It limits the waiting: while there is room, elements go in | A timeout per wait would let a slow consumer stretch the call to `count` timeouts |
+| `mpmc_push_n_for` has one timeout for the whole batch, from the end of its first run of elements on. It ends the call with room left or not | A timeout per wait would let a slow consumer stretch the call to `count` timeouts, and a long batch takes time of its own |
 | Wait modes: sleep (spin, then park) and spin | A spinning queue never looks for sleepers. There is no never-wait mode: use the `try_` calls |
 | Memory: lazy, prefault, huge | One allocation per queue, holding the object and everything it uses ([08](08-arenas-and-allocators.md)). Nothing is allocated after `mpmc_create` and `mpmc_open_*` |
 | Lazy: `calloc` below 1 MiB, a mapping of its own from there on (`detail::lazy_threshold`) | glibc serves a large block from the heap once such a block was freed ([`M_MMAP_THRESHOLD`](https://man7.org/linux/man-pages/man3/mallopt.3.html) grows up to 32 MiB), and `calloc` then writes all of it |

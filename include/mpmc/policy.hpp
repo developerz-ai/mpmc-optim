@@ -84,13 +84,15 @@ struct single_consumer {
 };
 
 // What a thread that stops inside an operation costs the others.
+// The default: it holds its ticket, and the other side stops there until it resumes.
 struct mutex_free {
   using category = detail::progress_tag;
-};  // default. It holds its ticket: the other side stops there until it resumes
+};
+// One slot of capacity, or in a bulk call up to one for each element it was asked for. A push is 6
+// shared RMWs, a pop 4: detail/scq_ring.hpp.
 struct lock_free {
   using category = detail::progress_tag;
-};  // it holds one slot of capacity, or in a bulk call up to one for each element it was asked for.
-// A push is 6 shared RMWs, a pop 4: detail/scq_ring.hpp
+};
 
 struct unchecked {
   using category = detail::checks_tag;

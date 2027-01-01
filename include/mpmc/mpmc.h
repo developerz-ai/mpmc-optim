@@ -270,10 +270,11 @@ MPMC_API int64_t mpmc_push_n(mpmc_queue* queue, const void* items, uint64_t coun
  * is normal: it never waits for a second element. */
 MPMC_API int64_t mpmc_pop_n(mpmc_queue* queue, void* items, uint64_t count) MPMC_NOEXCEPT;
 
-/* The same for at most timeout_ns nanoseconds of monotonic time. Time up with nothing moved is
- * -MPMC_TIMEOUT, never -MPMC_FULL or -MPMC_EMPTY. Time up during a push returns how many went in: call
- * again with the rest. That can happen with room left, as a long batch takes time of its own. 0 is one
- * mpmc_try_push_n or mpmc_try_pop_n; MPMC_FOREVER never runs out. */
+/* The same for at most timeout_ns nanoseconds of monotonic time. For a push they begin when its first
+ * run of elements is in. Time up with nothing moved is -MPMC_TIMEOUT, never -MPMC_FULL or -MPMC_EMPTY.
+ * Time up during a push returns how many went in: call again with the rest. That can happen with room
+ * left, as a long batch takes time of its own. 0 is one mpmc_try_push_n or mpmc_try_pop_n;
+ * MPMC_FOREVER never runs out. */
 MPMC_API int64_t mpmc_push_n_for(mpmc_queue* queue, const void* items, uint64_t count,
                                  uint64_t timeout_ns) MPMC_NOEXCEPT;
 MPMC_API int64_t mpmc_pop_n_for(mpmc_queue* queue, void* items, uint64_t count,
