@@ -67,7 +67,7 @@ A loop that takes batches ends on `why`, never on `is_closed()` after an empty a
 
 ## 🧩 The other queues
 
-**Lock-free.** For threads that the scheduler or a higher priority can stop at any point. A stopped push or pop costs one slot; the others go on. [Example](examples/lock_free.cpp).
+**Lock-free.** For threads that the scheduler or a higher priority can stop at any point. A stopped push or pop costs one slot, a stopped batch no more than its elements; the others go on. [Example](examples/lock_free.cpp).
 
 ```cpp lock-free
 // check: run

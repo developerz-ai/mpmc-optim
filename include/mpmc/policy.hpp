@@ -89,7 +89,8 @@ struct mutex_free {
 };  // default. It holds its ticket: the other side stops there until it resumes
 struct lock_free {
   using category = detail::progress_tag;
-};  // it holds one slot of capacity. A push is 6 shared RMWs, a pop 4: detail/scq_ring.hpp
+};  // it holds one slot of capacity, or in a bulk call up to one for each element it was asked for.
+// A push is 6 shared RMWs, a pop 4: detail/scq_ring.hpp
 
 struct unchecked {
   using category = detail::checks_tag;

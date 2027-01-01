@@ -257,6 +257,7 @@ A policy of `queue` and of `sharded_queue`: the same calls on another ring (SCQ,
 | Point | Contract |
 |---|---|
 | Stalled push or pop | Keeps one slot, with its element if it has one. `full` can come with fewer than `capacity()` elements inside |
+| Stalled bulk call | Promised: no more slots than elements it was asked for. Today it holds one at a time; a claim for several at once may come in a 1.x release |
 | `empty` | Also the answer after `close()` while an accepted push is still in flight; `closed` comes once it has landed |
 | Bulk | Single operations in a row: elements of one batch keep their order, another producer's element may land between them |
 | Cost | 6 RMWs a push and 4 a pop, against 1 and 1 |

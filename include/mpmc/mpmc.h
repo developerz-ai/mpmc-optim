@@ -121,8 +121,9 @@ typedef int32_t mpmc_status;
  *             lock-free.
  *
  * LOCK_FREE   The same queue on another ring: a thread that stops anywhere inside a push or a pop
- *             costs the others one slot of capacity, and they go on. Every call does more atomic
- *             operations for that. It covers what a call attempts, not the waiting: a sleeping thread
+ *             costs the others one slot of capacity, and they go on. Inside an _n function it can be
+ *             as many slots as the elements it was asked for. Every call does more atomic operations
+ *             for that. It covers what a call attempts, not the waiting: a sleeping thread
  *             depends on the one that wakes it, and pops say EMPTY rather than CLOSED until a push
  *             that was under way at mpmc_close has finished.
  *
