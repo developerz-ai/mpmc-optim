@@ -48,6 +48,10 @@ template <class End, class T>
 concept iterator_bulk_producer =
     requires(End& q, std::move_iterator<T*> it) { q.try_push_bulk(it, std::size_t{1}); };
 
+// How many a bulk call moved: the queues say why it was not more, the cores and stand-ins do not.
+[[nodiscard]] constexpr std::size_t count_of(std::size_t n) noexcept { return n; }
+[[nodiscard]] constexpr std::size_t count_of(mpmc::bulk_result r) noexcept { return r.count; }
+
 template <class T>
 struct ignore {
   void operator()(T&&) const noexcept {}
@@ -114,10 +118,10 @@ template <class T, class End>
 std::size_t offer_batch(End& q, std::span<T> batch, call how) {
   if constexpr (iterator_bulk_producer<End, T>) {
     if (how == call::iterator_bulk) {
-      return q.try_push_bulk(std::make_move_iterator(batch.data()), batch.size());
+      return count_of(q.try_push_bulk(std::make_move_iterator(batch.data()), batch.size()));
     }
   }
-  return q.try_push_bulk(batch);
+  return count_of(q.try_push_bulk(batch));
 }
 template <class T, class End, class Take>
 status accept_one(End& q, call how, const Take& take) {
@@ -143,12 +147,12 @@ std::size_t accept_batch(End& q, std::size_t max, call how, const Take& take) {
     if (how == call::iterator_bulk) {
       std::vector<T> batch;
       batch.reserve(max);
-      const std::size_t n = q.try_pop_bulk(std::back_inserter(batch), max);
+      const std::size_t n = count_of(q.try_pop_bulk(std::back_inserter(batch), max));
       for (T& v : batch) take(std::move(v));
       return n;
     }
   }
-  return q.try_consume_bulk(take, max);
+  return count_of(q.try_consume_bulk(take, max));
 }
 
 }  // namespace stress

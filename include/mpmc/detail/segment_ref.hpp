@@ -22,7 +22,9 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace mpmc::inline v2::detail::ref {
+#include "abi.hpp"
+
+namespace mpmc::inline MPMC_ABI_TAG::detail::ref {
 
 using word = std::uint64_t;
 
@@ -60,4 +62,4 @@ static_assert(to(2, 1) != to(2, 2) && null(1) != null(2) && retagged(to(2, 1), 2
 // Wrap: generations are modular, the index survives.
 static_assert(generation(to(9, (word{1} << 40) + 3)) == 3 && index(to(9, ~word{0})) == 9);
 
-}  // namespace mpmc::inline v2::detail::ref
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail::ref

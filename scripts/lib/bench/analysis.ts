@@ -231,13 +231,13 @@ export function againstCompetitors(groups: readonly Group[]): Headline[] {
 }
 
 /**
- * From 25 bytes on, a slot fills more than half a line: `compact` has no neighbours to move apart and
+ * From 25 bytes on, a slot fills more than half a line: `interleaved` has no neighbours to move apart and
  * is the same code as `contiguous` (line_bits in include/mpmc/detail/layout.hpp). What differs there
  * is noise, and noise is not a tie.
  */
 const sameCode = ({ payload }: Cell, ...rows: readonly Row[]) =>
   payload >= 25 &&
-  rows.every((row) => ['mpmc', 'mpmc-compact'].includes(row.contender.subject.name));
+  rows.every((row) => ['mpmc', 'mpmc-interleaved'].includes(row.contender.subject.name));
 
 /** Every queue against one that the reader names, so also across roles: what does a promise buy. */
 export function againstQueue(groups: readonly Group[], name: string): Headline[] {

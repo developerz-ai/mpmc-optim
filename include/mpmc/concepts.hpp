@@ -4,20 +4,19 @@
 #include <concepts>
 #include <type_traits>
 #include <version>
+
+#include "detail/abi.hpp"
 #if defined(__cpp_lib_jthread)
 #include <stop_token>
 #endif
 
-namespace mpmc::inline v2 {
+namespace mpmc::inline MPMC_ABI_TAG {
 
 // Nothrow is not negotiable: a claimed ticket cannot be handed back, so an exception between claim
 // and publish would leave a slot no consumer can pass.
 template <class T>
 concept element = std::is_object_v<T> && !std::is_const_v<T> && !std::is_volatile_v<T> &&
                   std::is_nothrow_move_constructible_v<T> && std::is_nothrow_destructible_v<T>;
-
-template <class T>
-concept trivial_element = element<T> && std::is_trivially_copyable_v<T>;
 
 // Consumes one element in place, inside the slot window. It must not block or touch the same queue.
 template <class F, class T>
@@ -49,4 +48,4 @@ concept stoppable_token = requires(const S& token) {
   typename detail::stop_callback_for<S, void (*)() noexcept>;
 };
 
-}  // namespace mpmc::inline v2
+}  // namespace mpmc::inline MPMC_ABI_TAG

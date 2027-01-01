@@ -16,16 +16,16 @@
 #include "detail/checked.hpp"
 #include "detail/config.hpp"
 #include "detail/core.hpp"
+#include "detail/handle.hpp"
 #include "detail/side.hpp"
 #include "detail/ticket.hpp"
 #include "detail/transfer.hpp"
 #include "detail/waiting.hpp"
-#include "handle.hpp"
 #include "operations.hpp"
 #include "policy.hpp"
 #include "stats.hpp"
 
-namespace mpmc::inline v2 {
+namespace mpmc::inline MPMC_ABI_TAG {
 
 /// A bounded multi-producer multi-consumer FIFO queue. `Cfg` is detail::make_config<Policies...>:
 /// spell it mpmc::queue<T, Policies...>. Neither copyable nor movable: other threads hold its
@@ -35,12 +35,12 @@ class MPMC_EMPTY_BASES basic_queue : public detail::producer_ops<T, Cfg>,
                                      public detail::consumer_ops<T, Cfg>,
                                      public detail::common_ops {
   using core_type = detail::core_for<T, Cfg>;
+  using config = Cfg;  // for the handles and detail::transfer
   using side = detail::side;
   static constexpr bool is_dynamic = std::same_as<typename Cfg::capacity, policy::dynamic_capacity>;
 
  public:
   using value_type = T;
-  using config = Cfg;
   using allocator_type = typename Cfg::allocator;
   using producer_handle =
       detail::handle<basic_queue, side::producer, detail::producer_ops<T, Cfg>, detail::common_ops>;
@@ -102,4 +102,4 @@ class MPMC_EMPTY_BASES basic_queue : public detail::producer_ops<T, Cfg>,
 template <class T, class... Policies>
 using queue = basic_queue<T, detail::make_config<Policies...>>;
 
-}  // namespace mpmc::inline v2
+}  // namespace mpmc::inline MPMC_ABI_TAG

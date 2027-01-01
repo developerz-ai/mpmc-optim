@@ -126,7 +126,7 @@ TEST("scq_ring: closed waits for a committed push, and no later push gets in") {
   MPMC_CHECK_EQ(pop_nothing(r), status::closed);
 }
 
-// The same in a ring of which only the first few indices were ever used. policy::compact does not
+// The same in a ring of which only the first few indices were ever used. policy::interleaved does not
 // keep index i in cell i: a pop that sealed the first cells of the array instead of the cells of
 // the first indices would miss the push in flight and answer `closed`.
 TEST("scq_ring: closed waits for a committed push, wherever its cell is") {
@@ -233,7 +233,7 @@ TEST("scq_ring: a look that spans a hand-over is not `empty`, and its second hea
 
 // --- Layout and bulk ------------------------------------------------------------------------------
 
-// policy::compact: the cells of indices handed out one after the other are on different lines.
+// policy::interleaved: the cells of indices handed out one after the other are on different lines.
 // A committed push loses its ticket to a pop that takes the element behind it. Then `refused`
 // pushes each look at the closed bit, find it clear and stop; the ring is closed; each of them
 // goes on, takes a ticket that carries the bit and leaves it unfilled. The committed push lands
@@ -264,7 +264,7 @@ TEST("scq_ring: tickets that a close leaves unfilled do not hide a committed ele
   }
 }
 
-TEST("scq_ring: compact keeps the cells of consecutive pushes on different lines") {
+TEST("scq_ring: interleaved keeps the cells of consecutive pushes on different lines") {
   using small =
       mpmc::detail::scq_ring<std::uint64_t,
                              mpmc::detail::make_config<policy::no_wait, policy::lock_free>>;
@@ -275,7 +275,8 @@ TEST("scq_ring: compact keeps the cells of consecutive pushes on different lines
     MPMC_CHECK_EQ(r.push([&](auto& cell) noexcept {
       // The address as a number: which line the cell is on.
       const auto at = reinterpret_cast<std::uintptr_t>(&cell);
-      same_line += at / mpmc::constructive_size == last / mpmc::constructive_size ? 1 : 0;
+      same_line +=
+          at / mpmc::detail::constructive_size == last / mpmc::detail::constructive_size ? 1 : 0;
       last = at;
       cell.construct(std::uint64_t{1});
     }),

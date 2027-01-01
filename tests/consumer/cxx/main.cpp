@@ -26,7 +26,8 @@ bool static_queue() {
   mpmc::queue<int, mpmc::policy::static_capacity<4>, mpmc::policy::no_wait> q;
   std::array in{1, 2, 3};
   std::array<int, 4> out{};
-  return q.try_push_bulk(in) == 3 && q.try_pop_bulk(out.begin(), out.size()) == 3 && out[2] == 3;
+  return q.try_push_bulk(in).count == 3 && q.try_pop_bulk(out.begin(), out.size()).count == 3 &&
+         out[2] == 3;
 }
 
 }  // namespace

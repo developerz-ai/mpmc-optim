@@ -25,7 +25,7 @@ inline detail::waiting<Cfg>* the_one_room = nullptr;
 
 }  // namespace mc_test
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 // The shipped shard, except that `room` is the first shard's for all of them: one eventcount for
 // the producers of the whole queue.
@@ -57,7 +57,7 @@ struct shard<T, Cfg> {
   explicit shard(const RingArgs&... ring_args) : core(ring_args...) {}
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail
 
 namespace {
 

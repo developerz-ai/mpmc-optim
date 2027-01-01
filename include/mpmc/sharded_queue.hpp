@@ -1,7 +1,7 @@
 // The sharded queue: k bounded rings behind one interface, for callers who give up one global
 // order to be rid of the one contended tail and the one contended head.
 //
-//   mpmc::sharded_queue<job> q(4, 1024);            // 4 shards of 1024 slots each
+//   mpmc::sharded_queue<job> q(1024, 4);            // 1024 slots a shard, 4 shards
 //   auto out = q.producer();                        // per thread: bound to one shard for life
 //   if (out.push(std::move(j)) == mpmc::status::closed) ...
 //   auto in = q.consumer();                         // per thread: its home shard first
@@ -33,16 +33,16 @@
 #include "concepts.hpp"
 #include "detail/checked.hpp"
 #include "detail/config.hpp"
+#include "detail/handle.hpp"
 #include "detail/shard_ends.hpp"
 #include "detail/shards.hpp"
 #include "detail/side.hpp"
 #include "detail/ticket.hpp"
-#include "handle.hpp"
 #include "operations.hpp"
 #include "policy.hpp"
 #include "stats.hpp"
 
-namespace mpmc::inline v2 {
+namespace mpmc::inline MPMC_ABI_TAG {
 
 namespace detail {
 
@@ -148,13 +148,13 @@ class basic_sharded_queue : public detail::shard_ops {
   static_assert(!Cfg::single_producer && !Cfg::single_consumer,
                 "mpmc: a sharded queue is for many producers and many consumers: with "
                 "single_producer or single_consumer use mpmc::queue");
+  using config = Cfg;  // for the handles and detail::transfer
   using side = detail::side;
   using hub_type = detail::shard_hub<T, Cfg>;
   static constexpr bool is_dynamic = std::same_as<typename Cfg::capacity, policy::dynamic_capacity>;
 
  public:
   using value_type = T;
-  using config = Cfg;
   using allocator_type = typename Cfg::allocator;
   using producer_handle =
       detail::shard_handle<basic_sharded_queue, side::producer, detail::producer_end<T, Cfg>,
@@ -165,17 +165,17 @@ class basic_sharded_queue : public detail::shard_ops {
   /// Whether push, pop and the timed calls exist: every wait policy but no_wait.
   static constexpr bool can_block = Cfg::can_block;
 
-  /// `shards` rings of at least `min_shard_capacity` slots each, rounded up to a power of two.
-  /// A count for this machine: topology.hpp. Throws std::invalid_argument for 0 shards or 0
+  /// `shards` rings of at least `min_shard_capacity` slots each, rounded up to a power of two. The
+  /// capacity first, as in the other queues. A count for this machine: topology.hpp. Throws std::invalid_argument for 0 shards or 0
   /// slots, std::length_error when either is too large, and what the allocator throws.
-  basic_sharded_queue(std::size_t shards, std::size_t min_shard_capacity,
+  basic_sharded_queue(std::size_t min_shard_capacity, std::size_t shards,
                       const allocator_type& alloc = {})
     requires is_dynamic
       : hub_obj_(shards, alloc, min_shard_capacity, alloc) {}
   /// Test seam: tickets start this many laps before the 64-bit wrap, in every shard.
   template <std::same_as<detail::first_lap> Start>
     requires is_dynamic
-  basic_sharded_queue(std::size_t shards, std::size_t min_shard_capacity, Start start)
+  basic_sharded_queue(std::size_t min_shard_capacity, std::size_t shards, Start start)
       : hub_obj_(shards, allocator_type{}, min_shard_capacity, allocator_type{}, start) {}
   /// policy::static_capacity<N>: N slots per shard. The shards come from the allocator.
   explicit basic_sharded_queue(std::size_t shards, const allocator_type& alloc = {})
@@ -206,6 +206,8 @@ class basic_sharded_queue : public detail::shard_ops {
 
  private:
   friend detail::shard_ops;
+  friend producer_handle;
+  friend consumer_handle;
 
   // `chosen`: shard `choice`. Otherwise the handles of a side take the shards in turn.
   template <class Handle>
@@ -226,4 +228,4 @@ class basic_sharded_queue : public detail::shard_ops {
 template <class T, class... Policies>
 using sharded_queue = basic_sharded_queue<T, detail::make_config<Policies...>>;
 
-}  // namespace mpmc::inline v2
+}  // namespace mpmc::inline MPMC_ABI_TAG

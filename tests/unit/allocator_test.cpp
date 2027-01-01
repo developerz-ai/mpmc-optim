@@ -97,10 +97,10 @@ void use_every_operation(operations& q, bool can_block) {
     fill(q);
     MPMC_CHECK_EQ(q.try_push(tracked(1)), status::full);
     for (std::size_t i = 0; i < n; ++i) MPMC_CHECK_EQ(q.try_consume(sink), status::ok);
-    MPMC_CHECK_EQ(q.try_push_bulk(0, n, reads), n);
-    MPMC_CHECK_EQ(q.try_consume_bulk(sink, n), n);
+    MPMC_CHECK_EQ(q.try_push_bulk(0, n, reads), moved(n));
+    MPMC_CHECK_EQ(q.try_consume_bulk(sink, n), moved(n));
     tracked one[] = {tracked(1)};
-    MPMC_CHECK_EQ(q.try_push_bulk(one), 1);
+    MPMC_CHECK_EQ(q.try_push_bulk(one), moved(1));
     MPMC_CHECK_EQ(q.try_pop(), 1);
   }
   if (can_block) {
@@ -109,7 +109,7 @@ void use_every_operation(operations& q, bool can_block) {
     MPMC_CHECK_EQ(q.try_push_for(tracked(1), microseconds(100)), status::full);
     MPMC_CHECK_EQ(q.pop(), 0);
     MPMC_CHECK_EQ(q.push(tracked(1)), status::ok);
-    MPMC_CHECK_EQ(q.try_consume_bulk(sink, n), n);
+    MPMC_CHECK_EQ(q.try_consume_bulk(sink, n), moved(n));
   }
 }
 

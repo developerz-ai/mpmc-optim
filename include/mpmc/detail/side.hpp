@@ -3,8 +3,10 @@
 
 #include <cstdint>
 
-namespace mpmc::inline v2::detail {
+#include "abi.hpp"
+
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 enum class side : std::uint8_t { producer, consumer };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

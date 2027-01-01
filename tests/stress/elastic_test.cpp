@@ -20,8 +20,8 @@ namespace {
 using namespace stress;
 
 TEST("elastic: three segments, spin_then_park") { stress_matrix<elastic<wide, 3>>("elastic 3"); }
-TEST("elastic: three segments, compact, one-word elements") {
-  stress_matrix<elastic<word, 3, policy::compact>>("elastic 3 compact word");
+TEST("elastic: three segments, interleaved, one-word elements") {
+  stress_matrix<elastic<word, 3, policy::interleaved>>("elastic 3 interleaved word");
 }
 TEST("elastic: no limit, park, owning elements") {
   stress_matrix<elastic<tracked, 0, policy::park>>("elastic unlimited park");

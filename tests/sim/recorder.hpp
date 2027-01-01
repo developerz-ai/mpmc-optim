@@ -86,7 +86,7 @@ class recorder {
                               item(log_.new_element(me)), item(log_.new_element(me))};
     const int first = batch[0].id;
     const std::uint64_t from = now();
-    const std::size_t took = end.try_push_bulk(std::span<item>(batch).first(n));
+    const std::size_t took = end.try_push_bulk(std::make_move_iterator(batch.begin()), n).count;
     for (std::size_t i = 0; i < took; ++i) {
       log_.add({me, action::push, status::ok, first + static_cast<int>(i), from, now(), true});
     }
@@ -105,15 +105,17 @@ class recorder {
     const std::uint64_t from = now();
     auto& mine = waiting_[static_cast<std::size_t>(me)];
     mine = std::span<const item>(batch).first(n);
-    const std::size_t took = end.push_bulk(std::span<item>(batch).first(n), stop_token{&stop});
+    const auto r = end.push_bulk(std::make_move_iterator(batch.begin()), n, stop_token{&stop});
+    const std::size_t took = r.count;
     if (took != moved_out(mine)) w_.fail("push_bulk miscounts what it moved");
+    if (r.why == status::ok && took != n) w_.fail("push_bulk stopped for no reason");
     mine = {};
     for (std::size_t i = 0; i < took; ++i) {
       log_.add({me, action::push, status::ok, first + static_cast<int>(i), from, now()});
     }
-    if (took == n) return status::ok;
-    if (!stop.peek() && !closing_) w_.fail("push_bulk gave up on an open queue");
-    if (stop.peek()) return status::full;
+    if (r) return status::ok;
+    if (r.why == status::full && !stop.peek()) w_.fail("push_bulk said full without a stop");
+    if (r.why == status::full) return status::full;
     log_.add({me, action::push, status::closed, first + static_cast<int>(took), from, now()});
     return status::closed;
   }
@@ -144,17 +146,18 @@ class recorder {
     // 0 is empty or closed, and closed has to be empty too.
     if (count == 0) log_.add({me, action::pop, status::empty, -1, from, now(), true});
   }
-  // pop_bulk of up to `n`: one claim. 0 is `closed`, or a stop.
+  // pop_bulk of up to `n`: one claim.
   template <class End>
   status pop_some(End& end, int me, std::size_t n, stop_state& stop) {
     const std::uint64_t from = now();
     std::array<item, 4> got{item(-1), item(-1), item(-1), item(-1)};
-    const std::size_t count = end.pop_bulk(got.data(), n, stop_token{&stop});
-    for (std::size_t i = 0; i < count; ++i) {
+    const auto r = end.pop_bulk(got.data(), n, stop_token{&stop});
+    for (std::size_t i = 0; i < r.count; ++i) {
       log_.add({me, action::pop, status::ok, got[i].id, from, now(), true});
     }
-    if (count != 0) return status::ok;
-    if (stop.peek()) return status::empty;
+    if (r) return status::ok;
+    if (r.why == status::empty && !stop.peek()) w_.fail("pop_bulk said empty without a stop");
+    if (r.why == status::empty) return status::empty;
     log_.add({me, action::pop, status::closed, -1, from, now()});
     return status::closed;
   }

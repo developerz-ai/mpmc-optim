@@ -43,8 +43,8 @@ std::size_t push_everything(operations& via) noexcept MPMC_NONBLOCKING {
   n += via.try_push(std::as_const(a)) == status::ok;
   n += via.try_push(std::move(a)) == status::ok;
   n += via.try_emplace(3) == status::ok;
-  n += via.try_push_bulk(batch);
-  n += via.try_push_bulk(7, 2, reads);
+  n += via.try_push_bulk(batch).count;
+  n += via.try_push_bulk(7, 2, reads).count;
   return n;
 }
 
@@ -55,8 +55,8 @@ std::size_t pop_everything(operations& via, std::vector<tracked>& out) noexcept 
   n += via.try_pop().has_value();
   n += via.try_consume(sink) == status::ok;
   out.clear();
-  n += via.try_pop_bulk(out, out.capacity());
-  n += via.try_consume_bulk(sink, 3);
+  n += via.try_pop_bulk(out, out.capacity()).count;
+  n += via.try_consume_bulk(sink, 3).count;
   return n;
 }
 

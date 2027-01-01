@@ -73,7 +73,7 @@ int main() {
 #include <mpmc/mpmc.hpp>
 
 int main() {
-  mpmc::sharded_queue<int> q(mpmc::topology::suggested_shards(), 1024);
+  mpmc::sharded_queue<int> q(1024, mpmc::topology::suggested_shards());
   auto out = q.producer();  // one handle per thread
   auto in = q.consumer();
   if (out.push(42) != mpmc::status::ok) return 1;
@@ -144,7 +144,7 @@ Compile-time choices, in any order: `mpmc::queue<job, mpmc::policy::park, mpmc::
 | Exactly one producing or one consuming thread | `single_producer`, `single_consumer` |
 | The slots inside the queue object | `static_capacity<1024>` |
 | Neighbouring slots that never share a cache line | `padded` |
-| Elements of up to 24 bytes, consecutive ones on different cache lines. Measure it against the default | `compact` |
+| Elements of up to 24 bytes, consecutive ones on different cache lines. Measure it against the default | `interleaved` |
 | Even a small queue to take memory only as it fills. From 1 MiB on, every queue does | `lazy_memory` |
 | Page faults paid at construction, not by push and pop | `prefaulted_memory`, `huge_pages` |
 | Misuse caught at run time: roles, handles, re-entry | `checked` |

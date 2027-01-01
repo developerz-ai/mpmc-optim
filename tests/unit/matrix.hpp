@@ -42,12 +42,17 @@ class sink_ref {
   void operator()(tracked&& t) const noexcept { call_(target_, std::move(t)); }
 };
 
+// What a bulk call says when it moved n elements, or none.
+constexpr mpmc::bulk_result moved(std::size_t n) noexcept { return {n, mpmc::status::ok}; }
+constexpr mpmc::bulk_result nothing(mpmc::status why) noexcept { return {0, why}; }
+
 // What a queue offers, and a pair of handles as well. A no_wait queue fails the test when a
 // blocking call reaches it: ask config.can_block first.
 class operations {
  public:
   using status = mpmc::status;
   using pop_result = mpmc::pop_result<tracked>;
+  using bulk_result = mpmc::bulk_result;
   using deadline = std::chrono::steady_clock::time_point;
 
   operations() = default;
@@ -59,41 +64,44 @@ class operations {
   virtual status try_push(tracked&& t) noexcept = 0;
   virtual status try_emplace(int v) noexcept = 0;
   virtual status try_emplace(tracked&& t) noexcept = 0;
-  virtual std::size_t try_push_bulk(std::span<tracked> items) noexcept = 0;
+  // Moved, through a move iterator.
+  virtual bulk_result try_push_bulk(std::span<tracked> items) noexcept = 0;
+  virtual bulk_result try_push_bulk_copies(std::span<const tracked> items) noexcept = 0;
   // first, first + 1, ... from a single-pass iterator that counts its reads.
-  virtual std::size_t try_push_bulk(int first, std::size_t count, int& reads) noexcept = 0;
+  virtual bulk_result try_push_bulk(int first, std::size_t count, int& reads) noexcept = 0;
   virtual status push(const tracked& t) noexcept = 0;
   virtual status push(tracked&& t) noexcept = 0;
   virtual status try_push_for(tracked&& t, std::chrono::nanoseconds timeout) noexcept = 0;
   virtual status try_push_until(tracked&& t, deadline at) noexcept = 0;
-  virtual std::size_t push_bulk(std::span<tracked> items) noexcept = 0;
-  virtual std::size_t try_push_bulk_for(std::span<tracked> items,
+  virtual bulk_result push_bulk(std::span<tracked> items) noexcept = 0;  // moved
+  virtual bulk_result push_bulk_copies(std::span<const tracked> items) noexcept = 0;
+  virtual bulk_result try_push_bulk_for(std::span<tracked> items,
                                         std::chrono::nanoseconds timeout) noexcept = 0;
-  virtual std::size_t try_push_bulk_until(std::span<tracked> items, deadline at) noexcept = 0;
+  virtual bulk_result try_push_bulk_until(std::span<tracked> items, deadline at) noexcept = 0;
 
   virtual pop_result try_pop() noexcept = 0;
   virtual status try_consume(sink_ref f) noexcept = 0;
   // Through a back_inserter. Reserve first where allocation matters.
-  virtual std::size_t try_pop_bulk(std::vector<tracked>& out, std::size_t max) noexcept = 0;
-  virtual std::size_t try_consume_bulk(sink_ref f, std::size_t max) noexcept = 0;
+  virtual bulk_result try_pop_bulk(std::vector<tracked>& out, std::size_t max) noexcept = 0;
+  virtual bulk_result try_consume_bulk(sink_ref f, std::size_t max) noexcept = 0;
   virtual pop_result pop() noexcept = 0;
   virtual pop_result try_pop_for(std::chrono::nanoseconds timeout) noexcept = 0;
   virtual pop_result try_pop_until(deadline at) noexcept = 0;
-  virtual std::size_t pop_bulk(std::vector<tracked>& out, std::size_t max) noexcept = 0;
-  virtual std::size_t try_pop_bulk_for(std::vector<tracked>& out, std::size_t max,
+  virtual bulk_result pop_bulk(std::vector<tracked>& out, std::size_t max) noexcept = 0;
+  virtual bulk_result try_pop_bulk_for(std::vector<tracked>& out, std::size_t max,
                                        std::chrono::nanoseconds timeout) noexcept = 0;
-  virtual std::size_t try_pop_bulk_until(std::vector<tracked>& out, std::size_t max,
+  virtual bulk_result try_pop_bulk_until(std::vector<tracked>& out, std::size_t max,
                                          deadline at) noexcept = 0;
 
   // The waiting calls once more, with a stop token.
   virtual status push(tracked&& t, std::stop_token stop) noexcept = 0;
   virtual status try_push_for(tracked&& t, std::chrono::nanoseconds timeout,
                               std::stop_token stop) noexcept = 0;
-  virtual std::size_t push_bulk(std::span<tracked> items, std::stop_token stop) noexcept = 0;
+  virtual bulk_result push_bulk(std::span<tracked> items, std::stop_token stop) noexcept = 0;
   virtual pop_result pop(std::stop_token stop) noexcept = 0;
   virtual pop_result try_pop_for(std::chrono::nanoseconds timeout,
                                  std::stop_token stop) noexcept = 0;
-  virtual std::size_t pop_bulk(std::vector<tracked>& out, std::size_t max,
+  virtual bulk_result pop_bulk(std::vector<tracked>& out, std::size_t max,
                                std::stop_token stop) noexcept = 0;
 
   virtual void close() noexcept = 0;

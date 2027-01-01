@@ -136,13 +136,13 @@ const std::vector<ring_row>& rings() {
   using namespace mpmc::policy;
   using fixed = static_capacity<64>;
   static const std::vector<ring_row> rows = {
-      make_ring_row<compact, dynamic_capacity, multi_producer, multi_consumer>(),
+      make_ring_row<interleaved, dynamic_capacity, multi_producer, multi_consumer>(),
       make_ring_row<contiguous, fixed, multi_producer, multi_consumer>(),
       make_ring_row<padded, dynamic_capacity, multi_producer, multi_consumer>(),
-      make_ring_row<compact, fixed, multi_producer, single_consumer>(),
+      make_ring_row<interleaved, fixed, multi_producer, single_consumer>(),
       make_ring_row<contiguous, dynamic_capacity, multi_producer, single_consumer>(),
       make_ring_row<padded, fixed, multi_producer, single_consumer>(),
-      make_ring_row<compact, dynamic_capacity, single_producer, multi_consumer>(),
+      make_ring_row<interleaved, dynamic_capacity, single_producer, multi_consumer>(),
       make_ring_row<contiguous, fixed, single_producer, multi_consumer>(),
       make_ring_row<padded, dynamic_capacity, single_producer, multi_consumer>(),
       make_ring_row<dynamic_capacity, single_producer, single_consumer>(),

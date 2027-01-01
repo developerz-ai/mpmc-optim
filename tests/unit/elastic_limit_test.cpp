@@ -144,7 +144,7 @@ TEST("elastic: two producers at the limit do not turn each other away") {
     MPMC_CHECK(q.try_pop().has_value());  // room, and its wake
   }
   b.join();
-  MPMC_CHECK(q.segments() <= 3);
+  MPMC_CHECK(q.segment_count() <= 3);
 }
 
 namespace {
@@ -207,13 +207,13 @@ void create_the_last_segment(bool refuse) {
     // memory that comes back. Nothing is in flight now, and a push can create the segment.
     MPMC_CHECK_EQ(creator, status::full);
     MPMC_CHECK(!returned.load());
-    MPMC_CHECK_EQ(q.segments(), 1);
+    MPMC_CHECK_EQ(q.segment_count(), 1);
     MPMC_CHECK_EQ(q.try_pop(), 0);  // room, and the wake
   } else {
     MPMC_CHECK_EQ(creator, status::ok);  // and its link woke the sleeper
   }
   b.join();
-  MPMC_CHECK(q.segments() <= 2);
+  MPMC_CHECK(q.segment_count() <= 2);
 }
 
 }  // namespace

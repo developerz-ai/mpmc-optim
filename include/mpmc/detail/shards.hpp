@@ -54,7 +54,7 @@
 #include "side.hpp"
 #include "waiting.hpp"
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 struct shard_orders {
   // Numbers the handles of a side, to spread them over the shards. Atomicity is enough: the
@@ -197,4 +197,4 @@ class shard_hub {
   block_of<ordinals> ordinals_{};
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

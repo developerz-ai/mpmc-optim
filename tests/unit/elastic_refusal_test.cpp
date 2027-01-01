@@ -89,7 +89,7 @@ TEST("elastic: a refused allocation is not `full` when another push has linked a
   for (std::size_t i = 0; i < 64; ++i) MPMC_CHECK_EQ(q.try_push(i), status::ok);
   memory.other = [&] { MPMC_CHECK_EQ(q.try_push(std::size_t{64}), status::ok); };
   MPMC_CHECK_EQ(q.try_push(std::size_t{65}), status::ok);
-  MPMC_CHECK_EQ(q.segments(), 2);
+  MPMC_CHECK_EQ(q.segment_count(), 2);
 }
 
 // Its construction runs a script: the producer is then between its claim and its publish.

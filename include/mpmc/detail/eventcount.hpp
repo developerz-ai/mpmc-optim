@@ -31,7 +31,7 @@
 #include "config.hpp"
 #include "park.hpp"
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 struct eventcount_orders {
   // The waiter's half of the Dekker pair: announce, then the caller rechecks.
@@ -93,4 +93,4 @@ class alignas(destructive_size) eventcount {
   word waiters_{};
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

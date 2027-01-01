@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <new>
 
+#include "abi.hpp"
 #include "raise.hpp"
 #include "vm_region.hpp"
 #include "vm_windows.hpp"
@@ -30,7 +31,7 @@
 #include <cstring>
 #endif
 
-namespace mpmc::inline v2 {
+namespace mpmc::inline MPMC_ABI_TAG {
 namespace detail {
 
 namespace vm {
@@ -288,4 +289,4 @@ class mapping {
 };
 
 }  // namespace memory
-}  // namespace mpmc::inline v2
+}  // namespace mpmc::inline MPMC_ABI_TAG

@@ -176,7 +176,7 @@ A policy of `queue` and of `sharded_queue`: the same calls on another ring (SCQ,
 | Bulk | One claim, so it ends with its segment: a short count means full, closed, empty, or "go on in the next segment". Call again |
 | Close | As `queue`. A push racing `close()` may still succeed while `close()` runs, none after any `close()` returned |
 | Without exceptions | An allocator that refuses ends the process, in a growing push too: reserve at start |
-| Extra observers | `segments()` (in use or spare), `max_segments()`, `segment_capacity()` |
+| Extra observers | `segment_count()` (in use or spare), `max_segments()`, `segment_capacity()` |
 | Refused | `static_capacity`, `lock_free` (compile error; with both `single_` roles `lock_free` is accepted and has no effect) |
 
 ## `sharded_queue`

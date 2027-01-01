@@ -17,7 +17,7 @@ using queue = mpmc::sharded_queue<int, policy::checked>;
 
 TEST("sharded, checked: handles come and go, and must not outlive the queue") {
   MPMC_CHECK(exits_cleanly([] {
-    queue q(2, 4);
+    queue q(4, 2);
     auto producer = q.producer();
     auto heir = std::move(producer);
     auto consumer = q.consumer();
@@ -33,13 +33,13 @@ TEST("sharded, checked: handles come and go, and must not outlive the queue") {
     q->~queue();
   }));
   MPMC_CHECK(aborts_with("mpmc: moved-from handle", [] {
-    queue q(2, 4);
+    queue q(4, 2);
     auto a = q.producer();
     auto b = std::move(a);
     static_cast<void>(a.try_push(1));  // NOLINT(bugprone-use-after-move): the point of the test
   }));
   MPMC_CHECK(aborts_with("mpmc: moved-from handle", [] {
-    queue q(2, 4);
+    queue q(4, 2);
     auto a = q.consumer();
     auto b = std::move(a);
     static_cast<void>(a.is_closed());  // NOLINT(bugprone-use-after-move): the point of the test
@@ -50,7 +50,7 @@ TEST("sharded, checked: a callback must not re-enter its queue, on any shard") {
   constexpr std::string_view message = "mpmc: queue used from inside one of its own operations";
   const auto inside_consume = [](auto misuse) {
     return [misuse] {
-      static queue q(2, 4);
+      static queue q(4, 2);
       static_cast<void>(q.producer(0).try_push(1));
       auto consumer = q.consumer(0);
       static_cast<void>(consumer.try_consume([&](int&&) noexcept { misuse(q); }));

@@ -21,7 +21,7 @@
 #include "side.hpp"
 #include "waiting.hpp"
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 // role_checks of the queue, reached from a handle.
 template <class Cfg>
@@ -198,4 +198,4 @@ struct consumer_end {
   shard_checks<Cfg> checks_;
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

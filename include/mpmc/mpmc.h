@@ -42,10 +42,10 @@
  *   - Calling from a signal handler.
  * Killing a thread inside a call (pthread_cancel, TerminateThread) can leave the queue stuck.
  *
- * Compatibility. From version 1.0 on, what this header declares never changes: not a value, not a
- * field, not a signature. Later versions only add. The rules for additions are at MPMC_ABI_VERSION,
- * mpmc_options and mpmc_status. Until 1.0 a minor version may break it: build against the version
- * you load. */
+ * Compatibility. What this header declares never changes: not a value, not a field, not a signature.
+ * Later versions only add, and the library keeps its name, libmpmc.so.1. Three numbers may grow: the
+ * limits MPMC_ELEMENT_SIZE_MAX and MPMC_PARTS_MAX, and MPMC_ABI_VERSION, which counts the additions.
+ * The rules for additions are at mpmc_options and mpmc_status. */
 #ifndef MPMC_MPMC_H
 #define MPMC_MPMC_H
 
@@ -65,8 +65,8 @@ extern "C" {
 #endif
 
 /* Counts the additions to this header. A library has everything declared here when
- * mpmc_abi_version() >= MPMC_ABI_VERSION. Version 2 added the kinds other than bounded, the ends and
- * mpmc_parts. */
+ * mpmc_abi_version() >= MPMC_ABI_VERSION. Version 2, the first one that is for good, added the kinds
+ * other than bounded, the ends, mpmc_parts and the _n functions that wait. */
 #define MPMC_ABI_VERSION 2
 
 typedef struct mpmc_queue mpmc_queue;
@@ -244,6 +244,23 @@ MPMC_API int64_t mpmc_try_push_n(mpmc_queue* queue, const void* items, uint64_t 
 /* Pops up to `count` elements into the array `items`, oldest first. Returns how many, or a negated
  * status if none: -MPMC_EMPTY, -MPMC_CLOSED or -MPMC_INVALID. 0 only for count 0. Never waits. */
 MPMC_API int64_t mpmc_try_pop_n(mpmc_queue* queue, void* items, uint64_t count);
+
+/* Pushes all `count` elements, in order, and waits for room as often as it takes. Returns how many
+ * went in. Fewer than `count` only once the queue is closed: consumers still get what went in, and
+ * the next call says -MPMC_CLOSED. Or a negated status if none did: -MPMC_CLOSED or -MPMC_INVALID. 0
+ * only for count 0. Other producers' elements may land in between. */
+MPMC_API int64_t mpmc_push_n(mpmc_queue* queue, const void* items, uint64_t count);
+
+/* Waits for one element, then takes what else is there, up to `count`. Returns how many, or a negated
+ * status if none: -MPMC_CLOSED or -MPMC_INVALID. 0 only for count 0. */
+MPMC_API int64_t mpmc_pop_n(mpmc_queue* queue, void* items, uint64_t count);
+
+/* The same for at most timeout_ns nanoseconds of monotonic time in all. Time up with nothing moved is
+ * -MPMC_TIMEOUT. 0 tries without waiting; MPMC_FOREVER never runs out. */
+MPMC_API int64_t mpmc_push_n_for(mpmc_queue* queue, const void* items, uint64_t count,
+                                 uint64_t timeout_ns);
+MPMC_API int64_t mpmc_pop_n_for(mpmc_queue* queue, void* items, uint64_t count,
+                                uint64_t timeout_ns);
 
 /* Refuses every later push and wakes every waiting thread. Pops drain what is left, then report
  * CLOSED. OK also when it was closed before; INVALID. With MPMC_SINGLE_PRODUCER it is a call of the

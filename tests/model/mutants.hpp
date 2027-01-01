@@ -323,7 +323,7 @@ struct late_hint : mc::backend {
 
 }  // namespace mc_test
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 template <class Cfg>
   requires requires { typename Cfg::orders::template eventcount<typename Cfg::backend>; }
@@ -333,4 +333,4 @@ struct sleepers<Cfg, true> {
   eventcount_type not_full;
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

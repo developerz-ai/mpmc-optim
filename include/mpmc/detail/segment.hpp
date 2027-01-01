@@ -42,7 +42,7 @@
 #include "segment_ref.hpp"
 #include "ticket.hpp"
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 // The parts of a ring that a segment builds its guarded operations from. The ring names this
 // struct as a friend, and nothing else uses it.
@@ -240,4 +240,4 @@ class segment : public guarded_ring<T, Cfg, ring_access> {
   std::size_t index_ = 0;
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

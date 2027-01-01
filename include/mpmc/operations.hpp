@@ -7,10 +7,12 @@
 //   pop        try_pop try_consume        pop                   try_pop_for try_pop_until
 //              try_pop_bulk, _consume_    pop_bulk              try_pop_bulk_for, _until
 //
+// A bulk call says what ended it beside the count: bulk_result, status.hpp.
+//
 // Every call that waits takes a stop token as an optional last argument: std::stop_token, or a type
-// like it (concepts.hpp). A stop ends the wait as a timeout does, with `full`, `empty` or a short
-// count. Requested before the call, it ends the call before it tries: a loop around a pop leaves at
-// once, elements or not. close() is the other way to end a consumer, and lets it drain the queue.
+// like it (concepts.hpp). A stop ends the wait as a timeout does, with `full` or `empty`. Requested
+// before the call, it ends the call before it tries: a loop around a pop leaves at once, elements or
+// not. close() is the other way to end a consumer, and lets it drain the queue.
 //
 // How they do it: detail/transfer.hpp. Waiting: detail/waiting.hpp.
 #pragma once
@@ -24,12 +26,13 @@
 #include <utility>
 
 #include "concepts.hpp"
+#include "detail/abi.hpp"
+#include "detail/handle.hpp"
 #include "detail/transfer.hpp"
 #include "detail/waiting.hpp"
-#include "handle.hpp"
 #include "status.hpp"
 
-namespace mpmc::inline v2 {
+namespace mpmc::inline MPMC_ABI_TAG {
 
 namespace detail {
 
@@ -53,6 +56,11 @@ concept forwarded_in = foreign_rvalue<U, T> && std::is_nothrow_constructible_v<T
 template <class U, class T>
 concept conversion_may_throw = foreign_rvalue<U, T> && !std::is_nothrow_constructible_v<T, U>;
 
+// What a bulk push can read elements from.
+template <class It, class T>
+concept element_source =
+    std::input_iterator<It> && std::is_nothrow_constructible_v<T, std::iter_reference_t<It>>;
+
 // The optional last argument of a call that waits.
 template <class... Stop>
 concept maybe_stop = sizeof...(Stop) <= 1 && (stoppable_token<Stop> && ...);
@@ -64,11 +72,21 @@ class producer_ops {
     return transfer::push(access::queue(self), access::tally(self), limit,
                           [&](auto& cell) noexcept { cell.construct(std::forward<U>(v)); });
   }
-  template <class Self, class Limit>
-  static std::size_t insert_all(Self& self, const Limit& limit, std::span<T> items) noexcept {
-    return transfer::push_all(
-        access::queue(self), access::tally(self), limit, items.size(),
-        [&](auto& cell, std::size_t i) noexcept { cell.construct(std::move(items[i])); });
+  template <class Self, class Limit, class Build>
+  static bulk_result insert_all(Self& self, const Limit& limit, std::size_t count,
+                                Build build) noexcept {
+    return transfer::push_all(access::queue(self), access::tally(self), limit, count, build);
+  }
+  // What a bulk push builds its elements from. Called with i ascending from 0, each i once.
+  static auto copy_of(std::span<const T> items) noexcept {
+    return [items](auto& cell, std::size_t i) noexcept { cell.construct(items[i]); };
+  }
+  template <class It>
+  static auto read_from(It& first) noexcept {
+    return [&first](auto& cell, std::size_t) noexcept {
+      cell.construct(*first);
+      ++first;
+    };
   }
 
  public:
@@ -98,26 +116,20 @@ class producer_ops {
         [&](auto& cell) noexcept { cell.construct(std::forward<Args>(args)...); });
   }
 
-  /// Moves from a prefix of `items` and returns its length. Shorter than `items`: full, closed,
-  /// or as many as one call moves: capacity(), in an elastic_queue the rest of a segment.
-  [[nodiscard]] std::size_t try_push_bulk(this mutable_self auto&& self,
-                                          std::span<T> items) noexcept {
-    return transfer::push_n(
-        access::queue(self), access::tally(self), items.size(),
-        [&](auto& cell, std::size_t i) noexcept { cell.construct(std::move(items[i])); });
+  /// Copies a prefix of `items` in, with one claim. Fewer than all: the queue got full, or that is as
+  /// many as one call moves: capacity(), in an elastic_queue the rest of a segment. Call again for the
+  /// rest, and a 0 says why. Never blocks. To move the elements, pass a std::move_iterator.
+  bulk_result try_push_bulk(this mutable_self auto&& self, std::span<const T> items) noexcept
+    requires std::is_nothrow_copy_constructible_v<T>
+  {
+    return transfer::push_n(access::queue(self), access::tally(self), items.size(), copy_of(items));
   }
-  /// Constructs up to `count` elements from `*first` onwards and returns how many. Reads `*first`
-  /// once per accepted element, inside the slot window: the iterator must not block or use this
-  /// queue, and one that throws terminates.
-  template <std::input_iterator It>
-    requires std::is_nothrow_constructible_v<T, std::iter_reference_t<It>>
-  [[nodiscard]] std::size_t try_push_bulk(this mutable_self auto&& self, It first,
-                                          std::size_t count) noexcept {
-    return transfer::push_n(access::queue(self), access::tally(self), count,
-                            [&](auto& cell, std::size_t) noexcept {
-                              cell.construct(*first);
-                              ++first;
-                            });
+  /// The same for `count` elements constructed from `*first` onwards. Reads `*first` once per accepted
+  /// element, inside the slot window: the iterator must not block or use this queue, and one that
+  /// throws terminates.
+  template <element_source<T> It>
+  bulk_result try_push_bulk(this mutable_self auto&& self, It first, std::size_t count) noexcept {
+    return transfer::push_n(access::queue(self), access::tally(self), count, read_from(first));
   }
 
   /// Waits for room. `ok`, or `closed` with `v` untouched. `full` only after a stop, `v` untouched.
@@ -190,36 +202,58 @@ class producer_ops {
                         std::chrono::time_point<Clock, Duration> deadline,
                         const Stop&... stop) = delete;
 
-  /// Moves all of `items` in, in order, waiting for room as often as it takes, and returns how many:
-  /// fewer than items.size() only once the queue is closed, or after a stop. The rest is untouched.
-  /// Other producers' elements may land in between.
+  /// Copies all of `items` in, in order, waiting for room as often as it takes. `ok`: all are in.
+  /// `closed`, or `full` after a stop: the first `count` are, and consumers will get them. Other
+  /// producers' elements may land in between.
   template <class... Stop>
-    requires Cfg::can_block && maybe_stop<Stop...>
-  [[nodiscard]] std::size_t push_bulk(this mutable_self auto&& self, std::span<T> items,
-                                      const Stop&... stop) noexcept {
-    return insert_all(self, limited(no_limit{}, stop...), items);
+    requires Cfg::can_block && std::is_nothrow_copy_constructible_v<T> && maybe_stop<Stop...>
+  bulk_result push_bulk(this mutable_self auto&& self, std::span<const T> items,
+                        const Stop&... stop) noexcept {
+    return insert_all(self, limited(no_limit{}, stop...), items.size(), copy_of(items));
   }
-  /// The same for at most `timeout` in all.
+  /// The same for at most `timeout`, or until `deadline`, in all. `full` when the time is up.
   template <class Rep, class Period, class... Stop>
-    requires Cfg::can_block && maybe_stop<Stop...>
-  [[nodiscard]] std::size_t try_push_bulk_for(this mutable_self auto&& self, std::span<T> items,
-                                              std::chrono::duration<Rep, Period> timeout,
-                                              const Stop&... stop) noexcept {
-    return insert_all(self, limited(timeout, stop...), items);
+    requires Cfg::can_block && std::is_nothrow_copy_constructible_v<T> && maybe_stop<Stop...>
+  bulk_result try_push_bulk_for(this mutable_self auto&& self, std::span<const T> items,
+                                std::chrono::duration<Rep, Period> timeout,
+                                const Stop&... stop) noexcept {
+    return insert_all(self, limited(timeout, stop...), items.size(), copy_of(items));
   }
   template <class Clock, class Duration, class... Stop>
+    requires Cfg::can_block && std::is_nothrow_copy_constructible_v<T> && maybe_stop<Stop...>
+  bulk_result try_push_bulk_until(this mutable_self auto&& self, std::span<const T> items,
+                                  std::chrono::time_point<Clock, Duration> deadline,
+                                  const Stop&... stop) noexcept {
+    return insert_all(self, limited(deadline, stop...), items.size(), copy_of(items));
+  }
+
+  /// The same for `count` elements constructed from `*first` onwards, read as by try_push_bulk.
+  template <element_source<T> It, class... Stop>
     requires Cfg::can_block && maybe_stop<Stop...>
-  [[nodiscard]] std::size_t try_push_bulk_until(this mutable_self auto&& self, std::span<T> items,
-                                                std::chrono::time_point<Clock, Duration> deadline,
-                                                const Stop&... stop) noexcept {
-    return insert_all(self, limited(deadline, stop...), items);
+  bulk_result push_bulk(this mutable_self auto&& self, It first, std::size_t count,
+                        const Stop&... stop) noexcept {
+    return insert_all(self, limited(no_limit{}, stop...), count, read_from(first));
+  }
+  template <element_source<T> It, class Rep, class Period, class... Stop>
+    requires Cfg::can_block && maybe_stop<Stop...>
+  bulk_result try_push_bulk_for(this mutable_self auto&& self, It first, std::size_t count,
+                                std::chrono::duration<Rep, Period> timeout,
+                                const Stop&... stop) noexcept {
+    return insert_all(self, limited(timeout, stop...), count, read_from(first));
+  }
+  template <element_source<T> It, class Clock, class Duration, class... Stop>
+    requires Cfg::can_block && maybe_stop<Stop...>
+  bulk_result try_push_bulk_until(this mutable_self auto&& self, It first, std::size_t count,
+                                  std::chrono::time_point<Clock, Duration> deadline,
+                                  const Stop&... stop) noexcept {
+    return insert_all(self, limited(deadline, stop...), count, read_from(first));
   }
 };
 
 template <class T, class Cfg>
 class consumer_ops {
   template <class Self, class Limit, class Out>
-  static std::size_t extract_some(Self& self, const Limit& limit, Out out,
+  static bulk_result extract_some(Self& self, const Limit& limit, Out out,
                                   std::size_t max) noexcept {
     return transfer::pop_some(access::queue(self), access::tally(self), limit, max,
                               [&](T& v) noexcept {
@@ -241,21 +275,19 @@ class consumer_ops {
     return transfer::consume(access::queue(self), access::tally(self), f);
   }
 
-  /// Assigns up to `max` elements through `out`, oldest first, and returns how many. `out` is
-  /// written inside the slot window: it must not block or use this queue, and one that throws
-  /// terminates.
+  /// Assigns up to `max` elements through `out`, oldest first, with one claim. `empty` or `closed`
+  /// only when it got none. Never blocks. `out` is written inside the slot window: it must not block
+  /// or use this queue, and one that throws terminates.
   template <std::output_iterator<T> Out>
-  [[nodiscard]] std::size_t try_pop_bulk(this mutable_self auto&& self, Out out,
-                                         std::size_t max) noexcept {
+  bulk_result try_pop_bulk(this mutable_self auto&& self, Out out, std::size_t max) noexcept {
     return transfer::pop_n(access::queue(self), access::tally(self), max, [&](T& v) noexcept {
       *out = std::move(v);
       ++out;
     });
   }
-  /// try_consume for up to `max` elements, in order. Returns how many.
+  /// try_consume for up to `max` elements, in order, with the results of try_pop_bulk.
   template <sink<T> F>
-  [[nodiscard]] std::size_t try_consume_bulk(this mutable_self auto&& self, F&& f,
-                                             std::size_t max) noexcept {
+  bulk_result try_consume_bulk(this mutable_self auto&& self, F&& f, std::size_t max) noexcept {
     return transfer::pop_n(access::queue(self), access::tally(self), max,
                            [&](T& v) noexcept { f(std::move(v)); });
   }
@@ -285,29 +317,27 @@ class consumer_ops {
   }
 
   /// Waits for one element, then assigns up to `max` of those that are there through `out`, oldest
-  /// first, and returns how many. 0 only once the queue is closed and drained, or after a stop, or
-  /// for max 0. `out`: as for try_pop_bulk.
+  /// first. `ok` with at least one, `closed` once the queue is closed and drained, `empty` only after
+  /// a stop. `out`: as for try_pop_bulk.
   template <std::output_iterator<T> Out, class... Stop>
     requires Cfg::can_block && maybe_stop<Stop...>
-  [[nodiscard]] std::size_t pop_bulk(this mutable_self auto&& self, Out out, std::size_t max,
-                                     const Stop&... stop) noexcept {
+  bulk_result pop_bulk(this mutable_self auto&& self, Out out, std::size_t max,
+                       const Stop&... stop) noexcept {
     return extract_some(self, limited(no_limit{}, stop...), std::move(out), max);
   }
-  /// The same, waiting for the first element up to `timeout`. 0 also on timeout.
+  /// The same, waiting for the first element up to `timeout`, or until `deadline`. `empty` then.
   template <std::output_iterator<T> Out, class Rep, class Period, class... Stop>
     requires Cfg::can_block && maybe_stop<Stop...>
-  [[nodiscard]] std::size_t try_pop_bulk_for(this mutable_self auto&& self, Out out,
-                                             std::size_t max,
-                                             std::chrono::duration<Rep, Period> timeout,
-                                             const Stop&... stop) noexcept {
+  bulk_result try_pop_bulk_for(this mutable_self auto&& self, Out out, std::size_t max,
+                               std::chrono::duration<Rep, Period> timeout,
+                               const Stop&... stop) noexcept {
     return extract_some(self, limited(timeout, stop...), std::move(out), max);
   }
   template <std::output_iterator<T> Out, class Clock, class Duration, class... Stop>
     requires Cfg::can_block && maybe_stop<Stop...>
-  [[nodiscard]] std::size_t try_pop_bulk_until(this mutable_self auto&& self, Out out,
-                                               std::size_t max,
-                                               std::chrono::time_point<Clock, Duration> deadline,
-                                               const Stop&... stop) noexcept {
+  bulk_result try_pop_bulk_until(this mutable_self auto&& self, Out out, std::size_t max,
+                                 std::chrono::time_point<Clock, Duration> deadline,
+                                 const Stop&... stop) noexcept {
     return extract_some(self, limited(deadline, stop...), std::move(out), max);
   }
 };
@@ -332,4 +362,4 @@ class common_ops {
 
 }  // namespace detail
 
-}  // namespace mpmc::inline v2
+}  // namespace mpmc::inline MPMC_ABI_TAG

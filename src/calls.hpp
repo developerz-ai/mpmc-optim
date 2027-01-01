@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <utility>
 
@@ -20,6 +21,10 @@ static_assert(MPMC_FULL == static_cast<int>(mpmc::status::full));
 static_assert(MPMC_EMPTY == static_cast<int>(mpmc::status::empty));
 static_assert(MPMC_CLOSED == static_cast<int>(mpmc::status::closed));
 constexpr mpmc_status to_c(mpmc::status s) noexcept { return static_cast<mpmc_status>(s); }
+// The count, or the negated reason for none. Nobody asks for 0 elements: mpmc_c.cpp.
+constexpr std::int64_t to_c(mpmc::bulk_result r) noexcept {
+  return r ? static_cast<std::int64_t>(r.count) : -to_c(r.why);
+}
 
 // `Object` derives from mpmc_queue, names its `element` and has the operations in `impl`.
 template <class Object>
@@ -36,16 +41,17 @@ struct calls {
         [item, size = q->element_size](element&& e) noexcept { e.copy_to(item, size); }));
   }
 
-  static std::size_t try_push_n(mpmc_queue* q, const std::byte* items, std::size_t count) noexcept {
-    return impl_of(q).try_push_bulk(source_iterator(source{items, q->element_size}), count);
+  static std::int64_t try_push_n(mpmc_queue* q, const std::byte* items,
+                                 std::size_t count) noexcept {
+    return to_c(impl_of(q).try_push_bulk(source_iterator(source{items, q->element_size}), count));
   }
-  static std::size_t try_pop_n(mpmc_queue* q, std::byte* items, std::size_t count) noexcept {
-    return impl_of(q).try_consume_bulk(
+  static std::int64_t try_pop_n(mpmc_queue* q, std::byte* items, std::size_t count) noexcept {
+    return to_c(impl_of(q).try_consume_bulk(
         [&items, size = q->element_size](element&& e) noexcept {
           e.copy_to(items, size);
           items += size;
         },
-        count);
+        count));
   }
 
   // For mpmc_push_for and mpmc_pop_for, after a try that found no room or no element.
@@ -64,20 +70,23 @@ struct calls {
   }
 };
 
-// The side that an end does not have, and both sides of a queue that is used through ends only. The
-// bulk calls report "nothing moved": mpmc_try_push_n and mpmc_try_pop_n then ask the single call why.
+// The side that an end does not have, and both sides of a queue that is used through ends only.
 struct refused {
   static mpmc_status try_push(mpmc_queue*, const std::byte*) noexcept { return MPMC_INVALID; }
   static mpmc_status wait_to_push(mpmc_queue*, const std::byte*,
                                   std::chrono::nanoseconds) noexcept {
     return MPMC_INVALID;
   }
-  static std::size_t try_push_n(mpmc_queue*, const std::byte*, std::size_t) noexcept { return 0; }
+  static std::int64_t try_push_n(mpmc_queue*, const std::byte*, std::size_t) noexcept {
+    return -MPMC_INVALID;
+  }
   static mpmc_status try_pop(mpmc_queue*, std::byte*) noexcept { return MPMC_INVALID; }
   static mpmc_status wait_to_pop(mpmc_queue*, std::byte*, std::chrono::nanoseconds) noexcept {
     return MPMC_INVALID;
   }
-  static std::size_t try_pop_n(mpmc_queue*, std::byte*, std::size_t) noexcept { return 0; }
+  static std::int64_t try_pop_n(mpmc_queue*, std::byte*, std::size_t) noexcept {
+    return -MPMC_INVALID;
+  }
 };
 
 // For an end of a queue whose callers need none: the queue does the work.
@@ -89,8 +98,8 @@ struct forwarded {
                                   std::chrono::nanoseconds timeout) noexcept {
     return end->whole->operations->wait_to_push(end->whole, item, timeout);
   }
-  static std::size_t try_push_n(mpmc_queue* end, const std::byte* items,
-                                std::size_t count) noexcept {
+  static std::int64_t try_push_n(mpmc_queue* end, const std::byte* items,
+                                 std::size_t count) noexcept {
     return end->whole->operations->try_push_n(end->whole, items, count);
   }
   static mpmc_status try_pop(mpmc_queue* end, std::byte* item) noexcept {
@@ -100,7 +109,7 @@ struct forwarded {
                                  std::chrono::nanoseconds timeout) noexcept {
     return end->whole->operations->wait_to_pop(end->whole, item, timeout);
   }
-  static std::size_t try_pop_n(mpmc_queue* end, std::byte* items, std::size_t count) noexcept {
+  static std::int64_t try_pop_n(mpmc_queue* end, std::byte* items, std::size_t count) noexcept {
     return end->whole->operations->try_pop_n(end->whole, items, count);
   }
 };

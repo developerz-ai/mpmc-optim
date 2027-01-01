@@ -19,7 +19,7 @@ void works() {
   auto producer = q.producer();
   auto consumer = q.consumer();
   int batch[8] = {0, 1, 2, 3, 4, 5, 6, 7};
-  MPMC_CHECK_EQ(producer.try_push_bulk(std::span<int>(batch)), 4);
+  MPMC_CHECK_EQ(producer.try_push_bulk(std::span<int>(batch)).count, 4);
   MPMC_CHECK_EQ(producer.try_push(9), status::full);
   MPMC_CHECK_EQ(consumer.pop(), 0);
   q.close();

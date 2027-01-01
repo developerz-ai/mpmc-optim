@@ -54,7 +54,7 @@
 #include "layout.hpp"
 #include "ticket.hpp"
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 template <class Cfg>
 struct scq_index {
@@ -236,4 +236,4 @@ struct scq_index {
   }
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

@@ -32,12 +32,12 @@ int main() {
 
   // The writer is away, and 1000 events arrive. They fit in four segments.
   std::size_t sent = send_burst(events, 0, 1'000);
-  const std::size_t grown = events.segments();
+  const std::size_t grown = events.segment_count();
   while (const auto event = events.try_pop()) write(*event);
 
   // The same again allocates nothing.
   sent = send_burst(events, sent, sent + 1'000);
-  const std::size_t reused = events.segments();
+  const std::size_t reused = events.segment_count();
   while (const auto event = events.try_pop()) write(*event);
 
   // Too much: at the limit the queue is a bounded queue that is full.

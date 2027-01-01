@@ -26,7 +26,7 @@ template struct pin<queue<int>, 640, 128>;
 template struct pin<queue<record>, 640, 128>;
 template struct pin<queue<int, policy::no_wait>, 384, 128>;
 template struct pin<queue<int, policy::spin>, 384, 128>;
-template struct pin<queue<int, policy::compact>, 640, 128>;
+template struct pin<queue<int, policy::interleaved>, 640, 128>;
 template struct pin<queue<int, policy::padded>, 640, 128>;
 template struct pin<queue<int, policy::counters>, 640, 128>;
 template struct pin<queue<int, policy::checked>, 768, 128>;
@@ -38,7 +38,7 @@ template struct pin<queue<int, policy::single_producer, policy::single_consumer>
 template <class T, class... Ps>
 using inline_queue = queue<T, policy::no_wait, policy::static_capacity<64>, Ps...>;
 template struct pin<inline_queue<int>, 256 + 64 * 16, 128>;
-template struct pin<inline_queue<int, policy::compact>, 256 + 64 * 16, 128>;
+template struct pin<inline_queue<int, policy::interleaved>, 256 + 64 * 16, 128>;
 template struct pin<inline_queue<record>, 256 + 64 * 112, 128>;
 template struct pin<inline_queue<int, policy::padded>, 256 + 64 * 128, 128>;
 template struct pin<inline_queue<int, policy::single_producer, policy::single_consumer>,

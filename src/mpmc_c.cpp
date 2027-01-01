@@ -79,6 +79,75 @@ mpmc_status pop_within(mpmc_queue* queue, void* item, std::uint64_t timeout_ns) 
   return queue->operations->wait_to_pop(queue, bytes_of(item), timeout_of(timeout_ns));
 }
 
+// The time a call has left, over several waits. The clock is not read before the first one.
+class time_left {
+  using clock = mpmc::detail::park_clock;
+  std::uint64_t timeout_ns_;
+  clock::time_point end_{};
+  bool running_ = false;
+
+ public:
+  explicit time_left(std::uint64_t timeout_ns) noexcept : timeout_ns_(timeout_ns) {}
+  [[nodiscard]] std::chrono::nanoseconds now() noexcept {
+    const std::chrono::nanoseconds whole = timeout_of(timeout_ns_);
+    if (whole == std::chrono::nanoseconds::max()) return whole;
+    const auto at = clock::now();
+    if (!std::exchange(running_, true)) {
+      end_ = whole >= clock::time_point::max() - at ? clock::time_point::max() : at + whole;
+      return whole;
+    }
+    return std::max(std::chrono::nanoseconds::zero(),
+                    std::chrono::ceil<std::chrono::nanoseconds>(end_ - at));
+  }
+};
+
+// What the four calls with an array refuse. 0: go on.
+std::int64_t wrong_array(const mpmc_queue* queue, const void* items, std::uint64_t count) noexcept {
+  // The pointer of an empty array may be NULL.
+  return queue == nullptr || (items == nullptr && count != 0) ? -MPMC_INVALID : 0;
+}
+std::size_t one_call(const mpmc_queue* queue, std::uint64_t count) noexcept {
+  return static_cast<std::size_t>(std::min<std::uint64_t>(count, queue->capacity));
+}
+
+// Runs, and one element at a time while the queue is full: each wait ends with an element in.
+std::int64_t push_all(mpmc_queue* queue, const void* items, std::uint64_t count,
+                      std::uint64_t timeout_ns) noexcept {
+  if (const std::int64_t wrong = wrong_array(queue, items, count); wrong != 0 || count == 0)
+    return wrong;
+  const std::byte* next = bytes_of(items);
+  std::uint64_t done = 0;
+  time_left left(timeout_ns);
+  for (;;) {
+    std::int64_t moved = queue->operations->try_push_n(queue, next, one_call(queue, count - done));
+    if (moved == -MPMC_FULL) {
+      const mpmc_status s = queue->operations->wait_to_push(queue, next, left.now());
+      moved = s == MPMC_OK ? 1 : -s;
+    }
+    if (moved < 0) return done != 0 ? static_cast<std::int64_t>(done) : moved;
+    done += static_cast<std::uint64_t>(moved);
+    if (done == count) return static_cast<std::int64_t>(done);
+    next += static_cast<std::size_t>(moved) * queue->element_size;
+  }
+}
+
+// One wait at most, for the first element.
+std::int64_t pop_some(mpmc_queue* queue, void* items, std::uint64_t count,
+                      std::uint64_t timeout_ns) noexcept {
+  if (const std::int64_t wrong = wrong_array(queue, items, count); wrong != 0 || count == 0)
+    return wrong;
+  const std::int64_t first =
+      queue->operations->try_pop_n(queue, bytes_of(items), one_call(queue, count));
+  if (first != -MPMC_EMPTY) return first;
+  const mpmc_status s =
+      queue->operations->wait_to_pop(queue, bytes_of(items), timeout_of(timeout_ns));
+  if (s != MPMC_OK) return -s;
+  if (count == 1) return 1;
+  const std::int64_t rest = queue->operations->try_pop_n(
+      queue, bytes_of(items) + queue->element_size, one_call(queue, count - 1));
+  return rest > 0 ? rest + 1 : 1;
+}
+
 }  // namespace
 }  // namespace mpmc_c
 
@@ -154,31 +223,31 @@ mpmc_status mpmc_pop_for(mpmc_queue* queue, void* item, uint64_t timeout_ns) {
 }
 
 int64_t mpmc_try_push_n(mpmc_queue* queue, const void* items, uint64_t count) {
-  if (queue == nullptr) [[unlikely]]
-    return -MPMC_INVALID;
-  if (count == 0) return 0;  // the pointer of an empty array may be NULL
-  if (items == nullptr) [[unlikely]]
-    return -MPMC_INVALID;
-  const auto most = static_cast<std::size_t>(std::min<std::uint64_t>(count, queue->capacity));
-  const std::size_t n = queue->operations->try_push_n(queue, bytes_of(items), most);
-  if (n != 0) return static_cast<std::int64_t>(n);
-  // Nothing fitted. A single push says why, or fits after all.
-  const mpmc_status why = queue->operations->try_push(queue, bytes_of(items));
-  return why == MPMC_OK ? 1 : -why;
+  if (const std::int64_t wrong = wrong_array(queue, items, count); wrong != 0 || count == 0)
+    return wrong;
+  return queue->operations->try_push_n(queue, bytes_of(items), one_call(queue, count));
 }
 
 int64_t mpmc_try_pop_n(mpmc_queue* queue, void* items, uint64_t count) {
-  if (queue == nullptr) [[unlikely]]
-    return -MPMC_INVALID;
-  if (count == 0) return 0;  // the pointer of an empty array may be NULL
-  if (items == nullptr) [[unlikely]]
-    return -MPMC_INVALID;
-  const auto most = static_cast<std::size_t>(std::min<std::uint64_t>(count, queue->capacity));
-  const std::size_t n = queue->operations->try_pop_n(queue, bytes_of(items), most);
-  if (n != 0) return static_cast<std::int64_t>(n);
-  // Nothing was ready. A single pop says why, or finds one after all.
-  const mpmc_status why = queue->operations->try_pop(queue, bytes_of(items));
-  return why == MPMC_OK ? 1 : -why;
+  if (const std::int64_t wrong = wrong_array(queue, items, count); wrong != 0 || count == 0)
+    return wrong;
+  return queue->operations->try_pop_n(queue, bytes_of(items), one_call(queue, count));
+}
+
+int64_t mpmc_push_n(mpmc_queue* queue, const void* items, uint64_t count) {
+  return push_all(queue, items, count, MPMC_FOREVER);
+}
+
+int64_t mpmc_pop_n(mpmc_queue* queue, void* items, uint64_t count) {
+  return pop_some(queue, items, count, MPMC_FOREVER);
+}
+
+int64_t mpmc_push_n_for(mpmc_queue* queue, const void* items, uint64_t count, uint64_t timeout_ns) {
+  return push_all(queue, items, count, timeout_ns);
+}
+
+int64_t mpmc_pop_n_for(mpmc_queue* queue, void* items, uint64_t count, uint64_t timeout_ns) {
+  return pop_some(queue, items, count, timeout_ns);
 }
 
 mpmc_status mpmc_close(mpmc_queue* queue) {

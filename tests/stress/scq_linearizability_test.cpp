@@ -37,7 +37,7 @@ void linearizable(std::string_view subject, rounds_plan p) {
 
 TEST("lock_free: the default queue") {
   for (const std::size_t capacity : {1U, 2U, 4U}) {
-    linearizable<lock_free<wide>>("compact, spin_then_park", {.capacity = capacity});
+    linearizable<lock_free<wide>>("interleaved, spin_then_park", {.capacity = capacity});
   }
   linearizable<lock_free<wide>>("five threads", {.threads = 5, .operations = 5});
 }

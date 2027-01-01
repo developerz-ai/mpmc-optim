@@ -4,16 +4,17 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "detail/abi.hpp"
 #include "status.hpp"
 
-namespace mpmc::inline v2 {
+namespace mpmc::inline MPMC_ABI_TAG {
 
 // What one handle did, with policy::counters. Elements, not calls, for pushed and popped.
 struct handle_stats {
   std::uint64_t pushed = 0;
   std::uint64_t popped = 0;
-  std::uint64_t full = 0;   // single-element pushes that reported full
-  std::uint64_t empty = 0;  // single-element pops that reported empty
+  std::uint64_t full = 0;   // pushes that reported full
+  std::uint64_t empty = 0;  // pops that reported empty
   std::uint64_t parks = 0;  // times the thread went to sleep
 };
 
@@ -40,4 +41,4 @@ struct tally<true> {
 };
 
 }  // namespace detail
-}  // namespace mpmc::inline v2
+}  // namespace mpmc::inline MPMC_ABI_TAG

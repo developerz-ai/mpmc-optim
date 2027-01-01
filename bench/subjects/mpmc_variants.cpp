@@ -45,8 +45,13 @@ class sharded : public mpmc_adapter<T, mpmc::sharded_queue<T, harness_memory, wa
   }
 
  public:
+#if defined(MPMC_ABI_TAG)
+  explicit sharded(const cell& c)
+      : adapter(shard_capacity(c), shards(c)), one_thread_(one_thread(c)) {}
+#else  // --baseline with a release before v1.0.0
   explicit sharded(const cell& c)
       : adapter(shards(c), shard_capacity(c)), one_thread_(one_thread(c)) {}
+#endif
 
   [[nodiscard]] typename adapter::producer_port producer() {
     return {one_thread_ ? this->queue_.producer(0) : this->queue_.producer()};
@@ -86,7 +91,7 @@ constexpr subject family[] = {
         .name = "mpmc-lock-free",
         .source = "include/mpmc",
         .contract = "bounded, FIFO, lock-free: a stalled thread costs one slot",
-        .settings = "lock_free, compact layout; no_wait for poll, spin_then_park for block",
+        .settings = "lock_free, interleaved layout; no_wait for poll, spin_then_park for block",
         .takes_allocator = true,
     }),
     describe<lock_free_contiguous, poll>({

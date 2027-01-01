@@ -36,7 +36,7 @@
 #include "side.hpp"
 #include "spin.hpp"
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 // How long a call may wait: not at all, without limit, or until a deadline.
 struct no_waiting {};
@@ -144,14 +144,8 @@ auto until_or_stopped(const std::optional<park_deadline>& until,
   return stoppable<std::optional<park_deadline>, Token>{until, l.token};
 }
 
-// What a bulk attempt did. `result` is ok, or says why `count` is 0.
-struct moved {
-  std::size_t count;
-  status result;
-};
-
 constexpr status status_of(status s) noexcept { return s; }
-constexpr status status_of(const moved& m) noexcept { return m.result; }
+constexpr status status_of(const bulk_result& r) noexcept { return r.why; }
 template <class T>
 constexpr status status_of(const pop_result<T>& r) noexcept {
   return r ? status::ok : r.error();
@@ -287,4 +281,4 @@ class waiting {
   MPMC_NO_UNIQUE_ADDRESS sleepers<Cfg> sleepers_;
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

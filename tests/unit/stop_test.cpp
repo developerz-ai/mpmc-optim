@@ -44,14 +44,16 @@ TEST_MATRIX("a stop ends every kind of wait") {
   std::vector<tracked> out;
   stops([&](std::stop_token s) { MPMC_CHECK_EQ(q->pop(s), empty); });
   stops([&](std::stop_token s) { MPMC_CHECK_EQ(q->try_pop_for(forever, s), empty); });
-  stops([&](std::stop_token s) { MPMC_CHECK_EQ(q->pop_bulk(out, 3, s), 0); });
+  stops([&](std::stop_token s) { MPMC_CHECK_EQ(q->pop_bulk(out, 3, s), nothing(status::empty)); });
   fill(*q);
   tracked mine(9);
   stops([&](std::stop_token s) { MPMC_CHECK_EQ(q->push(std::move(mine), s), status::full); });
   stops([&](std::stop_token s) {
     MPMC_CHECK_EQ(q->try_push_for(std::move(mine), forever, s), status::full);
   });
-  stops([&](std::stop_token s) { MPMC_CHECK_EQ(q->push_bulk({&mine, 1}, s), 0); });
+  stops([&](std::stop_token s) {
+    MPMC_CHECK_EQ(q->push_bulk({&mine, 1}, s), nothing(status::full));
+  });
   MPMC_CHECK_EQ(mine.value(), 9);
 }
 
@@ -64,11 +66,11 @@ TEST_MATRIX("a stop requested before the call wins over an element, room and clo
   source.request_stop();
   std::vector<tracked> out;
   MPMC_CHECK_EQ(q->pop(token), empty);
-  MPMC_CHECK_EQ(q->pop_bulk(out, 1, token), 0);
+  MPMC_CHECK_EQ(q->pop_bulk(out, 1, token), nothing(status::empty));
   MPMC_CHECK_EQ(q->try_pop(), 1);
   tracked mine(2);
   MPMC_CHECK_EQ(q->push(std::move(mine), token), status::full);
-  MPMC_CHECK_EQ(q->push_bulk({&mine, 1}, token), 0);
+  MPMC_CHECK_EQ(q->push_bulk({&mine, 1}, token), nothing(status::full));
   MPMC_CHECK_EQ(mine.value(), 2);
   q->close();
   MPMC_CHECK_EQ(q->pop(token), empty);
@@ -101,9 +103,9 @@ void stops_both_ends(Queue& q, int fits) {
 TEST("a stop ends a wait on an elastic and on a sharded queue") {
   mpmc::elastic_queue<int> elastic(2, 1);
   stops_both_ends(elastic, 2);
-  mpmc::sharded_queue<int> sharded(3, 4);
+  mpmc::sharded_queue<int> sharded(4, 3);
   stops_both_ends(sharded, 4);
-  mpmc::sharded_queue<int, mpmc::policy::park, mpmc::policy::lock_free> lock_free(2, 4);
+  mpmc::sharded_queue<int, mpmc::policy::park, mpmc::policy::lock_free> lock_free(4, 2);
   stops_both_ends(lock_free, 4);
 }
 

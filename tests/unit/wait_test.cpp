@@ -98,7 +98,7 @@ TEST_MATRIX("every kind of push wakes a waiting pop, however it waits") {
   wakes(
       [&] {
         tracked batch[] = {tracked(7)};
-        return q->try_push_bulk(batch);
+        return q->try_push_bulk(batch).count;
       },
       pop);
   wakes(try_push, [&] { return q->try_pop_for(forever); });
@@ -124,8 +124,8 @@ TEST_MATRIX("every kind of pop wakes a waiting push, however it waits") {
   wakes(try_pop, push);
   wakes([&] { return q->pop().has_value(); }, push);
   wakes([&] { return q->try_consume(sink) == status::ok; }, push);
-  wakes([&] { return q->try_pop_bulk(out, 1); }, push);
-  wakes([&] { return q->try_consume_bulk(sink, 1); }, push);
+  wakes([&] { return q->try_pop_bulk(out, 1).count; }, push);
+  wakes([&] { return q->try_consume_bulk(sink, 1).count; }, push);
   wakes(try_pop, [&] { return q->try_push_for(tracked(1), forever); });
   wakes(try_pop, [&] { return q->try_push_until(tracked(1), clock_type::now() + forever); });
 }

@@ -58,7 +58,7 @@
 #include "ticket.hpp"
 #include "waiting.hpp"
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 // What gave a producer room, other than a pop.
 enum class room : std::uint8_t {
@@ -390,4 +390,4 @@ class chain {
   block_of<link> head_{};
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

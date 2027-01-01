@@ -21,10 +21,10 @@ class sharded : public mpmc::sharded_queue<T, Ps...> {
  public:
   explicit sharded(std::size_t shard_capacity)
     requires std::constructible_from<base, std::size_t, std::size_t>
-      : base(Shards, shard_capacity) {}
+      : base(shard_capacity, Shards) {}
   sharded(std::size_t shard_capacity, mpmc::detail::first_lap start)
     requires std::constructible_from<base, std::size_t, std::size_t>
-      : base(Shards, shard_capacity, start) {}
+      : base(shard_capacity, Shards, start) {}
   sharded()
     requires(!std::constructible_from<base, std::size_t, std::size_t>)
       : base(Shards) {}
@@ -36,8 +36,8 @@ template <class T, std::size_t Shards, class... Ps>
 using chaotic_sharded = sharded<T, Shards, Ps..., faults>;
 
 TEST("4 shards, spin_then_park") { stress_matrix<chaotic_sharded<wide, 4>>("sharded 4"); }
-TEST("4 shards, compact, one-word elements") {
-  stress_matrix<chaotic_sharded<word, 4, policy::compact>>("sharded 4 compact word");
+TEST("4 shards, interleaved, one-word elements") {
+  stress_matrix<chaotic_sharded<word, 4, policy::interleaved>>("sharded 4 interleaved word");
 }
 TEST("2 shards, contiguous, park, owning elements") {
   stress_matrix<chaotic_sharded<tracked, 2, policy::contiguous, policy::park>>(

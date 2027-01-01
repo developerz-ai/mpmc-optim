@@ -15,7 +15,7 @@
 #include "raise.hpp"
 #include "vm.hpp"
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 // From this size on a block is a mapping of its own, committed page by page as it is first
 // written. Below it the block comes from operator new and is zeroed at once. The line is where it
@@ -88,4 +88,4 @@ class adaptive_allocator {
   }
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

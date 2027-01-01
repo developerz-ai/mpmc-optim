@@ -31,12 +31,12 @@ void counts_and_moves() {
   auto consumer = std::move(reader);
 
   // A batch counts its elements, and a short one is not a refusal.
-  MPMC_CHECK_EQ(producer.try_push_bulk(std::span<int>(buffer)), capacity);
+  MPMC_CHECK_EQ(producer.try_push_bulk(std::span<int>(buffer)).count, capacity);
   MPMC_CHECK_EQ(producer.stats().pushed, capacity + 1);
   MPMC_CHECK_EQ(producer.stats().full, 0);
   MPMC_CHECK_EQ(producer.try_push(1), status::full);
   MPMC_CHECK_EQ(producer.stats().full, 1);
-  MPMC_CHECK_EQ(consumer.try_pop_bulk(buffer, 2 * capacity), capacity);
+  MPMC_CHECK_EQ(consumer.try_pop_bulk(buffer, 2 * capacity).count, capacity);
   MPMC_CHECK_EQ(consumer.stats().popped, capacity + 1);
   MPMC_CHECK_EQ(consumer.stats().empty, 0);
   MPMC_CHECK_EQ(consumer.try_consume([](int&&) noexcept {}), status::empty);

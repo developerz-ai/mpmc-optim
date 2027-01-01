@@ -39,7 +39,7 @@ struct counted {
 }  // namespace
 
 TEST("sharded: the handles of a side take the shards in turn, a chosen shard is kept") {
-  mpmc::sharded_queue<int> q(3, 4);
+  mpmc::sharded_queue<int> q(4, 3);
   MPMC_CHECK_EQ(q.shard_count(), 3);
   MPMC_CHECK_EQ(q.shard_capacity(), 4);
   MPMC_CHECK_EQ(q.capacity(), 12);
@@ -85,7 +85,7 @@ TEST("sharded: a push goes to the handle's shard, and `full` is that shard alone
 // missed whenever its shard is neither home nor one of the two choices.
 TEST("sharded: `empty` only after every shard, wherever the consumer is at home") {
   for (const std::size_t shards : {1U, 2U, 3U, 4U, 7U, 16U}) {
-    mpmc::sharded_queue<int> q(shards, 1);
+    mpmc::sharded_queue<int> q(1, shards);
     for (std::size_t at = 0; at < shards; ++at) {
       for (std::size_t home = 0; home < shards; ++home) {
         auto producer = q.producer(at);
@@ -103,7 +103,7 @@ TEST("sharded: `empty` only after every shard, wherever the consumer is at home"
 TEST("sharded: per producer in order, each element once, with more handles than shards") {
   constexpr int producers = 5;
   constexpr int each = 40;
-  mpmc::sharded_queue<item> q(3, 16);
+  mpmc::sharded_queue<item> q(16, 3);
   std::vector<decltype(q)::producer_handle> out;
   for (int p = 0; p < producers; ++p) out.push_back(q.producer());
   std::array<decltype(q)::consumer_handle, 2> in{q.consumer(), q.consumer()};
@@ -139,7 +139,7 @@ TEST("sharded: per producer in order, each element once, with more handles than 
 }
 
 TEST("sharded: more shards than handles, and a consumer that is at home elsewhere") {
-  mpmc::sharded_queue<int> q(8, 4);
+  mpmc::sharded_queue<int> q(4, 8);
   auto producer = q.producer(6);
   auto consumer = q.consumer(1);
   for (int i = 0; i < 50; ++i) {
@@ -152,7 +152,7 @@ TEST("sharded: more shards than handles, and a consumer that is at home elsewher
 
 // Red first: a cursor that reports `closed` as soon as its home shard does fails here.
 TEST("sharded: `closed` exactly when every shard is closed and drained") {
-  mpmc::sharded_queue<int> q(4, 2);
+  mpmc::sharded_queue<int> q(2, 4);
   auto consumer = q.consumer(0);
   MPMC_CHECK(!q.is_closed());
   for (std::size_t shard = 1; shard < 4; ++shard) {
@@ -175,14 +175,14 @@ TEST("sharded: `closed` exactly when every shard is closed and drained") {
     MPMC_CHECK_EQ(q.consumer().try_consume([](int&&) noexcept {}), status::closed);
   }
   int unused = 0;
-  MPMC_CHECK_EQ(consumer.try_pop_bulk(&unused, 1), 0);
+  MPMC_CHECK_EQ(consumer.try_pop_bulk(&unused, 1).why, status::closed);
 }
 
 namespace {
 template <class... Ps>
 void one_shard_is_one_queue() {
   constexpr std::size_t capacity = 4;
-  mpmc::sharded_queue<int, policy::counters, Ps...> sharded(1, capacity);
+  mpmc::sharded_queue<int, policy::counters, Ps...> sharded(capacity, 1);
   mpmc::queue<int, policy::counters, Ps...> plain(capacity);
   auto out = sharded.producer();
   auto in = sharded.consumer();
@@ -231,26 +231,26 @@ TEST("sharded: one shard is one queue") {
 }
 
 TEST("sharded: a batch goes to one shard and comes from one shard, in order") {
-  mpmc::sharded_queue<int> q(3, 4);
+  mpmc::sharded_queue<int> q(4, 3);
   auto a = q.producer(0);
   auto b = q.producer(2);
   std::array<int, 6> six{0, 1, 2, 3, 4, 5};
-  MPMC_CHECK_EQ(a.try_push_bulk(std::span(six)), 4);  // its shard holds 4
-  MPMC_CHECK_EQ(b.try_push_bulk(six.begin(), 2), 2);
+  MPMC_CHECK_EQ(a.try_push_bulk(six).count, 4);  // its shard holds 4
+  MPMC_CHECK_EQ(b.try_push_bulk(six.begin(), 2).count, 2);
   auto consumer = q.consumer(1);  // home is empty
   std::vector<int> got;
-  const std::size_t first = consumer.try_pop_bulk(std::back_inserter(got), 8);
+  const std::size_t first = consumer.try_pop_bulk(std::back_inserter(got), 8).count;
   MPMC_CHECK_EQ(first, got.size());
   MPMC_CHECK(got == std::vector<int>({0, 1, 2, 3}) || got == std::vector<int>({0, 1}));
-  MPMC_CHECK_EQ(consumer.try_consume_bulk([&](int&& v) noexcept { got.push_back(v); }, 8),
+  MPMC_CHECK_EQ(consumer.try_consume_bulk([&](int&& v) noexcept { got.push_back(v); }, 8).count,
                 6 - first);
   MPMC_CHECK_EQ(got.size(), 6);
-  MPMC_CHECK_EQ(consumer.try_pop_bulk(std::back_inserter(got), 8), 0);
+  MPMC_CHECK_EQ(consumer.try_pop_bulk(std::back_inserter(got), 8).count, 0);
 }
 
 TEST("sharded: an element is destroyed once, by a pop or by the queue, and a refusal keeps it") {
   {
-    mpmc::sharded_queue<counted> q(3, 2);
+    mpmc::sharded_queue<counted> q(2, 3);
     auto producer = q.producer(1);
     auto other = q.producer(2);
     auto consumer = q.consumer(0);
@@ -273,7 +273,7 @@ TEST("sharded: an element is destroyed once, by a pop or by the queue, and a ref
   }
   MPMC_CHECK_EQ(counted::alive, 0);  // I6: the queue destroyed the one it still held
 
-  mpmc::sharded_queue<std::unique_ptr<int>> q(2, 1);
+  mpmc::sharded_queue<std::unique_ptr<int>> q(1, 2);
   auto producer = q.producer(0);
   auto box = std::make_unique<int>(7);
   MPMC_CHECK_EQ(producer.try_push(std::move(box)), status::ok);
@@ -303,7 +303,7 @@ TEST("sharded: static capacity, counters per handle, and what the constructor re
   const auto refuses = []<class Error>(std::type_identity<Error>, std::size_t shards,
                                        std::size_t capacity) {
     try {
-      const mpmc::sharded_queue<int> bad(shards, capacity);
+      const mpmc::sharded_queue<int> bad(capacity, shards);
     } catch (const Error&) {
       return true;
     }

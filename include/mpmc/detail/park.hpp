@@ -14,6 +14,8 @@
 #include <chrono>
 #include <cstdint>
 
+#include "abi.hpp"
+
 #if defined(MPMC_PARK_PORTABLE)
 #define MPMC_PARK_IMPL 0
 #elif defined(__linux__)
@@ -68,7 +70,7 @@ __declspec(dllimport) void __stdcall WakeByAddressAll(void* address);
 #endif
 #endif
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 #if MPMC_PARK_IMPL == 0
 inline namespace park_portable {
@@ -272,6 +274,6 @@ inline void unpark_on(std::uint32_t* word, std::uint32_t) noexcept {
 #endif
 
 }  // namespace park_portable, park_futex, park_wait_on_address or park_os_sync
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail
 
 #undef MPMC_PARK_IMPL

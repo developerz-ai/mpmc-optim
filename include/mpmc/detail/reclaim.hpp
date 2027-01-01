@@ -19,6 +19,7 @@
 #include <cstdint>
 
 #include "../memory.hpp"
+#include "abi.hpp"
 #include "adaptive_allocator.hpp"
 #include "vm.hpp"
 
@@ -26,7 +27,7 @@
 #include <sys/mman.h>
 #endif
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 namespace vm {
 
@@ -103,4 +104,4 @@ struct reclaim<memory::mapped_allocator<T, Options>> {
   }
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

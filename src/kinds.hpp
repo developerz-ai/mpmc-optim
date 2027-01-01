@@ -83,7 +83,7 @@ struct sharded_kind {
   static constexpr std::size_t slot_bytes = Size + sequence_bytes;
 
   static queue make(const shape& s, const allocator& a) noexcept {
-    return queue(s.parts, s.capacity, a);
+    return queue(s.capacity, s.parts, a);
   }
   static void prepare(queue&, const shape&) noexcept {}
 };

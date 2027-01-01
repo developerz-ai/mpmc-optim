@@ -101,7 +101,7 @@ struct traffic {
 template <class Queue>
 auto sharded_program(const traffic& t) {
   return [t](mc::program& p) {
-    auto& q = p.make<Queue>(t.shards, t.capacity, detail::first_lap{1});
+    auto& q = p.make<Queue>(t.capacity, t.shards, detail::first_lap{1});
     auto& taken = p.make<std::array<int, mc::max_threads>>();
     auto& running = p.make<mc::atomic<std::uint32_t>>();
     running.store(static_cast<std::uint32_t>(t.producers), std::memory_order_relaxed);
