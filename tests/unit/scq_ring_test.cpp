@@ -233,7 +233,6 @@ TEST("scq_ring: a look that spans a hand-over is not `empty`, and its second hea
 
 // --- Layout and bulk ------------------------------------------------------------------------------
 
-// policy::interleaved: the cells of indices handed out one after the other are on different lines.
 // A committed push loses its ticket to a pop that takes the element behind it. Then `refused`
 // pushes each look at the closed bit, find it clear and stop; the ring is closed; each of them
 // goes on, takes a ticket that carries the bit and leaves it unfilled. The committed push lands
@@ -264,6 +263,7 @@ TEST("scq_ring: tickets that a close leaves unfilled do not hide a committed ele
   }
 }
 
+// The cells of indices handed out one after the other are on different lines.
 TEST("scq_ring: interleaved keeps the cells of consecutive pushes on different lines") {
   using small =
       mpmc::detail::scq_ring<std::uint64_t,

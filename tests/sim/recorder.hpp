@@ -115,7 +115,7 @@ class recorder {
     }
     if (r) return status::ok;
     if (r.why == status::full && !stop.peek()) w_.fail("push_bulk said full without a stop");
-    if (r.why == status::full) return status::full;
+    if (r.why == status::full) return given_up(me, from, status::full);
     log_.add({me, action::push, status::closed, first + static_cast<int>(took), from, now()});
     return status::closed;
   }
@@ -157,7 +157,7 @@ class recorder {
     }
     if (r) return status::ok;
     if (r.why == status::empty && !stop.peek()) w_.fail("pop_bulk said empty without a stop");
-    if (r.why == status::empty) return status::empty;
+    if (r.why == status::empty) return given_up(me, from, status::empty);
     log_.add({me, action::pop, status::closed, -1, from, now()});
     return status::closed;
   }
@@ -173,6 +173,13 @@ class recorder {
   }
 
  private:
+  // A stop ended the call. Nothing moved, or nothing more, and it says nothing about the queue. But it
+  // was in flight, which excuses what others were told meanwhile (history.hpp, room).
+  status given_up(int me, std::uint64_t from, status why) {
+    log_.add({me, action::other, why, -1, from, now()});
+    return why;
+  }
+
   static std::size_t moved_out(std::span<const item> batch) {
     return static_cast<std::size_t>(std::ranges::count(batch, -1, &item::id));
   }

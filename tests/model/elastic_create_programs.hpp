@@ -134,6 +134,10 @@ inline const create_shape spare_then_last_slot{1, 2, 1, "", {"ru", "f"}};
 // A drained head segment, then the only spare, which the walk of the second thread is looking at
 // (spare_observe).
 inline const create_shape drained_then_last_spare{1, 3, 3, "uu", {"ou", "f"}};
+// The tail segment is closed for growth and has no successor yet, and every spare is in use. The
+// thread that grows links one, pushes, and drains the old head: a slot of the new tail is free from
+// then on, and until then the drained head was (chain.hpp, next_tail()).
+inline const create_shape closed_then_linked{2, 3, 3, "uu", {"uuoouo", "f"}};
 // The first again, asked by the producer that passes a wake on (index_claim, index_observe).
 inline const create_shape spare_then_last_index{1, 3, 1, "u", {"R", "w"}};
 

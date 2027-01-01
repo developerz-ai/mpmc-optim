@@ -377,11 +377,12 @@ class scq_ring {
   }
 
   // Read-mostly, producer-written and consumer-written state never share a block. The modes are
-  // read by every take and written only when a ring goes from near empty to deep or back.
+  // read by every take and written only where that changes them (scq_index.hpp).
   static_assert(alignof(block_of<fixed>) >= destructive_size);
   static_assert(sizeof(block_of<fixed>) % destructive_size == 0);
   static_assert(sizeof(block_of<producer_words>) == destructive_size);
   static_assert(sizeof(block_of<consumer_words>) == destructive_size);
+  static_assert(sizeof(block_of<mode_words>) == destructive_size);
 
   block_of<fixed> fixed_;
   mutable block_of<producer_words> tail_{};

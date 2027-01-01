@@ -247,6 +247,29 @@ TEST("lock_free: more threads than slots keep the count") {
   MPMC_CHECK(stays_within("3 producers, 3 consumers, capacity 1", {3, 3, 1, 1, 1}, evenly(6), 6));
 }
 
+// The two modes of an index ring, seen in what a refused pop takes (scq_index.hpp). The programs of
+// tests/model with `tickets mode` in their name prove something only if there is such a mode.
+TEST(
+    "lock_free: a ring that held two elements hands out tickets at once, until one finds nothing") {
+  lock_free_queue<counting> q(4);
+  fair_machine& m = fair_machine::the();
+  m.reset(1);
+  m.spawn(1, [&] {
+    const auto refused_pop = [&] {
+      const std::uint64_t before = m.mine();
+      MPMC_CHECK(!q.try_pop().has_value());
+      return m.mine() - before;
+    };
+    for (int round = 0; round < 3; ++round) {
+      MPMC_CHECK_EQ(refused_pop(), 0);  // it looks first, and sees nothing
+      for (std::uint64_t i = 0; i < 2; ++i) MPMC_CHECK_EQ(q.try_push(i), mpmc::status::ok);
+      for (std::uint64_t i = 0; i < 2; ++i) MPMC_CHECK_EQ(q.try_pop(), i);
+      MPMC_CHECK_EQ(refused_pop(), 1);
+    }
+  });
+  m.run();
+}
+
 // A consumer that lost the race for an element has passed the tail, and moves it up to the head
 // (scq_index.hpp, catch_up). Without that the slow producer's next tickets are all spent
 // before it has them: one for each such consumer.

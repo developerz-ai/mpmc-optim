@@ -52,10 +52,6 @@ struct ring_access {
   [[nodiscard]] MPMC_ALWAYS_INLINE static auto& head(auto& r) noexcept {
     return r.head_.value.head;
   }
-  [[nodiscard]] MPMC_ALWAYS_INLINE static bool claim_tail(auto& r, ticket::word& guess,
-                                                          std::size_t n) noexcept {
-    return r.claim_tail(guess, n);
-  }
   [[nodiscard]] MPMC_ALWAYS_INLINE static bool claim_head(auto& r, ticket::word& guess,
                                                           std::size_t n) noexcept {
     return r.claim_head(guess, n);
