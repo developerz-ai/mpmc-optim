@@ -48,13 +48,13 @@ int main() {
     }
   });
 
-  constexpr int threads = 4;
-  constexpr int each = 500;
+  constexpr std::size_t threads = 4;
+  constexpr std::size_t each = 500;
   {
     std::vector<std::jthread> workers;
-    for (int t = 0; t < threads; ++t) {
+    for (std::size_t t = 0; t < threads; ++t) {
       workers.emplace_back([&log, t] {
-        for (int i = 0; i < each; ++i) {
+        for (std::size_t i = 0; i < each; ++i) {
           // Moved in: copying a string can throw, so push(line) does not compile.
           std::string line = "worker " + std::to_string(t) + ", step " + std::to_string(i);
           if (log.push(std::move(line)) != mpmc::status::ok) return;  // closed
@@ -66,5 +66,5 @@ int main() {
   writer.join();
 
   std::printf("%zu lines\n", written);
-  return written == std::size_t{threads * each} ? 0 : 1;
+  return written == threads * each ? 0 : 1;
 }
