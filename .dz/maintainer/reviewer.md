@@ -54,9 +54,14 @@ framework. The gate is `bin/check`. CI's `ci-ok` job is red when any leg is red.
 
 **Public API**
 - `front`, `peek`, `empty`, `full`, `size`, or correctness that depends on `size_approx()`.
-- Two policy orders that yield two types. A changed default policy that the pull request does not call breaking.
+- Anything that `docs/stability.md` fixes for 1.x, changed or removed: a documented name, a signature, what a status
+  means, `noexcept`, a default wait, role, progress or capacity policy. That is a 2.0.
+- A name that becomes public by accident: what no documented call needs goes into `detail`.
+- Two policy orders that yield two types.
+- A wait that ignores its stop token, or a call that waits without an optional one.
 - A header that does not compile alone, needs exceptions or RTTI, or leaks a macro without the `MPMC_` prefix.
-- C ABI: a struct field, constant or status value changed, removed or reordered instead of appended. An exception, a C++
+- C ABI: a struct field, constant or status value changed, removed or reordered instead of appended. A new function that
+  is not in a new node of `src/exports.map`. An exception, a C++
   runtime symbol or an unprefixed symbol that crosses the boundary. Queue logic written in the wrapper.
 - C ABI, every kind (`docs/idea/27-c-abi.md`): a function that works for some kinds or ends and is not refused with
   `MPMC_INVALID` by the rest; an exported function that calls another exported one; an allocation after `mpmc_create`
@@ -85,7 +90,7 @@ framework. The gate is `bin/check`. CI's `ci-ok` job is red when any leg is red.
 | Level | Means here |
 |---|---|
 | critical | An interleaving that breaks I1-I6, undefined behaviour, or a lost wakeup, on a supported target |
-| major | A missing mutant or test for a changed ordering, an API break not called one, a new contended RMW on the hot path |
+| major | A missing mutant or test for a changed ordering, a break of `docs/stability.md`, a new contended RMW on the hot path |
 | minor | A wrong comment, a stale doc row, a header that includes too little |
 
 ## Never flag
