@@ -36,6 +36,35 @@ int main() {
 }
 ```
 
+## 📦 Batches and stopping
+
+`pop_bulk` waits for one element, then takes what else is there. It returns a count and why: `ok`, `closed` or, after a stop, `empty`. Every call that waits takes a `std::stop_token` as an optional last argument.
+
+```cpp batch
+// check: run
+#include <array>
+#include <cstdio>
+#include <stop_token>
+#include <thread>
+#include <mpmc/mpmc.hpp>
+
+int main() {
+  mpmc::queue<int> q(1024);
+  std::jthread worker([&q](std::stop_token stop) {
+    std::array<int, 64> batch{};
+    while (const auto got = q.pop_bulk(batch.begin(), batch.size(), stop)) {
+      for (std::size_t i = 0; i < got.count; ++i) std::printf("%d\n", batch[i]);
+    }
+  });
+  const std::array<int, 3> jobs{1, 2, 3};
+  if (!q.push_bulk(jobs)) return 1;  // waits until all are in
+  q.close();      // the worker drains, then leaves
+  worker.join();  // worker.request_stop() instead: it leaves at once, elements or not
+}
+```
+
+A loop that takes batches ends on `why`, never on `is_closed()` after an empty answer, [which loses elements](docs/idea/04-api.md#batches).
+
 ## 🧩 The other queues
 
 **Lock-free.** For threads that the scheduler or a higher priority can stop at any point. A stopped push or pop costs one slot; the others go on. [Example](examples/lock_free.cpp).
@@ -73,7 +102,7 @@ int main() {
 #include <mpmc/mpmc.hpp>
 
 int main() {
-  mpmc::sharded_queue<int> q(1024, mpmc::topology::suggested_shards());
+  mpmc::sharded_queue<int> q(1024, mpmc::topology::suggested_shards());  // slots a shard, shards
   auto out = q.producer();  // one handle per thread
   auto in = q.consumer();
   if (out.push(42) != mpmc::status::ok) return 1;
@@ -86,14 +115,16 @@ int main() {
 
 - **Bounded.** A capacity or a limit is fixed at construction. No push or pop allocates, except a push that grows an elastic queue.
 - **FIFO.** One order for the whole queue, not only per producer. The sharded queue is the exception.
-- **You choose per call.** `push` and `pop` wait, `try_push` and `try_pop` never do, `try_push_for` and `try_pop_for` give up after a timeout. `full` and `empty` mean "not right now". Bulk forms move many elements at once.
+- **You choose per call.** `push` and `pop` wait, `try_push` and `try_pop` never do, `try_push_for` and `try_pop_for` give up after a timeout, a stop token ends any wait. `full` and `empty` mean "not right now". Bulk forms move many elements at once, waiting or not.
 - **Close and drain.** After `close()` pushes are refused, pops hand out what is left and then report `closed`. Every waiting thread wakes up.
 - **Failure is a value.** Every operation is `noexcept`. So an element needs a move constructor and a destructor that do not throw.
 - **Mutex-free by default, not lock-free.** A thread that the system suspends in the middle of a push or pop can hold up the others until it runs again. Lock-free only with `policy::lock_free`, and [only for what it says](docs/idea/06-progress-and-reclamation.md#what-policylock_free-claims).
 
 ## 📦 Install
 
-Needs C++23. CI builds with GCC 14 and 15, Clang 20 and 22 and Apple Clang, on x86-64 and Arm, and with Visual C++ 19.52 (Visual Studio 2026) on x86-64. On Windows the tests run but the model checker and the simulator do not: [what runs there](docs/idea/17-testing-and-verification.md#windows). While the version is 0.x, a minor release may change the API.
+Needs C++23. CI builds with GCC 14 and 15, Clang 20 and 22 and Apple Clang, on x86-64 and Arm, and with Visual C++ 19.52 (Visual Studio 2026) on x86-64. Linux is the platform with every check; macOS, libc++ and Windows get fewer ([support table](docs/stability.md#platforms)). On Windows the tests run but the model checker and the simulator do not: [what runs there](docs/idea/17-testing-and-verification.md#windows).
+
+From 1.0, source that uses documented names compiles with every later 1.x, and C++ binaries do not mix across releases: [stability](docs/stability.md). Coming from 0.2: [migration](docs/migration.md), some changes are silent.
 
 **One header**
 
@@ -110,12 +141,12 @@ With Visual C++ the last line is `cl /std:c++latest /EHsc /Iinclude main.cpp`.
 ```cmake
 include(FetchContent)
 FetchContent_Declare(mpmc
-  URL https://github.com/developerz-ai/mpmc-optim/releases/download/v0.3.0/mpmc-0.3.0.tar.gz)
+  URL https://github.com/developerz-ai/mpmc-optim/releases/download/v1.0.0/mpmc-1.0.0.tar.gz)
 FetchContent_MakeAvailable(mpmc)
 target_link_libraries(app PRIVATE mpmc::mpmc)
 ```
 
-With [CPM](https://github.com/cpm-cmake/CPM.cmake) the first four lines are `CPMAddPackage("gh:developerz-ai/mpmc-optim@0.3.0")`. After an install, `find_package(mpmc CONFIG REQUIRED)` works, and `mpmc` for pkg-config and Meson.
+With [CPM](https://github.com/cpm-cmake/CPM.cmake) the first four lines are `CPMAddPackage("gh:developerz-ai/mpmc-optim@1.0.0")`. After an install, `find_package(mpmc CONFIG REQUIRED)` works, and `mpmc` for pkg-config and Meson.
 
 **vcpkg**, then `find_package(mpmc CONFIG REQUIRED)`
 
@@ -177,7 +208,7 @@ int main(void) {
 
 Take a prebuilt `mpmc-c-<platform>.tar.gz` from the release (Linux x64 and arm64, macOS arm64, Windows x64; its `README.txt` has the compiler commands), or compile the one source file in `mpmc-c-amalgamated.tar.gz`. In CMake, link `mpmc::c` or `mpmc::c_shared`. FetchContent builds them after `set(MPMC_BUILD_C_API ON)`.
 
-The shared library needs no C++ runtime installed, so anything that can call C can load it. There are [short programs](examples/ffi) in C, Python, TypeScript (Bun) and Rust, and untested ones in Go and Zig. The contract is in [`mpmc.h`](include/mpmc/mpmc.h).
+Batches that wait are `mpmc_push_n` and `mpmc_pop_n`, with `_for` forms. The shared library is `libmpmc.so.1` for all of 1.x and needs no C++ runtime installed, so anything that can call C can load it. There are [short programs](examples/ffi) in C, Python, TypeScript (Bun) and Rust, and untested ones in Go and Zig. The contract is in [`mpmc.h`](include/mpmc/mpmc.h).
 
 ## 🛡️ Why believe it
 
@@ -195,6 +226,8 @@ The shared library needs no C++ runtime installed, so anything that can call C c
 | Topic | Doc |
 |---|---|
 | Every call, its results and the element rules | [API](docs/idea/04-api.md) |
+| What 1.x promises, where it runs | [Stability](docs/stability.md) |
+| From 0.2 | [Migration](docs/migration.md) |
 | The algorithms and their proofs | [Algorithms](docs/idea/03-algorithms.md) |
 | Which ordering pairs with which | [Memory model](docs/idea/05-memory-model.md) |
 | Everything else, one topic per file | [Map](docs/idea/README.md) |

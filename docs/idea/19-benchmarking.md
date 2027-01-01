@@ -309,7 +309,7 @@ Of these, only the layout asserts are built (As of 2026-12): CI runs no benchmar
 
 - `quick` finds what to look at. Before a decision, repeat the cells in question with `full`: 11 processes instead of 5.
 - [`bench-merge.ts`](../../scripts/bench-merge.ts) puts the machines side by side: medians, or the ratio to a baseline, to the best competitor or to one queue, with the losses first.
-- Leave out cells where both sides are the same code: from 25 bytes of payload up, `compact` and `contiguous` are. They show noise, not a tie.
+- Leave out cells where both sides are the same code: from 25 bytes of payload up, `interleaved` and `contiguous` are. They show noise, not a tie.
 
 ## Harness choice
 

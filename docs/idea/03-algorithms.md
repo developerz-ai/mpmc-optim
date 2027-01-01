@@ -82,7 +82,7 @@ Slot of ticket word `w`, `L` its lap base:
 | Consumers stop while elements exist | Producer stalled between claim and publish holds its ticket | By design: "mutex-free". Stated as a fact by [`tests/stress/progress_test.cpp`](../../tests/stress/progress_test.cpp) |
 | `empty`, queue not empty; `full`, queue not full | The same window, or a consumer between claim and release | Both mean "not ready". The exact-empty variant (re-read the opposite counter after a fence, as crossbeam `ArrayQueue` does) is not offered |
 | Slot never recovers | Constructor or move throws after the claim | Refused at compile time ([10-raii-and-lifetime.md](10-raii-and-lifetime.md)) |
-| False sharing | Small `T`: neighbours' sequences share a line | Accepted by default: it costs less than the remap. `compact` or `padded`, [09](09-cache-friendly-allocation.md#which-layout-is-the-default) |
+| False sharing | Small `T`: neighbours' sequences share a line | Accepted by default: it costs less than the remap. `interleaved` or `padded`, [09](09-cache-friendly-allocation.md#which-layout-is-the-default) |
 | CAS storm | Many producers retry | Backoff ([07-waiting.md](07-waiting.md)) or variant B |
 
 ## SPSC: two counters, no sequences (`spsc_ring`)
@@ -150,7 +150,7 @@ Nobody owns an entry between two steps. Cell states (who may touch the element):
 | Paper | Here | Why |
 |---|---|---|
 | Entries start as cycle 0, index `⊥`; `fq` starts holding every index | All bytes zero is two empty rings: lap is stored one ahead, the index field is `i + 1`, and a counter `fresh` hands out indices never used so far | No init pass: a mapped ring commits no page until it is used ([08-arenas-and-allocators.md](08-arenas-and-allocators.md)) |
-| `Cache_Remap` | The `swap_low_bits` of [`layout.hpp`](../../include/mpmc/detail/layout.hpp) on entries; off with `contiguous`. Unlike in A it is the default here: `compact` | One remap in the library. The measurement that dropped it in A did not cover this core |
+| `Cache_Remap` | The `swap_low_bits` of [`layout.hpp`](../../include/mpmc/detail/layout.hpp) on entries; off with `contiguous`. Unlike in A it is the default here: `interleaved` | One remap in the library. The measurement that dropped it in A did not cover this core |
 | Cycles compared with `<` | Signed distance of modular words | Wrap-safe at 2^64, tested one lap before it |
 | Threshold `3n − 1`: below zero **is** `empty`, and every enqueue resets it | No threshold. A ring is in one of two modes, a hint word. **Look** (all bytes zero): a taker reads head, tail, the entries of the tickets between, head again, and takes a ticket only for an index it saw. **Tickets**: a taker takes a ticket at once, as the paper's does | Below |
 | No close | Closed bit in the `used` tail, a state word per cell | Exact `closed`, below |

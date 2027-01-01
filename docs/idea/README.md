@@ -8,6 +8,8 @@ One topic per file. One owning doc per fact; everywhere else links to it. The qu
 |---|---|
 | [01-vision.md](01-vision.md) | Problem, goals, non-goals, vocabulary, success metrics |
 | [02-prior-art.md](02-prior-art.md) | How others build MPMC queues, what to keep, what to avoid |
+| [../stability.md](../stability.md) | What 1.x keeps: source, meaning, binaries, compilers, platforms |
+| [../migration.md](../migration.md) | From 0.2 to 1.0 |
 | [24-inspiration.md](24-inspiration.md) | Ideas from outside queues: HFT, engines, kernels, databases, runtimes, networking |
 | [25-tricks.md](25-tricks.md) | Every trick on one page: when it pays, when it hurts, owning doc |
 | [26-papers.md](26-papers.md) | Annotated research papers: claim, evidence, what we use |
