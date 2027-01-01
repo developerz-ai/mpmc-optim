@@ -205,30 +205,33 @@ class waiting {
     return S == side::producer ? sleepers_.not_full : sleepers_.not_empty;
   }
 
-  // What a stop request calls while a thread of side S waits.
-  template <class Eventcount>
-  struct interrupter {
-    Eventcount* at;
-    void operator()() const noexcept { at->interrupt(); }
+  // From start() on, a stop request interrupts the sleepers of side S. Registering a callback takes a
+  // lock of the stop state, which every call that is given the same token shares: so a wait that ends
+  // while it still spins does not register one. start() comes before prepare().
+  template <class Limit>
+  struct listener {
+    void start(auto&, const Limit&) noexcept {}
   };
-  struct nothing {};
-  template <side S, class Limit>
-  [[nodiscard]] nothing listen(const Limit&) noexcept {
-    return {};
-  }
-  template <side S, class Limit, class Token>
+  template <class Limit, class Token>
     requires Cfg::parks
-  [[nodiscard]] auto listen(const stoppable<Limit, Token>& l) noexcept {
-    interrupter call{&sleepers_of<S>()};
-    return stop_callback_for<Token, decltype(call)>(l.token, call);
-  }
+  struct listener<stoppable<Limit, Token>> {
+    struct interrupter {
+      decltype(sleepers<Cfg>::not_empty)* at;
+      void operator()() const noexcept { at->interrupt(); }
+    };
+    std::optional<stop_callback_for<Token, interrupter>> callback;
+
+    void start(auto& at, const stoppable<Limit, Token>& l) noexcept {
+      if (!callback) callback.emplace(l.token, interrupter{&at});
+    }
+  };
 
   template <side S, class Limit, class Tally, class Attempt, class Actionable>
   MPMC_COLD auto await_slow(const Limit& limit, Tally& tally, Attempt& attempt,
                             Actionable& actionable) noexcept {
     const std::optional<park_deadline> until = deadline_of<typename Cfg::backend>(limit);
     const park_deadline* const deadline = until ? &*until : nullptr;
-    [[maybe_unused]] const auto listener = listen<S>(limit);
+    [[maybe_unused]] listener<Limit> on_stop;
     bool slept = false;
     const auto leave = [&](auto result) noexcept {
       if constexpr (Cfg::parks) {
@@ -251,6 +254,7 @@ class waiting {
         return attempt();  // policy::spin stops spinning at the deadline or the stop only
       } else {
         auto& sleepers = sleepers_of<S>();
+        on_stop.start(sleepers, limit);
         const auto key = sleepers.prepare();
         auto recheck = attempt();
         if (!must_wait(status_of(recheck))) {

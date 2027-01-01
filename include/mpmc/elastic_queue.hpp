@@ -128,7 +128,9 @@ class MPMC_EMPTY_BASES basic_elastic_queue : public detail::producer_ops<T, Cfg>
   /// limit is reached, the allocator refuses, or other calls are creating the last ones at this
   /// moment. Growth then takes a spare instead of allocating: once this has returned
   /// max_segments(), no push ever allocates. Any thread, at any time.
-  std::size_t reserve_segments(std::size_t segments) noexcept { return core_.reserve(segments); }
+  [[nodiscard]] std::size_t reserve_segments(std::size_t segments) noexcept {
+    return core_.reserve(segments);
+  }
   /// Segments that exist, in use or spare. It never goes down before the destructor.
   [[nodiscard]] std::size_t segment_count() const noexcept { return core_.pool().size(); }
   [[nodiscard]] std::size_t max_segments() const noexcept { return core_.pool().limit(); }
