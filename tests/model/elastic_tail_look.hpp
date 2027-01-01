@@ -44,6 +44,7 @@ struct watched_atomic<std::uint64_t, Fault> : mc::atomic<std::uint64_t> {
   using base = mc::atomic<std::uint64_t>;
   using base::base;
 
+  // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method): to come before it is the point
   [[nodiscard]] std::uint64_t load(std::memory_order o) const noexcept {
     if (!mc::engine::active().concurrent()) return base::load(o);
     if (Fault == ref_fault::head_unordered && this == refs.head) o = std::memory_order_relaxed;
@@ -54,6 +55,7 @@ struct watched_atomic<std::uint64_t, Fault> : mc::atomic<std::uint64_t> {
     if (Fault == ref_fault::own_view && moves) return last;
     return last = v;
   }
+  // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method): as load
   [[nodiscard]] bool compare_exchange_strong(std::uint64_t& expected, std::uint64_t desired,
                                              std::memory_order won,
                                              std::memory_order lost) noexcept {
@@ -168,7 +170,7 @@ auto head_follows_tail(bool reversed = false) {
     };
     auto& s = p.make<scene>();
     elastic_state<Cfg>& state = s.state;
-    enum : std::size_t { passes, arrives, links, setup };
+    enum : std::uint8_t { passes, arrives, links, setup };
     p.finally([&state] { elastic_judge(state); });
     elastic_step(state, 'u', setup, state.notes[setup]);
 

@@ -104,12 +104,12 @@ struct scripted {
 TEST("elastic: a refused push does not pass a head segment whose last push is in flight") {
   mpmc::elastic_queue<scripted, policy::no_wait> q(1, 2);
   const script nothing;
-  const status s = q.try_emplace(0, [&] {
+  const script others = [&] {
     MPMC_CHECK_EQ(q.try_emplace(1, nothing), status::ok);
     MPMC_CHECK_EQ(q.try_emplace(2, nothing), status::full);
     MPMC_CHECK_EQ(q.try_pop().error(), status::empty);
-  });
-  MPMC_CHECK_EQ(s, status::ok);
+  };
+  MPMC_CHECK_EQ(q.try_emplace(0, others), status::ok);
   for (int i = 0; i < 2; ++i) {
     const auto v = q.try_pop();
     if (MPMC_CHECK(v.has_value())) MPMC_CHECK_EQ(v->value, i);

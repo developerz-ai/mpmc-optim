@@ -174,7 +174,7 @@ auto spare_returned() {
     };
     auto& s = p.make<scene>();
     auto& q = s.state.q;
-    enum : int { sleeper, returns, oracle, setup };
+    enum : std::uint8_t { sleeper, returns, oracle, setup };
     const auto push = [&s, &q](int producer) {
       const int number = s.state.pushes[static_cast<std::size_t>(producer)]++;
       const status result = elastic_push(q, producer, number);

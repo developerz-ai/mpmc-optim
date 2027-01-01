@@ -79,8 +79,10 @@ class guarded_ring {
       return result;
     }
     const claimed c = claim_pop_contended<std::remove_cvref_t<Guard>>(h, current);
-    if (c.result == found::ok) Access::drain(ring_, Access::where(ring_), c.at, take);
-    return c.result;
+    if (c.result != found::ok) return c.result;
+    const auto again = Access::where(ring_);  // named: GCC 14 and 15 see a dangling `c` otherwise
+    Access::drain(ring_, again, c.at, take);
+    return found::ok;
   }
 
   // `build(cell&, i)`, i ascending from 0: the run of free slots at the tail, up to `max`, with
