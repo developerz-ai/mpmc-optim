@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -196,33 +197,48 @@ template <class Q>
   return true;
 }
 
+// `batch`: the stopped call is a bulk call of that many elements, at most half the capacity of 4:
+// what it holds while it is stopped is not there for the others.
 template <class Q>
-[[nodiscard]] stall_report stall_everywhere(bool in_push) {
+[[nodiscard]] stall_report stall_everywhere(bool in_push, std::size_t batch = 1) {
   using T = typename Q::value_type;
   stall_report report;
   for (std::uint32_t step = 0;; ++step) {
     const std::unique_ptr<Q> q = make_queue<Q>(4, 0);
     std::vector<std::uint64_t> popped;
     std::uint64_t next = 0;
-    std::uint64_t in_the_stalled_pop = ~std::uint64_t{0};
-    if (!in_push && q->try_push(numbered<T>(next++)) != status::ok) report.recovered = false;
+    std::vector<std::uint64_t> in_the_stalled_pop;
+    for (std::size_t i = 0; !in_push && i < batch; ++i) {
+      if (q->try_push(numbered<T>(next++)) != status::ok) report.recovered = false;
+    }
     const std::uint64_t mine = next;
-    if (in_push) ++next;
+    if (in_push) next += batch;
 
     bool held = false;
     {
-      stalled_thread one{after_steps(step), [&] {
-                           if (in_push) {
-                             if (q->try_push(numbered<T>(mine)) != status::ok) std::abort();
-                           } else if (auto v = q->try_pop()) {
-                             in_the_stalled_pop = v->id().seq;
-                           }
-                         }};
+      stalled_thread one{
+          after_steps(step), [&] {
+            if (in_push && batch == 1) {
+              if (q->try_push(numbered<T>(mine)) != status::ok) std::abort();
+            } else if (in_push) {
+              std::vector<T> all;
+              for (std::size_t i = 0; i < batch; ++i) {
+                all.push_back(numbered<T>(mine + i));
+              }
+              const auto r = q->try_push_bulk(std::make_move_iterator(all.begin()), batch);
+              if (r.count != batch) std::abort();
+            } else if (batch == 1) {
+              if (auto v = q->try_pop()) in_the_stalled_pop.push_back(v->id().seq);
+            } else {
+              static_cast<void>(q->try_consume_bulk(
+                  [&](T&& v) noexcept { in_the_stalled_pop.push_back(v.id().seq); }, batch));
+            }
+          }};
       held = one.held();
       if (held && !others_progress(*q, popped, next)) report.blocked_at.push_back(step);
     }
     q->close();
-    if (in_the_stalled_pop != ~std::uint64_t{0}) popped.push_back(in_the_stalled_pop);
+    popped.insert(popped.end(), in_the_stalled_pop.begin(), in_the_stalled_pop.end());
     for (;;) {
       const auto v = q->try_pop();
       if (!v) {

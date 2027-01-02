@@ -40,6 +40,17 @@ TEST("lock_free: the default queue") {
   }
   linearizable<lock_free<wide>>("five threads", {.threads = 5, .operations = 5});
 }
+// One call in three is a bulk call of one to three elements, which the core moves as one chunk:
+// one claim, and each element still at a point of its own. A chunk larger than three, and the
+// step from one chunk to the next, are not in these histories: the checker's calls hold four
+// elements at most. tests/model/scq_batch_test.cpp and the simulator have those.
+TEST("lock_free: bulk calls in chunks, with room for a whole one and without") {
+  linearizable<lock_free<wide>>("capacity 8, four threads", {.threads = 4, .capacity = 8});
+  linearizable<lock_free<wide, policy::park>>("capacity 3 rounded to 4, park",
+                                              {.threads = 4, .capacity = 3});
+  linearizable<lock_free<tracked, policy::no_wait>>("capacity 2, five threads",
+                                                    {.threads = 5, .operations = 5});
+}
 TEST("lock_free: a queue that only parks") {
   for (const std::size_t capacity : {1U, 2U}) {
     linearizable<lock_free<tracked, policy::park, policy::contiguous>>("contiguous, park",

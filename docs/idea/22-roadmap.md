@@ -2,7 +2,7 @@
 
 Order of work. A phase is done when its exit checks pass in CI, not when the code exists.
 
-**1.0 is the freeze: the C++ source API, the meaning of each call and the C ABI ([stability.md](../stability.md)).** v0.1.0 delivers phases 1 to 6. v0.2.0 adds the sharded queue, the shard-count helper (phase 7), the SCQ core and elastic segments (phase 8). There is no v0.3 release: 1.0.0 carries what was on the way to it (every queue behind the C interface, Windows with a prebuilt C library, [benchmarks](../benchmarks.md)) and the API that it freezes (waiting batches, stop tokens). As of 2027-01.
+**1.0 is the freeze: the C++ source API, the meaning of each call and the C ABI ([stability.md](../stability.md)).** v0.1.0 delivers phases 1 to 6. v0.2.0 adds the sharded queue, the shard-count helper (phase 7), the SCQ core and elastic segments (phase 8). There is no v0.3 release: 1.0.0 carries what was on the way to it (every queue behind the C interface, Windows with a prebuilt C library, [benchmarks](../benchmarks.md)) and the API that it freezes (waiting batches, stop tokens). 1.1.0 fixes a lost wakeup of 1.0.0 and makes batches faster; its API is that of 1.0. As of 2027-01.
 
 | After 1.0 | State |
 |---|---|

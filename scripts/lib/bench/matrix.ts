@@ -36,6 +36,9 @@ function distinct(cells: readonly Cell[]): Cell[] {
   return [...new Map(cells.map((c) => [cellName(c), c])).values()];
 }
 
+/** The largest capacity that a plan asks for. The self-test checks that every queue takes it. */
+export const LARGEST_CAPACITY = 2 ** 21;
+
 /**
  * Capacities whose 16-byte slots (8 B payload, 8 B sequence) fill half of L1d, half of L2 and twice
  * the L3. A queue that pads its slots leaves each cache earlier, and that is part of its result.
@@ -43,7 +46,7 @@ function distinct(cells: readonly Cell[]): Cell[] {
 export function capacitySweep(caches: CacheSizes): number[] {
   const slots = (bytes: number) => 2 ** Math.floor(Math.log2(bytes / 16));
   const beyondL3 = 2 ** Math.ceil(Math.log2((2 * caches.l3) / 16));
-  return [64, slots(caches.l1d / 2), slots(caches.l2 / 2), Math.min(beyondL3, 2 ** 21)];
+  return [64, slots(caches.l1d / 2), slots(caches.l2 / 2), Math.min(beyondL3, LARGEST_CAPACITY)];
 }
 
 export function quickPlan(cpus: number): Plan {
@@ -58,6 +61,7 @@ export function quickPlan(cpus: number): Plan {
     cell({ ...shape(pair, pair), batch: 64 }),
     cell({ ...shape(pair, pair), payload: 64 }),
     cell({ ...shape(pair, pair), wait: 'block' }),
+    cell({ ...shape(pair, pair), wait: 'block', batch: 64 }),
     cell({ ...shape(cpus, cpus), wait: 'block' }), // twice as many threads as CPUs
     cell({ workload: 'latency', load: 0.5 }),
     cell({ workload: 'latency', load: 0.5, ...shape(pair, pair) }),
@@ -89,6 +93,7 @@ export function fullPlan(cpus: number, caches: CacheSizes): Plan {
       [shape(1, 1), middle, shape(half, half)].map((s) => cell({ ...s, wait })),
     ),
     cell({ ...shape(cpus, cpus), wait: 'block' }),
+    ...[2, 4, 8, 64].map((batch) => cell({ ...middle, wait: 'block', batch })),
     ...[0.5, 0.8].flatMap((load) =>
       [shape(1, 1), middle, shape(half, half)].map((s) =>
         cell({ workload: 'latency', load, ...s }),
@@ -104,6 +109,7 @@ export function fullPlan(cpus: number, caches: CacheSizes): Plan {
     cell({ workload: 'full-push', ...shape(half, 1) }),
     cell({ workload: 'uncontended' }),
     cell({ workload: 'uncontended', batch: 64 }),
+    cell({ workload: 'uncontended', batch: 64, wait: 'block' }),
     ...(['heap', 'lazy', 'prefault', 'huge'] as const).map((memory) =>
       cell({ workload: 'cold', memory, capacity: 2 ** 20 }),
     ),

@@ -22,8 +22,10 @@
 #include "backoff.hpp"
 #include "config.hpp"
 #include "elastic_orders.hpp"
+#include "handoff.hpp"
 #include "layout.hpp"
 #include "ring.hpp"
+#include "run.hpp"
 #include "segment_ref.hpp"
 #include "ticket.hpp"
 
@@ -31,9 +33,10 @@ namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 // What a guarded operation found. `stale`: the queue's ref has moved, nothing was touched.
 enum class found : std::uint8_t { ok, not_ready, closed, stale };
-struct batch {
-  std::size_t count;
-  found why;  // of the attempt that ended the batch; ok when count is not 0
+template <class Run>
+struct batch_of {
+  Run moved;  // how many, and the hand-off that the caller's wake must follow (run.hpp)
+  found why;  // of the attempt that ended the batch; ok when something moved
 };
 
 // `Access` is the ring's friend: it reaches the counters and the slot operations.
@@ -44,9 +47,12 @@ class guarded_ring {
   using ring_type = ring<T, Cfg>;
   using word = ticket::word;
   using link = typename backend::template atomic<ref::word>;
+  using slots = handoff<Cfg>;  // the window of a claimed slot, as the ring's own
 
  public:
   using cell = typename ring_type::cell;
+  using run = typename slots::run;
+  using batch = batch_of<run>;
 
   // Throws what the ring throws.
   guarded_ring(std::size_t capacity, const typename Cfg::allocator& a, first_lap start)
@@ -75,42 +81,36 @@ class guarded_ring {
     found result;
     if (claim_pop(at, h, current, result)) [[likely]] {
       if (result == found::ok) [[likely]]
-        Access::drain(ring_, at, guess, take);  // a claim that succeeds leaves h == guess
+        slots::drain(at, guess, take);  // a claim that succeeds leaves h == guess
       return result;
     }
     const claimed c = claim_pop_contended<std::remove_cvref_t<Guard>>(h, current);
     if (c.result != found::ok) return c.result;
     const auto again = Access::where(ring_);  // named: GCC 14 and 15 see a dangling `c` otherwise
-    Access::drain(ring_, again, c.at, take);
+    slots::drain(again, c.at, take);
     return found::ok;
   }
 
   // `build(cell&, i)`, i ascending from 0: the run of free slots at the tail, up to `max`, with
-  // one claim.
+  // one claim. The run that moved says how the caller's wake must look for waiters.
   template <class Guard, class Build>
   batch push_n(Guard&& current, std::size_t max, Build&& build) noexcept {
     const auto at = Access::where(ring_);
     max = std::min(max, at.map.capacity());
     word w = load_tail();
     for (claim_backoff<backend> pause;; pause()) {
-      if (!current()) return {0, found::stale};
-      if (ticket::is_closed(w)) return {0, found::closed};
+      if (!current()) return {{}, found::stale};
+      if (ticket::is_closed(w)) return {{}, found::closed};
       std::size_t n = 0;
       std::int64_t d = 0;
       while (n < max && (d = at.distance_to_empty(ticket::advance(w, n))) == 0) ++n;
       if (n == 0) {
-        if (d < 0) return {0, found::not_ready};
+        if (d < 0) return {{}, found::not_ready};
         w = load_tail();
         continue;
       }
       const word first = w;
-      if (claim_tail(w, n)) {
-        for (std::size_t i = 0; i < n; ++i) {
-          Access::fill(ring_, at, ticket::advance(first, i),
-                       [&](cell& c) noexcept { build(c, i); });
-        }
-        return {n, found::ok};
-      }
+      if (claim_tail(w, n)) return {slots::fill_run(at, first, n, build), found::ok};
     }
   }
 
@@ -121,22 +121,17 @@ class guarded_ring {
     max = std::min(max, at.map.capacity());
     word h = load_head();
     for (claim_backoff<backend> pause;; pause()) {
-      if (!current()) return {0, found::stale};
+      if (!current()) return {{}, found::stale};
       std::size_t n = 0;
       std::int64_t d = 0;
       while (n < max && (d = at.distance_to_full(ticket::advance(h, n))) == 0) ++n;
       if (n == 0) {
-        if (d < 0) return {0, nothing_at(h, current)};
+        if (d < 0) return {{}, nothing_at(h, current)};
         h = load_head();
         continue;
       }
       const word first = h;
-      if (claim_head(h, n)) {
-        for (std::size_t i = 0; i < n; ++i) {
-          Access::drain(ring_, at, ticket::advance(first, i), [&](T& v) noexcept { take(v, i); });
-        }
-        return {n, found::ok};
-      }
+      if (claim_head(h, n)) return {slots::drain_run(at, first, n, take), found::ok};
     }
   }
 
@@ -177,7 +172,7 @@ class guarded_ring {
     }
     const word mine = w;
     if (!claim_tail(w, 1)) return false;
-    Access::fill(ring_, at, mine, build);
+    slots::fill(at, mine, build);
     result = found::ok;
     return true;
   }

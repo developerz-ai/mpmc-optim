@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string_view>
+#include <type_traits>
 
 #include "chaos_backend.hpp"
 #include "payload.hpp"
@@ -55,6 +56,26 @@ TEST("a thread stopped at any step: policy::lock_free") {
   progress<chaotic<wide, lock_free, policy::no_wait>>("lock_free no_wait", true);
   progress<chaotic<tracked, lock_free>>("lock_free", true);
   progress<chaotic<wide, lock_free, policy::padded, policy::park>>("lock_free park", true);
+}
+
+// A bulk call is chunks of up to 16 elements, each one claim (detail/scq_chunk.hpp). Stopped at
+// any step of one, a thread keeps the slots of its chunk, here two of four, and the others go on
+// with the rest.
+TEST("a thread stopped at any step of a bulk call: policy::lock_free") {
+  using policy::lock_free;
+  const auto chunk = []<class Q>(std::type_identity<Q>, std::string_view subject) {
+    for (const bool in_push : {true, false}) {
+      const stress::stall_report r = stress::stall_everywhere<Q>(in_push, 2);
+      std::printf("     %-18.*s bulk %s of %u steps, others stop at:%s\n",
+                  static_cast<int>(subject.size()), subject.data(), in_push ? "push" : "pop ",
+                  r.steps, r.blocked_at.empty() ? " none" : " some");
+      MPMC_CHECK(r.steps != 0);
+      MPMC_CHECK(r.recovered);
+      MPMC_CHECK(r.blocked_at.empty());
+    }
+  };
+  chunk(std::type_identity<chaotic<wide, lock_free, policy::no_wait>>{}, "lock_free no_wait");
+  chunk(std::type_identity<chaotic<tracked, lock_free, policy::park>>{}, "lock_free park");
 }
 
 TEST("a stalled producer blocks consumers, not producers, until it resumes") {

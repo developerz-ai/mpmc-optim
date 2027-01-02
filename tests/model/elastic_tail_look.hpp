@@ -146,7 +146,7 @@ class segment<T, Cfg> : public segment<T, mc_test::model_config<typename Cfg::wa
     return base::push(marked(current), build);
   }
   template <class Guard, class Build>
-  batch push_n(Guard&& current, std::size_t max, Build&& build) noexcept {
+  auto push_n(Guard&& current, std::size_t max, Build&& build) noexcept {
     return base::push_n(marked(current), max, build);
   }
 };

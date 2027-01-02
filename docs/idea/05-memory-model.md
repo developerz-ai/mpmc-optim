@@ -20,6 +20,8 @@ Source of truth: [`detail/orders.hpp`](../../include/mpmc/detail/orders.hpp), on
 | `pop_observe` | acquire | `seq_cst` | reads `push_publish` (and, in `spsc_ring`, `close_publish`) | as `push_publish` | data race "two laps" / same; parking: deadlock "one consumer sleeps" / same |
 | `pop_claim` | relaxed | relaxed | RMW atomicity: one owner per ticket | | none |
 | `pop_release` | release | `seq_cst` | publishes "destroyed" to `push_observe` | as `push_observe` | data race "two laps" / same; parking: deadlock "one producer sleeps" / same |
+| `batch_publish` | not used | release | a run of `plain_run_from` slots or more in one claim (`push_n`; 8, never on AArch64, 2 under the checkers): publishes each element to `pop_observe`. No handshake store: one RMW on the waiter count follows the run ([07](07-waiting.md#after-a-run-of-slots)) | consumer reads an unbuilt element (I3) | not used; parking: data race "bulk" / not used (2027-01-01) |
+| `batch_release` | not used | release | the same for `pop_n`: publishes "destroyed" to `push_observe` | build over an element not yet destroyed | not used; parking: data race "bulk" / not used (2027-01-01) |
 | `close_publish` | release | `seq_cst` | sets the closed bit (`fetch_or`, or a store by a single producer) | `closed` not ordered after `close()`; parking: a waiter misses it | data race "close" / same; parking: deadlock "producer closes" / same |
 | `close_observe` | acquire | `seq_cst` | reads `close_publish`, so a `closed` result happens-after `close()` | same | data race "close" / "is_closed"; parking: deadlock "producer closes" / **survives** |
 | `closing_publish` | relaxed | `seq_cst` | raises the hint that a close has begun, before `close_publish`. Nothing is published through it: `closed` comes from `close_observe`, and whoever happens-after the bit happens-after the hint | parking: a consumer's recheck reads the hint down, says `empty`, and sleeps through the close | none / not used; parking: deadlock "producer closes" / not used |
@@ -31,6 +33,8 @@ Source of truth: [`detail/orders.hpp`](../../include/mpmc/detail/orders.hpp), on
 | `quiescent` | relaxed | relaxed | constructor and destructor: the caller supplies happens-before | | none |
 
 The surviving mutant is deliberate: in a parking `spsc_ring` only `is_closed()` uses `close_observe` (the recheck before a sleep reads the tail with `pop_observe`), so acquire would be enough there; relaxed is not, as the non-parking row shows. The test asserts that it survives.
+
+`batch_publish` and `batch_release` are the one place where a parking queue hands a slot over without a `seq_cst` store. Nothing of the store-load pattern is left on the slot: the recheck of a sleeper is covered by the RMW that follows the run, and that RMW's own order, `batch_look`, has its row in [07-waiting.md](07-waiting.md). Stronger than release they would buy nothing; the mutant that puts the load of a single operation after such a run is a deadlock.
 
 Four more mutants break the algorithm, not an ordering: construct-after-publish (data race "two laps"), `closed` without its edge from a push and from a `push_n` (below), and the hint of a close raised after the closed bit (assertion "is_closed, then pop"). A third test fails if a header declares a `memory_order` constant that has no mutant.
 
@@ -76,6 +80,7 @@ int main() { return consumer_may_sleep(0) && producer_must_wake(1) ? 0 : 1; }
 - Wrong fix: `acq_rel` on both sides. Still no store-load ordering. Lost wakeup, on x86 too (store buffer).
 - Cheaper correct forms: make the store an RMW (`exchange`, `fetch_add`) on x86, where any `lock`-prefixed instruction is a full barrier; or `store(relaxed)` plus `atomic_thread_fence(seq_cst)`.
 - Mixing rule: the proof needs **both** stores and **both** loads `seq_cst` (or a `seq_cst` fence between each store and load). One relaxed access voids it.
+- Another correct form, when one side's load can be an RMW on the word the other side's store is an RMW on: the two RMWs are ordered by that word, the later one reads the earlier, and release and acquire carry the rest. Shipped for bulk runs: [07-waiting.md](07-waiting.md#after-a-run-of-slots).
 
 ## Fences and TSan
 

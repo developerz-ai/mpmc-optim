@@ -179,7 +179,7 @@ template <class Cfg>
 struct room_wake<Cfg, true> {
   explicit room_wake(waiting<Cfg>& sleepers) noexcept : sleepers_(&sleepers) {}
   void operator()(room what) const noexcept {
-    if (what != Cfg::orders::silent_room) sleepers_->template wake<side::producer>(1);
+    if (what != Cfg::orders::silent_room) sleepers_->template wake_one<side::producer>();
   }
 
  private:
@@ -213,7 +213,7 @@ class segment<T, Cfg> : public segment<T, mc_test::model_config<typename Cfg::wa
     });
   }
   template <class Guard, class Build>
-  batch push_n(Guard&& current, std::size_t max, Build&& build) noexcept {
+  auto push_n(Guard&& current, std::size_t max, Build&& build) noexcept {
     if (mutation == broken::push_unguarded) return base::push_n(always, max, build);
     return base::push_n(current, max, build);
   }
@@ -231,7 +231,7 @@ class segment<T, Cfg> : public segment<T, mc_test::model_config<typename Cfg::wa
     return base::pop(current, take);
   }
   template <class Guard, class Take>
-  batch pop_n(Guard&& current, std::size_t max, Take&& take) noexcept {
+  auto pop_n(Guard&& current, std::size_t max, Take&& take) noexcept {
     if (mutation == broken::pop_unguarded) return base::pop_n(always, max, take);
     if (mutation == broken::empty_unguarded) return base::pop_n(first_only(current), max, take);
     return base::pop_n(current, max, take);

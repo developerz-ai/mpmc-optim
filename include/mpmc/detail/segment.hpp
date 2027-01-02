@@ -56,14 +56,6 @@ struct ring_access {
                                                           std::size_t n) noexcept {
     return r.claim_head(guess, n);
   }
-  MPMC_ALWAYS_INLINE static void fill(auto& r, const auto& at, ticket::word w,
-                                      auto&& build) noexcept {
-    r.fill(at, w, build);
-  }
-  MPMC_ALWAYS_INLINE static void drain(auto& r, const auto& at, ticket::word h,
-                                       auto&& take) noexcept {
-    r.drain(at, h, take);
-  }
   [[nodiscard]] MPMC_ALWAYS_INLINE static bool drained_at(const auto& r, ticket::word h) noexcept {
     return r.drained_at(h);
   }
@@ -144,8 +136,9 @@ class segment : public guarded_ring<T, Cfg, ring_access> {
     // spare_observe: pairs with tenure_publish of a later tenure.
     const word last = ticket::without_closed(ring_access::tail(ring_).load(orders::spare_observe));
     // The slot that ticket last + i will use is free when it is empty for that ticket.
-    // push_observe pairs with the pop_release of the consumer that leaves it, which its notify
-    // follows: a parked producer's recheck that still finds it held is woken by that consumer.
+    // push_observe pairs with the pop_release, or batch_release, of the consumer that leaves it,
+    // which its notify follows: a parked producer's recheck that still finds it held is woken by
+    // that consumer.
     while (from != 0 && at.distance_to_empty(ticket::advance(last, from - 1)) == 0) --from;
     return from;
   }

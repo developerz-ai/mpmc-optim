@@ -13,6 +13,9 @@
 //   held by a push      any        nobody                  the push commits: +1         commit
 //                                                          or gives it back: closed
 //   held by a push      >= 1       that push               it builds, then puts i in `used`
+//   held by a push of   any: the   that push               the same: the chunk's commit is on its
+//   several (a chunk)   count is                           first cell only (scq_chunk.hpp)
+//                       on its first
 //   in `used`           any        nobody                  that push: -1                commit_done
 //                                                          a pop takes it out of `used`
 //   held by a pop       any        that pop                it takes, destroys, puts i in `free`
@@ -34,8 +37,9 @@
 // that is closed and drained, for good.
 //
 // Lock-free means here: a thread that stops anywhere in push or pop keeps at most one index (one
-// slot of capacity, with its element if it has one), and the others go on. Not covered: the
-// callbacks, a parked thread, the wake, and `closed`, which waits for a committed push as it must.
+// slot of capacity, with its element if it has one), and the others go on. In push_n or pop_n:
+// at most scq_chunk::most of them. Not covered: the callbacks, a parked thread, the wake, and
+// `closed`, which waits for a committed push as it must.
 #pragma once
 
 #include <algorithm>
@@ -50,6 +54,8 @@
 #include "../status.hpp"
 #include "config.hpp"
 #include "layout.hpp"
+#include "run.hpp"
+#include "scq_chunk.hpp"
 #include "scq_index.hpp"
 #include "storage.hpp"
 #include "ticket.hpp"
@@ -97,6 +103,7 @@ class scq_ring {
  public:
   using cell = typename backend::template cell<T>;
   using allocator_type = typename Cfg::allocator;
+  using run = handshake_run;  // every hand-off of this core is a handshake store
 
   // See storage for what the constructor throws. Nothing is owned yet when it does.
   explicit scq_ring(std::size_t min_capacity, const allocator_type& a = {}, first_lap start = {})
@@ -163,24 +170,18 @@ class scq_ring {
     return status::ok;
   }
 
-  // `build(cell&, std::size_t i)`, i ascending from 0. One push per element: they come out in this
-  // order, but elements of other producers may sit between them. At most capacity() of them, as
-  // in ring: the caller's wake follows the batch. Returns the count; less than `max` and than
-  // the capacity means full or closed: ask is_closed().
+  // `build(cell&, std::size_t i)`, i ascending from 0. In chunks, each one claim (scq_chunk.hpp):
+  // they come out in this order, but elements of other producers may sit between them. At most
+  // capacity() of them, as in ring. Returns the run; a count less than `max` and than the
+  // capacity means full or closed: ask is_closed().
   template <class Build>
-  std::size_t push_n(std::size_t max, Build&& build) noexcept {
-    max = std::min(max, capacity());
-    std::size_t n = 0;
-    while (n < max && push([&](cell& c) noexcept { build(c, n); }) == status::ok) ++n;
-    return n;
+  run push_n(std::size_t max, Build&& build) noexcept {
+    return scq_chunk<T, Cfg>::push_n(*this, max, build);
   }
-  // `take(T&, std::size_t i)`, i ascending from 0. One pop per element, until one finds nothing.
+  // `take(T&, std::size_t i)`, i ascending from 0. Chunks, until one finds nothing.
   template <class Take>
-  std::size_t pop_n(std::size_t max, Take&& take) noexcept {
-    max = std::min(max, capacity());
-    std::size_t n = 0;
-    while (n < max && pop([&](T& v) noexcept { take(v, n); }) == status::ok) ++n;
-    return n;
+  run pop_n(std::size_t max, Take&& take) noexcept {
+    return scq_chunk<T, Cfg>::pop_n(*this, max, take);
   }
 
   // True for the call that closed the ring. Any thread may call it.
@@ -216,6 +217,7 @@ class scq_ring {
   }
 
  private:
+  friend struct scq_chunk<T, Cfg>;  // push_n and pop_n: the same cells, rings and commit
   // Written by the constructor only.
   struct fixed {
     cells_type cells;

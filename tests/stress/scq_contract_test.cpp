@@ -65,6 +65,19 @@ TEST("per element: full while a pop in flight still holds its slot") {
   MPMC_CHECK(legal(1, ts));
   MPMC_CHECK(!legal(1, ts, contract::strict));
 }
+// A bulk push is chunks, and a chunk holds its slots from its claim on (detail/scq_chunk.hpp): one
+// call in flight can hold every slot of a small ring, before any of its elements can be popped.
+TEST("per element: full while a bulk push in flight holds both slots, and not after it") {
+  MPMC_CHECK(legal(2, {{push(0, 9, {1, 2})},
+                       {pop_says(outcome::empty, 1, 2), push_says(outcome::full, 3, 4)},
+                       {pop(10, 19, {1, 2})}}));
+  MPMC_CHECK(
+      !legal(2, {{push(0, 1, {1, 2})}, {pop(2, 3, {1, 2})}, {push_says(outcome::full, 4, 5)}}));
+}
+TEST("per element: the elements of a bulk pop in flight are not there for a pop beside it") {
+  MPMC_CHECK(
+      legal(4, {{push(1, 2, {1, 2})}, {pop(0, 20, {1, 2})}, {pop_says(outcome::empty, 3, 4)}}));
+}
 TEST("per element: full while a push that will meet the close holds a slot") {
   MPMC_CHECK(legal(1, {{push_says(outcome::closed, 0, 9)},
                        {push_says(outcome::full, 1, 2)},

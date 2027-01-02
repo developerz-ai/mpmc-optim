@@ -44,8 +44,10 @@ inline constexpr std::size_t max_capacity =
 [[nodiscard]] constexpr word with_closed(word w) noexcept { return w | closed_bit; }
 [[nodiscard]] constexpr word without_closed(word tail) noexcept { return tail & ~closed_bit; }
 
+// What n tickets add to a counter word.
+[[nodiscard]] constexpr word stride(std::size_t n) noexcept { return step * word{n}; }
 [[nodiscard]] constexpr word advance(word w, std::size_t n) noexcept {
-  return w + step * word{n};  // wraps: tickets are modular
+  return w + stride(n);  // wraps: tickets are modular
 }
 [[nodiscard]] constexpr word previous(word w) noexcept { return w - step; }  // wraps as well
 

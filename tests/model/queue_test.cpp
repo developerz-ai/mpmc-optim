@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string>
 
+#include "model/late_programs.hpp"
 #include "model/queue_programs.hpp"
 #include "model/report.hpp"
 #include "model/rival_programs.hpp"
@@ -74,6 +75,16 @@ TEST("two sleepers: a wake is passed on until it finds an element") {
   prove("a timeout races the push", timeout_races_push<parking>(), with_queue_names(2));
   prove("a timeout races the push, spin_then_park", timeout_races_push<by_default>(),
         with_queue_names(2));
+}
+// Single operations, claims handed over late: what a woken thread knows of its waker's publish.
+TEST("three sleepers: a thread that is woken sees what its own waker published") {
+  sample("consumers", 400'000, woken_by_its_own_waker<parking>(), with_queue_names(4));
+  sample("producers", 400'000, woken_by_its_own_waker<parking>(true), with_queue_names(4));
+}
+TEST("a timeout next to a sleeper: the wake it took is passed on") {
+  prove("a timed pop", timeout_takes_the_wake<parking>(), with_queue_names(2));
+  prove("a timed push", timeout_takes_the_wake<parking>(true), with_queue_names(2));
+  prove("a timed pop, spin_then_park", timeout_takes_the_wake<by_default>(), with_queue_names(2));
 }
 TEST("two sleepers: close with a push in flight reaches both") {
   prove("capacity 1", close_wakes_two_consumers<parking>(), with_queue_names(1));

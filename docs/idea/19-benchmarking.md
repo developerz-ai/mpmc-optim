@@ -24,7 +24,7 @@ One cell = one value per axis. A result names its cell.
 | Payload | 8 bytes, one cache line, several lines, `unique_ptr` | Copy cost against coherence cost; non-trivial move |
 | Capacity | ring fits L1d, fits L2, exceeds L3 (computed from the machine, not hard-coded) | Slot misses dominate once the ring leaves the cache |
 | Occupancy | near empty, near full, balanced, bursty | Empty and full are the paths where producers and consumers collide on the same lines |
-| Batch | 1, 8, 64 | One contended RMW per batch ([04-api.md](04-api.md)) |
+| Batch | 1, 8, 64, polled and blocking | One contended RMW per batch ([04-api.md](04-api.md)). Polled cells run `no_wait`: what a batch saves in looking for sleepers shows in the blocking ones only |
 | Placement | SMT siblings, same L3, different L3, different socket | Line transfer cost changes by an order of magnitude across these ([13-numa-and-topology.md](13-numa-and-topology.md)) |
 | Wait policy | busy poll, spin then park | Parking adds wake latency; spinning adds power ([07-waiting.md](07-waiting.md)) |
 | Memory | prefaulted, lazy first touch; 4 KiB, huge pages | Vision goal 5 is lazy commit, so the cold cost is part of the product ([08-arenas-and-allocators.md](08-arenas-and-allocators.md)) |
@@ -225,6 +225,7 @@ Pitfalls:
 - What to do instead: keep ASLR on and use many process runs, so layout is sampled; vary link order or function alignment (`-falign-functions`, [21-build-and-toolchain.md](21-build-and-toolchain.md)) as an extra axis for any win under a few percent; confirm with a mechanism (fewer instructions, fewer misses, fewer HITMs).
 - Disabling ASLR picks one layout and measures it precisely. That is lower variance and the same bias. Use it for debugging a result, not for publishing one.
 - A change with no mechanism and a small speedup is layout noise until shown otherwise.
+- And the other way round: "the instructions are the same, so it is layout" is a claim to test. 2027-01-02: bulk calls of 64 lost 7 to 19% on three Neoverse N2 with equal hot loops. Both versions, each built in six ways (`-falign-*` at 16 and 64, without alignment, `-O2`, without the stack protector) and run in turn: the loss stayed in every alignment and was gone with the last two. It was code: an iterator kept in memory ([11-cpp23-craft.md](11-cpp23-craft.md#toolbox)).
 - Worst in the refusal loops (`full-push`, `empty-poll`): a few instructions, so one more line of the code cache per lap shows. Measured 2026-12-29: `mpmc-sharded` in `full-push` at 0.84x and 0.86x of a build with the same 84 instructions (EPYC 9V45 and Xeon 8370C, GCC 15.2). A difference of that size there needs the instruction count or the disassembly before it is called a regression.
 
 ## Statistics

@@ -116,7 +116,7 @@ auto witness_tells(seen_by how) {
     p.thread([&, how] {
       const bool closed = how == seen_by::pop      ? r.pop(take) == status::closed
                           : how == seen_by::push   ? r.push(build) == status::closed
-                          : how == seen_by::push_n ? r.push_n(1, build_n) == 0
+                          : how == seen_by::push_n ? r.push_n(1, build_n).count() == 0
                                                    : r.is_closed();
       if (closed) told.store(1, std::memory_order_release);
     });
@@ -236,7 +236,7 @@ auto sharded_closed_then_pop(std::size_t shards, told_by how) {
       producer_end<Cfg> out(h, shards - 1, 0);
       const bool closed = how == told_by::is_closed ? h.is_closed()
                           : how == told_by::push    ? out.core_.push(build) == status::closed
-                                                    : out.core_.push_n(1, build_n) == 0;
+                                                    : out.core_.push_n(1, build_n).count() == 0;
       if (!closed) return;
       consumer_end<Cfg> in(h, 0, 0);
       mc::require(in.core_.pop(take) == status::closed, "empty after the close was seen");

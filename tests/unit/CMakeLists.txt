@@ -4,7 +4,8 @@ target_link_libraries(mpmc_unit_matrix PUBLIC mpmc::mpmc mpmc_test_support PRIVA
 
 mpmc_add_test(mpmc_unit
   SOURCES matrix_test.cpp api_test.cpp queue_test.cpp bulk_test.cpp payload_test.cpp
-          capacity_test.cpp layout_test.cpp ring_test.cpp scq_ring_test.cpp failed_poll_test.cpp
+          capacity_test.cpp layout_test.cpp ring_test.cpp scq_ring_test.cpp scq_chunk_test.cpp
+          failed_poll_test.cpp
   LABELS unit)
 # Compares against a std::deque; shares its interpreter with the fuzz target.
 mpmc_add_test(mpmc_unit_model SOURCES model_test.cpp LABELS unit)
@@ -13,6 +14,7 @@ mpmc_add_test(mpmc_unit_batch_time SOURCES batch_time_test.cpp LABELS unit)
 # `stress` as well where two threads share a queue: the tsan preset runs only that label.
 mpmc_add_test(mpmc_unit_wait SOURCES wait_test.cpp deadline_test.cpp wait_bulk_test.cpp stop_test.cpp
               LABELS unit stress PROCESSORS 2)
+mpmc_add_test(mpmc_unit_bulk_iterators SOURCES bulk_iterators_test.cpp LABELS unit stress PROCESSORS 2)
 # Its own executable: it replaces the global operator new.
 mpmc_add_test(mpmc_unit_allocator SOURCES allocator_test.cpp LABELS unit)
 foreach(test IN ITEMS mpmc_unit mpmc_unit_model mpmc_unit_wait mpmc_unit_allocator)

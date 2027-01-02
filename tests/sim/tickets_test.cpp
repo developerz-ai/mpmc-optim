@@ -58,9 +58,9 @@ class fair_machine {
   }
   // Of the running thread.
   [[nodiscard]] std::uint64_t mine() const { return threads_[current_].tickets; }
-  void step(bool ticket) {
+  void step(std::uint64_t tickets) {
     if (current_ == none) return;
-    threads_[current_].tickets += ticket ? 1 : 0;
+    threads_[current_].tickets += tickets;
     for (std::uint64_t k = threads_[current_].turns; k != 0; --k) switch_to(choose());
   }
 
@@ -105,13 +105,13 @@ class fair_machine {
   mc::detail::fiber main_;
 };
 
-// The native backend, one turn per atomic step. A ticket is a fetch_add of ticket::step on a
-// counter word: the rings do no other.
+// The native backend, one turn per atomic step. Tickets are a fetch_add of a multiple of
+// ticket::step on a counter word, one for each step in it: the rings do no other.
 struct counting : mpmc::detail::native_backend {
   template <class V>
   struct atomic : mpmc::detail::native_atomic<V> {
     using base = mpmc::detail::native_atomic<V>;
-    static void turn(bool ticket = false) { fair_machine::the().step(ticket); }
+    static void turn(std::uint64_t tickets = 0) { fair_machine::the().step(tickets); }
     [[nodiscard]] V load(std::memory_order o) const noexcept { return turn(), base::load(o); }
     void store(V v, std::memory_order o) noexcept { turn(), base::store(v, o); }
     [[nodiscard]] bool compare_exchange_weak(V& e, V d, std::memory_order s,
@@ -123,14 +123,16 @@ struct counting : mpmc::detail::native_backend {
       return turn(), base::compare_exchange_strong(e, d, s, f);
     }
     V fetch_add(V v, std::memory_order o) noexcept {
-      turn(std::is_same_v<V, mpmc::detail::ticket::word> && v == mpmc::detail::ticket::step);
+      namespace ticket = mpmc::detail::ticket;
+      const bool counter = std::is_same_v<V, ticket::word> && v % ticket::step == 0;
+      turn(counter ? static_cast<std::uint64_t>(v / ticket::step) : 0);
       return base::fetch_add(v, o);
     }
     V fetch_sub(V v, std::memory_order o) noexcept { return turn(), base::fetch_sub(v, o); }
     V fetch_or(V v, std::memory_order o) noexcept { return turn(), base::fetch_or(v, o); }
     V fetch_and(V v, std::memory_order o) noexcept { return turn(), base::fetch_and(v, o); }
   };
-  static void relax() noexcept { fair_machine::the().step(false); }
+  static void relax() noexcept { fair_machine::the().step(0); }
 };
 
 struct load {
@@ -151,36 +153,48 @@ using lock_free_queue =
     mpmc::queue<std::uint64_t, mpmc::policy::lock_free, mpmc::policy::no_wait,
                 mpmc::detail::use_backend<Backend>, mpmc::detail::use_orders<Orders>>;
 
-// Every thread polls, as bench/driver/runner.hpp does: try, and on a refusal one relax.
+// Every thread polls, as bench/driver/runner.hpp does: try, and on a refusal one relax. `batch`:
+// bulk calls of that many elements, which the core moves in chunks.
 template <class Queue = lock_free_queue<counting>>
-counts count_tickets(const load& l, std::uint64_t seed, std::uint64_t per_producer = 1500) {
+counts count_tickets(const load& l, std::uint64_t seed, std::uint64_t per_producer = 1500,
+                     std::size_t batch = 1) {
   const std::uint64_t all = per_producer * l.producers;
   const auto q = std::make_unique<Queue>(l.capacity);
   fair_machine& m = fair_machine::the();
   m.reset(seed);
   std::uint64_t popped = 0;
   std::uint64_t most = 0;
+  // How many elements the call moved.
   const auto counted = [&m, &most](auto call) {
     const std::uint64_t before = m.mine();
-    const bool done = call();
+    const std::size_t moved = call();
     most = std::max(most, m.mine() - before);
-    return done;
+    return moved;
   };
   for (std::size_t p = 0; p < l.producers; ++p) {
     m.spawn(l.producer_turns, [&] {
-      for (std::uint64_t k = 0; k < per_producer; ++k) {
-        while (!counted([&] { return q->try_push(k) == mpmc::status::ok; })) counting::relax();
+      for (std::uint64_t k = 0; k < per_producer;) {
+        const std::size_t want = std::min<std::uint64_t>(batch, per_producer - k);
+        const std::size_t moved = counted([&]() -> std::size_t {
+          if (batch == 1) return q->try_push(k) == mpmc::status::ok ? 1 : 0;
+          std::array<std::uint64_t, 64> items{};
+          return q->try_push_bulk(items.begin(), want).count;
+        });
+        if (moved == 0) counting::relax();
+        k += moved;
       }
     });
   }
   for (std::size_t c = 0; c < l.consumers; ++c) {
     m.spawn(l.consumer_turns, [&] {
       while (popped != all) {
-        if (counted([&] { return q->try_pop().has_value(); })) {
-          ++popped;
-        } else {
-          counting::relax();
-        }
+        const std::size_t moved = counted([&]() -> std::size_t {
+          if (batch == 1) return q->try_pop().has_value() ? 1 : 0;
+          std::array<std::uint64_t, 64> items{};
+          return q->try_pop_bulk(items.begin(), batch).count;
+        });
+        if (moved == 0) counting::relax();
+        popped += moved;
       }
     });
   }
@@ -245,6 +259,52 @@ TEST("lock_free: producers that poll a full queue do not spend a slow consumer's
 }
 TEST("lock_free: more threads than slots keep the count") {
   MPMC_CHECK(stays_within("3 producers, 3 consumers, capacity 1", {3, 3, 1, 1, 1}, evenly(6), 6));
+}
+
+// Bulk calls: the core moves them in chunks, one fetch_add for the tickets of a chunk on each
+// ring (detail/scq_chunk.hpp). A bulk taker looks before every fetch_add and takes no more
+// tickets than lead to the end of the run of indices it saw. That is the look mode of the single
+// calls, but nothing is proved for a bulk call as a whole: its last element, when one is left,
+// is a single operation, and a single pop can be in tickets mode. One push_n(3) against one
+// pop_n(3) at capacity 4 can take 14 tickets, 2 more than 2 * takers + 2 for each element. So
+// every bound here is asserted from counts. What a chunk changes is how often a ticket is lost:
+// a producer holds the tickets of its chunk before it fills them, so a taker's ticket that comes
+// late meets one of them where a single push had none out, and a taker that lost the race for a
+// run of indices has as many tickets to lose as the run was long. Counted on this schedule,
+// 2027-01-01, single calls and batches of 8 and of 40 (three chunks): the test prints it, and
+// docs/idea/06 has the table. Asserted, not argued: what was counted and a margin, and for one
+// call no more than 10 tickets for each element it was asked for (counted: 8.4).
+TEST("lock_free: bulk calls in chunks cost more tickets than single calls, within bounds") {
+  struct row {
+    const char* what;
+    load l;
+    double per_element;
+    double per_push;
+  };
+  // As many as look mode allows single calls. Asserted: see above.
+  constexpr auto as_look = [](std::size_t takers) { return 2.0 * static_cast<double>(takers) + 2; };
+  for (const std::size_t batch : {std::size_t{1}, std::size_t{8}, std::size_t{40}}) {
+    for (const row& r :
+         {row{"1 producer, 2 consumers", {1, 2, 1, 1, 64}, as_look(2), 3},
+          row{"1 producer 8 times slower, 2 consumers", {1, 2, 8, 1, 64}, as_look(2), 3},
+          row{"1 producer 8 times slower, 6 consumers", {1, 6, 8, 1, 64}, as_look(6), 4},
+          row{"6 producers, 1 consumer 8 times slower", {6, 1, 1, 8, 64}, waiting(6), waiting(6)},
+          row{"3 producers, 3 consumers, capacity 2", {3, 3, 1, 1, 2}, evenly(6), 6},
+          row{"16 producers 8 times slower, 4 consumers", {16, 4, 8, 1, 64}, 14, 8}}) {
+      for (std::uint64_t seed = 1; seed <= 3; ++seed) {
+        const counts seen = count_tickets<>(r.l, seed, 400, batch);
+        if (seed == 1) {
+          std::printf("  batch %2zu, %-42s %5.2f per element, %.2f per push, %3llu in a call\n",
+                      batch, r.what, seen.per_element, seen.per_push,
+                      static_cast<unsigned long long>(seen.a_call));
+        }
+        MPMC_CHECK(at_most(r.what, "tickets per element", seen.per_element, r.per_element, seed));
+        MPMC_CHECK(at_most(r.what, "tickets per push", seen.per_push, r.per_push, seed));
+        MPMC_CHECK(at_most(r.what, "tickets in one call", static_cast<double>(seen.a_call),
+                           batch == 1 ? 40.0 : 10.0 * static_cast<double>(batch), seed));
+      }
+    }
+  }
 }
 
 // The two modes of an index ring, seen in what a refused pop takes (scq_index.hpp). The programs of

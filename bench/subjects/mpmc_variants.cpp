@@ -92,6 +92,7 @@ constexpr subject family[] = {
         .source = "include/mpmc",
         .contract = "bounded, FIFO, lock-free: a stalled thread costs one slot",
         .settings = "lock_free, interleaved layout; no_wait for poll, spin_then_park for block",
+        .native_batch = true,
         .takes_allocator = true,
     }),
     describe<lock_free_contiguous, poll>({
@@ -99,24 +100,29 @@ constexpr subject family[] = {
         .source = "include/mpmc",
         .contract = "bounded, FIFO, lock-free: a stalled thread costs one slot",
         .settings = "lock_free, contiguous layout, no_wait",
+        .native_batch = true,
         .takes_allocator = true,
     }),
-    describe<sharded, poll>({
+    describe<sharded, poll, block>({
         .name = "mpmc-sharded",
         .source = "include/mpmc",
         .contract = "bounded, per-producer order only, not linearizable, a stalled thread blocks "
                     "its shard",
-        .settings = "no_wait; min(producers, consumers) shards, at least 2, that hold the cell's "
-                    "capacity together; in uncontended and cold each shard holds all of it",
+        .settings =
+            "no_wait for poll, spin_then_park for block; min(producers, consumers) shards, at "
+            "least 2, that hold the cell's capacity together; in uncontended and cold each "
+            "shard holds all of it",
         .native_batch = true,
         .takes_allocator = true,
     }),
-    describe<elastic_fixed, poll>({
+    describe<elastic_fixed, poll, block>({
         .name = "mpmc-elastic-fixed",
         .source = "include/mpmc",
         .contract = "bounded by a number of segments, FIFO by ticket, a stalled thread blocks its "
                     "slot",
-        .settings = "no_wait; one segment of the cell's capacity, so it never grows",
+        .settings =
+            "no_wait for poll, spin_then_park for block; one segment of the cell's capacity, "
+            "so it never grows",
         .native_batch = true,
         .takes_allocator = true,
     }),

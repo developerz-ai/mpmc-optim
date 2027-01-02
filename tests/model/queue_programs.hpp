@@ -58,7 +58,7 @@ status blocking_pop(parts<Cfg>& q, const Limit& limit = {}) {
       [&]() noexcept {
         if (std::exchange(blind, false)) return status::empty;
         const status s = q.ring.pop([](item&) {});
-        if (s == status::ok) q.waiting.template wake<side::producer>(1);
+        if (s == status::ok) q.waiting.template wake_one<side::producer>();
         return s;
       },
       [&]() noexcept { return q.ring.pop_actionable(); });
@@ -72,7 +72,7 @@ status blocking_push(parts<Cfg>& q, const Limit& limit = {}) {
       [&]() noexcept {
         if (std::exchange(blind, false)) return status::full;
         const status s = q.ring.push([](auto& cell) { cell.construct(0, 0); });
-        if (s == status::ok) q.waiting.template wake<side::consumer>(1);
+        if (s == status::ok) q.waiting.template wake_one<side::consumer>();
         return s;
       },
       [&]() noexcept { return q.ring.push_actionable(); });
@@ -85,14 +85,27 @@ status try_push(parts<Cfg>& q, int number = 0, Look look = {}) {
     look(cell);
     cell.construct(0, number);
   });
-  if (s == status::ok) q.waiting.template wake<side::consumer>(1);
+  if (s == status::ok) q.waiting.template wake_one<side::consumer>();
   return s;
 }
 template <class Cfg, class Look = decltype(ignore)>
 status try_pop(parts<Cfg>& q, Look look = {}) {
   const status s = q.ring.pop([&](item& v) { look(v); });
-  if (s == status::ok) q.waiting.template wake<side::producer>(1);
+  if (s == status::ok) q.waiting.template wake_one<side::producer>();
   return s;
+}
+// A bulk push or pop of up to `n`, and the wake that its run asks for (detail/run.hpp).
+template <class Cfg>
+std::size_t push_some(parts<Cfg>& q, std::size_t n = 2) {
+  const auto moved = q.ring.push_n(n, [](auto& cell, std::size_t) { cell.construct(0, 0); });
+  if (moved.count() != 0) q.waiting.template wake<side::consumer>(moved);
+  return moved.count();
+}
+template <class Cfg>
+std::size_t pop_some(parts<Cfg>& q, std::size_t n = 2) {
+  const auto moved = q.ring.pop_n(n, [](item&, std::size_t) {});
+  if (moved.count() != 0) q.waiting.template wake<side::producer>(moved);
+  return moved.count();
 }
 template <class Cfg>
 void close(parts<Cfg>& q) {
@@ -245,10 +258,10 @@ auto bulk_push_wakes_two() {
     }
     p.thread(
         [&] {
-          const std::size_t n =
+          const auto moved =
               q.ring.push_n(2, [](auto& cell, std::size_t) { cell.construct(0, 0); });
-          mc::require(n == 2, "push_n");
-          q.waiting.template wake<side::consumer>(n);
+          mc::require(moved.count() == 2, "push_n");
+          q.waiting.template wake<side::consumer>(moved);
         },
         1);
   };
@@ -263,11 +276,28 @@ auto bulk_pop_wakes_two() {
     }
     p.thread(
         [&] {
-          const std::size_t n = q.ring.pop_n(2, [](item&, std::size_t) {});
-          mc::require(n == 2, "pop_n");
-          q.waiting.template wake<side::producer>(n);
+          const auto moved = q.ring.pop_n(2, [](item&, std::size_t) {});
+          mc::require(moved.count() == 2, "pop_n");
+          q.waiting.template wake<side::producer>(moved);
         },
         1);
+  };
+}
+// One sleeper against one batch, nothing staged: the handshake of a batch itself. In the two
+// programs above a sleeper was counted before the batch began, so they pass whatever its look does.
+template <class Cfg>
+auto batch_races_a_sleeper(bool push, int sleepers = 1) {
+  return [=](mc::program& p) {
+    auto& q = p.make<parts<Cfg>>(std::size_t{2});
+    if (!push) {
+      for (int i = 0; i < 2; ++i) static_cast<void>(try_push(q));
+    }
+    for (int t = 0; t < sleepers; ++t) {
+      p.thread([&, push] {
+        mc::require((push ? blocking_pop(q) : blocking_push(q)) == status::ok, "the sleeper");
+      });
+    }
+    p.thread([&, push] { mc::require((push ? push_some(q) : pop_some(q)) == 2, "the batch"); });
   };
 }
 // A wake that finds its thread leaving on a timeout must not be lost for the other sleeper.

@@ -6,7 +6,8 @@
 // The two factories return the per-thread port the authors recommend (token, handle or reference):
 //   producer: bool try_push(const T&);  void push(const T&) when W is not poll
 //   consumer: bool try_pop(T&);         void pop(T&) when W is not poll
-//   native batches, optional: std::size_t try_push_n(std::span<T>), try_pop_n(std::span<T>)
+//   native batches, optional: std::size_t try_push_n(std::span<T>), try_pop_n(std::span<T>), and when W
+//   is not poll void push_n(std::span<T>), std::size_t pop_n(std::span<T>) for one element or more
 #pragma once
 
 #include <array>
@@ -56,6 +57,12 @@ template <class C, class T>
 concept batch_consumer = requires(C& c, std::span<T> s) {
   { c.try_pop_n(s) } -> std::same_as<std::size_t>;
 };
+template <class P, class T>
+concept waiting_batch_producer = requires(P& p, std::span<T> s) { p.push_n(s); };
+template <class C, class T>
+concept waiting_batch_consumer = requires(C& c, std::span<T> s) {
+  { c.pop_n(s) } -> std::same_as<std::size_t>;
+};
 
 // One pause per failed attempt and no growing backoff: a harness backoff would hide how a queue
 // behaves under contention.
@@ -98,6 +105,9 @@ inline void push_all(P& port, std::span<T> items, std::uint64_t& failed) noexcep
       return;
     }
   }
+  if constexpr (W != wait_mode::poll && waiting_batch_producer<P, T>) {
+    if (items.size() > 1) return port.push_n(items);
+  }
   for (const T& item : items) push_one<W>(port, item, failed);
 }
 
@@ -112,6 +122,9 @@ inline std::size_t pop_some(C& port, std::span<T> items, std::uint64_t& failed) 
         relax();
       }
     }
+  }
+  if constexpr (W != wait_mode::poll && waiting_batch_consumer<C, T>) {
+    if (items.size() > 1) return port.pop_n(items);
   }
   pop_one<W>(port, items[0], failed);
   std::size_t n = 1;

@@ -12,6 +12,8 @@
 //                               word, and passes as the last argument of park and unpark. For a
 //                               backend whose sleepers are not kept elsewhere: native_backend on a
 //                               system without a wait on an address.
+//   plain_from                  from how many slots on a run is handed over plainly (handoff.hpp),
+//                               in place of the library's own threshold
 #pragma once
 
 #include <atomic>

@@ -22,16 +22,21 @@ endfunction()
 
 # The checker. What it says about the library is worth as much as these.
 mpmc_add_model_test(model_litmus SOURCES litmus_test.cpp limits_test.cpp LABELS model)
-mpmc_add_model_test(model_detection SOURCES detection_test.cpp LABELS model)
+mpmc_add_model_test(model_detection SOURCES detection_test.cpp sampling_test.cpp LABELS model)
 mpmc_add_model_test(model_differential SOURCES differential_test.cpp LABELS model TIMEOUT 300)
 
 # The library.
 mpmc_add_model_test(model_ring SOURCES ring_test.cpp LABELS model TIMEOUT 600)
 mpmc_add_model_test(model_queue SOURCES queue_test.cpp LABELS model TIMEOUT 600)
+# A run handed over plainly and its one look for waiters: bounded ring, then the public queues.
+mpmc_add_model_test(model_batch SOURCES batch_test.cpp LABELS model TIMEOUT 900)
 mpmc_add_model_test(model_stop SOURCES stop_test.cpp LABELS model TIMEOUT 600)
 mpmc_add_model_test(model_close SOURCES close_test.cpp LABELS model TIMEOUT 600)
 
-mpmc_add_model_test(model_mutation SOURCES mutation_test.cpp LABELS mutation TIMEOUT 300)
+# Random programs of late claims over every core that parks, and the mutants they must find.
+mpmc_add_model_test(model_wake_hunt SOURCES wake_hunt_test.cpp LABELS model mutation TIMEOUT 900)
+
+mpmc_add_model_test(model_mutation SOURCES mutation_test.cpp LABELS mutation TIMEOUT 600)
 target_compile_definitions(model_mutation
                            PRIVATE MPMC_INCLUDE_DIR="${PROJECT_SOURCE_DIR}/include/mpmc")
 
@@ -39,13 +44,19 @@ target_compile_definitions(model_mutation
 mpmc_add_model_test(model_sharded SOURCES sharded_test.cpp LABELS model TIMEOUT 600)
 mpmc_add_model_test(model_sharded_mutation SOURCES sharded_mutation_test.cpp LABELS mutation
                     TIMEOUT 300)
+# Bulk calls at its ends, through transfer::push_run and pop_run.
+mpmc_add_model_test(model_sharded_batch SOURCES sharded_batch_test.cpp LABELS model TIMEOUT 900)
 
 # The lock-free core (scq_ring): programs, then its mutants.
 mpmc_add_model_test(model_scq SOURCES scq_test.cpp LABELS model TIMEOUT 900)
+# Its chunks: bulk calls with one claim for several elements.
+mpmc_add_model_test(model_scq_batch SOURCES scq_batch_test.cpp LABELS model TIMEOUT 900)
 mpmc_add_model_test(model_scq_mutation SOURCES scq_mutation_test.cpp LABELS mutation TIMEOUT 900)
 
 # The elastic queue: its segment chain, then the mutants of the chain.
 mpmc_add_model_test(model_elastic SOURCES elastic_test.cpp LABELS model TIMEOUT 900)
+# Bulk calls in its segments against sleepers.
+mpmc_add_model_test(model_elastic_batch SOURCES elastic_batch_test.cpp LABELS model TIMEOUT 900)
 mpmc_add_model_test(model_elastic_reuse SOURCES elastic_reuse_test.cpp LABELS model TIMEOUT 1800)
 mpmc_add_model_test(model_elastic_mutation SOURCES elastic_mutation_test.cpp LABELS mutation
                     TIMEOUT 900)

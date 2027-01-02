@@ -263,15 +263,19 @@ Elsewhere:
 | Plain members are not seen | The atomics constructed beside them stand for them |
 | At most 8 threads, 250 events a thread | Small programs only |
 
-"Proved" means: this program, at this size, under this model. The checker is itself tested: litmus tests (`litmus_test.cpp`), seeded bugs (`detection_test.cpp`), and the search against two brute-force enumerations (`differential_test.cpp`). x86-64 and AArch64 only; skipped under TSan and RTSan (it switches stacks by hand).
+"Proved" means: this program, at this size, under this model. The checker is itself tested: litmus tests (`litmus_test.cpp`), seeded bugs (`detection_test.cpp`), replay and random sampling (`sampling_test.cpp`), and the search against two brute-force enumerations (`differential_test.cpp`). x86-64 and AArch64 only; skipped under TSan and RTSan (it switches stacks by hand).
+
+**A lost wakeup that nobody thought of has no program either.** [`wake_hunt_test.cpp`](../../tests/model/wake_hunt_test.cpp) draws programs of claims that are handed over late, sleepers, thieves, closes, deadlines and stop requests, over the ring, the elastic queue, the lock-free core and the sharded queue, and samples each. With a fixed seed it finds the wake without its mark and the leave without its acquire after 19 programs; with the seed of a gate run and the dozen programs a queue gets there, on some days. It does not find the spare that is put back untold: [07-waiting.md](07-waiting.md#no-lost-wakeup-the-proof).
 
 **A missing ordering that nobody thought of has no program and no mutant.** For one rule of the elastic queue, `full` only where room was missing, [`elastic_differential_test.cpp`](../../tests/model/elastic_differential_test.cpp) goes through small programs by itself: each runs with `seq_cst` at every operation and with the shipped orders, and what only the second refuses lacks an edge. It found three that a review had not (2026-12-29), and it goes red on the headers of v0.2.0. It says nothing about larger programs, nor about a refusal that `seq_cst` allows too.
 
-Two programs of their own:
+Programs of their own:
 
 | File | Checks |
 |---|---|
 | [`stop_test.cpp`](../../tests/model/stop_test.cpp) | A stop against a wait under `park`, `spin_then_park` and `spin`: nobody sleeps through it, no other sleeper loses a wake, no element is lost. Each step removed (interrupt, its wake-all, the epoch orders) must be caught |
+| [`batch_programs.hpp`](../../tests/model/batch_programs.hpp), with `batch_test.cpp`, `elastic_batch_test.cpp`, `sharded_batch_test.cpp` | A run handed over with plain stores and one look, against sleepers on both sides: the ring, the elastic segment, the sharded ends. `woken_by_an_older_bump` and its mirror have six threads: sampled, never exhausted |
+| [`scq_batch_test.cpp`](../../tests/model/scq_batch_test.cpp) | The chunks of the lock-free core: order, close in the middle, a refused chunk, `take_all` alone. The larger ones are sampled |
 | [`elastic_tenure.hpp`](../../tests/model/elastic_tenure.hpp) | A thread holding the ref of an earlier tenure of a segment claims only in that tenure, up to the claim. Used by `elastic_reuse_test.cpp` and the elastic mutants. Not covered: what a late producer does to grow afterwards |
 
 External checkers, as a second opinion (none run here):

@@ -38,7 +38,9 @@
 #include "../status.hpp"
 #include "backoff.hpp"
 #include "config.hpp"
+#include "handoff.hpp"
 #include "layout.hpp"
+#include "run.hpp"
 #include "storage.hpp"
 #include "ticket.hpp"
 
@@ -54,11 +56,13 @@ class ring {
   using storage_type = storage<slot_type, typename Cfg::capacity, typename Cfg::allocator>;
   using map_type = index_map<typename Cfg::layout, typename Cfg::capacity, sizeof(slot_type)>;
   using geometry = slot_view<slot_type, map_type, orders>;
+  using slots = handoff<Cfg>;  // the window of a claimed slot: fill and drain
   static constexpr bool is_dynamic = std::same_as<typename Cfg::capacity, policy::dynamic_capacity>;
 
  public:
   using cell = typename backend::template cell<T>;
   using allocator_type = typename Cfg::allocator;
+  using run = typename slots::run;  // of push_n and pop_n: run.hpp
 
   // See storage for what the constructor throws. Nothing is owned yet when it does.
   explicit ring(std::size_t min_capacity, const allocator_type& a = {}, first_lap start = {})
@@ -107,48 +111,44 @@ class ring {
     word h = guess;
     status result;
     if (claim_pop(at, h, result)) [[likely]] {
-      if (result == status::ok) drain(at, guess, take);  // a claim that succeeds leaves h == guess
+      if (result == status::ok) slots::drain(at, guess, take);  // a won claim leaves h == guess
       return result;
     }
     const claimed c = claim_pop_contended(h);
-    if (c.result == status::ok) drain(where(), c.at, take);
+    if (c.result == status::ok) slots::drain(where(), c.at, take);
     return c.result;
   }
 
   // `build(cell&, std::size_t i)`, i ascending from 0. Claims the run of free slots at the tail, up
-  // to `max`, with one claim, and never claims past a slot it has not seen free. Returns the count.
-  // 0 means full or closed: is_closed() tells which. Closed, it carries the edge from close().
+  // to `max`, with one claim, and never claims past a slot it has not seen free. Returns the run:
+  // its count, and the hand-off that the caller's wake must follow (run.hpp). A count of 0 means
+  // full or closed: is_closed() tells which. Closed, it carries the edge from close().
   template <class Build>
-  std::size_t push_n(std::size_t max, Build&& build) noexcept {
-    if (max == 0) return 0;
+  run push_n(std::size_t max, Build&& build) noexcept {
+    if (max == 0) return {};
     const geometry at = where();
     max = std::min(max, at.map.capacity());
     word w = load_tail();
     for (claim_backoff<backend> pause;;) {
-      if (saw_closed(w)) return 0;
+      if (saw_closed(w)) return {};
       std::size_t n = 0;
       std::int64_t d = 0;
       while (n < max && (d = at.distance_to_empty(ticket::advance(w, n))) == 0) ++n;
       if (n == 0) {
-        if (d < 0) return 0;
+        if (d < 0) return {};
         w = load_tail();
         continue;
       }
       const word first = w;
-      if (claim_tail(w, n)) {
-        for (std::size_t i = 0; i < n; ++i) {
-          fill(at, ticket::advance(first, i), [&](cell& c) noexcept { build(c, i); });
-        }
-        return n;
-      }
+      if (claim_tail(w, n)) return slots::fill_run(at, first, n, build);
       pause();
     }
   }
 
   // `take(T&, std::size_t i)`, i ascending from 0. The mirror of push_n: 0 means nothing ready.
   template <class Take>
-  std::size_t pop_n(std::size_t max, Take&& take) noexcept {
-    if (max == 0) return 0;
+  run pop_n(std::size_t max, Take&& take) noexcept {
+    if (max == 0) return {};
     const geometry at = where();
     max = std::min(max, at.map.capacity());
     word h = load_head();
@@ -157,17 +157,12 @@ class ring {
       std::int64_t d = 0;
       while (n < max && (d = at.distance_to_full(ticket::advance(h, n))) == 0) ++n;
       if (n == 0) {
-        if (d < 0) return 0;
+        if (d < 0) return {};
         h = load_head();
         continue;
       }
       const word first = h;
-      if (claim_head(h, n)) {
-        for (std::size_t i = 0; i < n; ++i) {
-          drain(at, ticket::advance(first, i), [&](T& v) noexcept { take(v, i); });
-        }
-        return n;
-      }
+      if (claim_head(h, n)) return slots::drain_run(at, first, n, take);
       pause();
     }
   }
@@ -197,8 +192,9 @@ class ring {
   // For wake chaining: false only when a push (pop) started now would report full (empty). It may
   // be true when that operation would still fail: when the guess went stale under it another
   // thread just moved the counter, and the answer errs towards a spare wake, never a lost one.
-  // The loads are the ones push and pop make, so in a parking ring they sit in the same seq_cst
-  // order as the publish that the caller's own wake came from.
+  // The loads are the ones push and pop make: in the total order of the seq_cst publishes, and,
+  // as the caller has left the waiter count, after everything that a waker or a plain run published
+  // before its look (eventcount.hpp: leave). Not because it was woken: that orders nothing.
   [[nodiscard]] bool push_actionable() const noexcept {
     const word w = load_tail();
     return ticket::is_closed(w) || where().distance_to_empty(w) >= 0;
@@ -304,7 +300,7 @@ class ring {
     const std::int64_t d = at.distance_to_empty(guess);
     if (d == 0) [[likely]] {
       if (!claim_tail(w, 1)) return false;
-      fill(at, guess, build);  // a claim that succeeds leaves w == guess
+      slots::fill(at, guess, build);  // a claim that succeeds leaves w == guess
       result = status::ok;
       return true;
     }
@@ -323,14 +319,6 @@ class ring {
       pause();
       if (push_once(at, w, build, result)) return result;
     }
-  }
-  // The claimed slot's window: build, then publish.
-  template <class Build>
-  MPMC_ALWAYS_INLINE void fill(const geometry& at, word w, Build&& build) noexcept {
-    slot_type& s = at.slot(w);
-    build(s.value);
-    // push_publish: pairs with pop_observe, hands the built element to the consumer.
-    s.seq.store(ticket::seq_full(w, at.lap_mask()), orders::push_publish);
   }
 
   // Pop splits the claim from the transfer instead: its callback writes into the caller's result,
@@ -362,15 +350,6 @@ class ring {
       pause();
       if (claim_pop(at, h, result)) return {h, result};
     }
-  }
-  // The claimed slot's window: take, destroy, then release.
-  template <class Take>
-  MPMC_ALWAYS_INLINE void drain(const geometry& at, word h, Take&& take) noexcept {
-    slot_type& s = at.slot(h);
-    take(s.value.get());
-    s.value.destroy();
-    // pop_release: pairs with push_observe, hands the dead slot to the next lap's producer.
-    s.seq.store(ticket::seq_released(h, at.lap_mask()), orders::pop_release);
   }
 
   // False: the closed bit was not set yet, so a pop that found nothing may say `empty`.

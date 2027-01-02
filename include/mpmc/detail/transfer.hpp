@@ -9,6 +9,7 @@
 
 #include "../status.hpp"
 #include "config.hpp"
+#include "run.hpp"
 #include "side.hpp"
 #include "waiting.hpp"
 
@@ -29,7 +30,7 @@ struct transfer {
         limit, tally,
         [&]() noexcept {
           const status pushed = q.core_.push(build);
-          if (pushed == status::ok) q.waiting_.template wake<side::consumer>(1);
+          if (pushed == status::ok) q.waiting_.template wake_one<side::consumer>();
           return pushed;
         },
         [&q]() noexcept { return q.core_.push_actionable(); });
@@ -56,7 +57,7 @@ struct transfer {
           pop_result<T> r(std::unexpect, status::empty);
           const status s = q.core_.pop([&](T& v) noexcept { r.emplace(std::move(v)); });
           if (s == status::ok) {
-            q.waiting_.template wake<side::producer>(1);
+            q.waiting_.template wake_one<side::producer>();
           } else if (s == status::closed) {
             r = std::unexpected(status::closed);
           }
@@ -77,7 +78,7 @@ struct transfer {
     [[maybe_unused]] const auto scope = q.checks_.enter(side::consumer);
     const status s = q.core_.pop([&](T& v) noexcept { f(std::move(v)); });
     if (s == status::ok) {
-      q.waiting_.template wake<side::producer>(1);
+      q.waiting_.template wake_one<side::producer>();
       tally.popped(1);
     } else {
       tally.refused(s);
@@ -85,31 +86,33 @@ struct transfer {
     return s;
   }
 
-  // One claim for a run of elements. Nothing moved: a single push says why, or fits after all. Its
-  // loads are what the recheck before a sleep needs. `build(cell&, i)`, i ascending from 0.
+  // One claim for a run of elements, and its wake: this and pop_run are the two places where a run
+  // of a core meets the waiting layer, and the run names the look that its hand-off needs (run.hpp).
+  // Nothing moved: a single push says why, or fits after all. Its loads are what the recheck before
+  // a sleep needs. `build(cell&, i)`, i ascending from 0.
   template <class Q, class Build>
   static bulk_result push_run(Q& q, std::size_t max, Build&& build) noexcept {
-    std::size_t n = q.core_.push_n(max, build);
-    if (n == 0) {
-      const status s = q.core_.push([&](auto& cell) noexcept { build(cell, std::size_t{0}); });
-      if (s != status::ok) return {0, s};
-      n = 1;
+    const auto moved = q.core_.push_n(max, build);
+    if (moved.count() != 0) {
+      q.waiting_.template wake<side::consumer>(moved);
+      return {moved.count(), status::ok};
     }
-    q.waiting_.template wake<side::consumer>(n);
-    return {n, status::ok};
+    const status s = q.core_.push([&](auto& cell) noexcept { build(cell, std::size_t{0}); });
+    if (s == status::ok) q.waiting_.template wake_one<side::consumer>();
+    return {s == status::ok ? std::size_t{1} : 0, s};
   }
-  // The mirror. `take(T&)`, oldest first.
+  // The mirror. `take(T&, i)`, oldest first, i ascending from 0.
   template <class Q, class Take>
   static bulk_result pop_run(Q& q, std::size_t max, Take&& take) noexcept {
     using T = typename Q::value_type;
-    std::size_t n = q.core_.pop_n(max, [&](T& v, std::size_t) noexcept { take(v); });
-    if (n == 0) {
-      const status s = q.core_.pop([&](T& v) noexcept { take(v); });
-      if (s != status::ok) return {0, s};
-      n = 1;
+    const auto moved = q.core_.pop_n(max, take);
+    if (moved.count() != 0) {
+      q.waiting_.template wake<side::producer>(moved);
+      return {moved.count(), status::ok};
     }
-    q.waiting_.template wake<side::producer>(n);
-    return {n, status::ok};
+    const status s = q.core_.pop([&](T& v) noexcept { take(v, std::size_t{0}); });
+    if (s == status::ok) q.waiting_.template wake_one<side::producer>();
+    return {s == status::ok ? std::size_t{1} : 0, s};
   }
 
   template <class Q, class Tally, class Build>

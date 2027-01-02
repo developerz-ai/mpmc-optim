@@ -30,7 +30,9 @@
 // policy::lock_free the look of scq_index.hpp). That is the store-load pair of eventcount.hpp once
 // per shard, with the announce in common. A scan that answers `empty` has seen in each shard a
 // slot that was not published, after the announce; the publish of that slot comes later in the
-// seq_cst order, and its look finds the waiter. The scan need not be atomic, but it must be
+// seq_cst order, and its look finds the waiter. A bulk push publishes a run with release stores
+// and looks with an RMW on the count (eventcount.hpp): the announce happens-after it, and the
+// scan sees the run, or the RMW counts the waiter. The scan need not be atomic, but it must be
 // complete: a recheck that skips a shard loses that shard's wake. Producers: shard j with its own
 // eventcount is the queue's producer half, unchanged.
 #pragma once

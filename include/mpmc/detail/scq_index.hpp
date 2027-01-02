@@ -29,6 +29,16 @@
 //
 // `empty` is exact, `full` does not exist: the caller never puts more than C indices in.
 //
+// Several tickets at once (put_all, take_all; the chunks of scq_chunk.hpp). One fetch_add hands a
+// thread n <= C tickets in a row, which are n entries. Each is still a turn of its own, taken in
+// ticket order by the steps of the table and no others, so the thread is n single operations
+// that got their tickets early: what the table allows a slow thread, it allows this one.
+//   A producer puts its indices in order: one whose ticket is spent goes to the next ticket in
+//   hand, and only for what is left when they are used up does it take more.
+//   A consumer takes tickets only after a look, as many as lead from the head to the end of the
+//   run of indices it saw, and never more than it has room for: any ticket may find an index.
+//   It neither reads nor writes the mode: it always looks.
+//
 // Where this differs from the paper: its "threshold", a count of failed consumer tickets, is
 // proof of `empty` there, under the assumption of at most C threads, and lets every consumer of an
 // empty ring take 3C - 1 tickets after each put. Here any number of threads take, tickets can be
@@ -88,6 +98,12 @@ struct scq_index {
     return v.tail->fetch_add(ticket::step, orders::ticket_take);
   }
 
+  // n turns at the tail in a row, by one ticket_take: the first word, with the closed bit as it
+  // was before. n is at most the capacity, so no two of them name one entry.
+  MPMC_ALWAYS_INLINE static word next_tickets(const view& v, std::size_t n) noexcept {
+    return v.tail->fetch_add(ticket::stride(n), orders::ticket_take);
+  }
+
   // One try to put `index` in with ticket word `w`. False: the ticket is spent, take another.
   MPMC_ALWAYS_INLINE static bool put_at(const view& v, word w, std::size_t index) noexcept {
     counter& e = v.entry(w);
@@ -109,6 +125,48 @@ struct scq_index {
   // Never refuses: the caller holds `index`, so fewer than C are inside.
   static void put(const view& v, std::size_t index) noexcept {
     while (!put_at(v, ticket::without_closed(next_ticket(v)), index)) {
+    }
+  }
+
+  // put for the n indices of `indices`, in that order, starting with the n tickets from `first`
+  // on, which the caller took with next_tickets. Never refuses, as put.
+  static void put_all(const view& v, word first, const std::size_t* indices,
+                      std::size_t n) noexcept {
+    std::size_t done = 0;
+    for (std::size_t tickets = n;;) {
+      // Each ticket is tried once, in order. At most `tickets` of them succeed: done <= n.
+      for (std::size_t k = 0; k < tickets; ++k) {
+        if (put_at(v, ticket::advance(first, k), indices[done])) ++done;
+      }
+      if (done == n) return;
+      tickets = n - done;
+      first = ticket::without_closed(next_tickets(v, tickets));
+    }
+  }
+
+  // Up to `max` of the oldest indices into `out`, oldest first; max is at most the capacity.
+  // Returns how many: 0 only when the ring was empty at some instant of this call, by the look.
+  // Lock-free as take_after_look: every ticket follows a sighting, and one look is worth no more
+  // tickets than bring the head past the indices it saw.
+  static std::size_t take_all(const view& v, std::size_t* out, std::size_t max) noexcept {
+    for (;;) {
+      const std::size_t tickets = sighted_run(v, max);
+      if (tickets == 0) return 0;
+      // ticket_take: each ticket word goes to one consumer.
+      const word first = v.head->fetch_add(ticket::stride(tickets), orders::ticket_take);
+      std::size_t n = 0;
+      for (std::size_t k = 0; k < tickets; ++k) {
+        out[n] = redeem(v, ticket::advance(first, k));
+        n += out[n] != scq::no_index ? 1 : 0;
+      }
+      if (n != tickets) {
+        // tail_check: against the producer's ticket_take. Not a proof of `empty` here: only
+        // whether these tickets ran ahead of the tail, which is then moved up as in take_tickets.
+        const word last = ticket::advance(first, tickets - 1);
+        const word tail = v.tail->load(orders::tail_check);
+        if (scq::caught_up(tail, last)) catch_up(v, tail, ticket::advance(last, 1));
+      }
+      if (n != 0) return n;
     }
   }
 
@@ -161,6 +219,56 @@ struct scq_index {
       // been seen. The head only moves forward, so equal means unmoved.
       if (v.head->load(orders::look_head) == h) return {0, false};
       backend::relax();
+    }
+  }
+  // The look of take_all, and the same proof: the tickets that lead from the head to the end of
+  // the first run of indices, at most `max` of them. 0: the ring was empty at some instant of
+  // this call. Apart from sighted() so that the single operations keep their code.
+  [[nodiscard]] static std::size_t sighted_run(const view& v, std::size_t max) noexcept {
+    for (;;) {
+      const word h = v.head->load(orders::look_head);
+      const word t = v.tail->load(orders::look_tail);
+      const std::int64_t handed_out = ticket::pending(t, h);
+      if (handed_out <= 0) return 0;
+      const auto n = static_cast<std::size_t>(
+          std::min<std::int64_t>(handed_out, static_cast<std::int64_t>(2 * v.capacity())));
+      for (std::size_t k = 0; k < n; ++k) {
+        if (!holds(v, ticket::advance(h, k))) continue;
+        std::size_t run = 1;
+        while (k + run < max && k + run < n && holds(v, ticket::advance(h, k + run))) ++run;
+        // Any of these tickets may find an index, also where the look saw none: never more of
+        // them than the caller has room for.
+        return std::min(k + run, max);
+      }
+      if (v.head->load(orders::look_head) == h) return 0;
+      backend::relax();
+    }
+  }
+
+  // The turn of head ticket `h`, which the caller holds: the index that came out of its entry, or
+  // scq::no_index: the ticket is spent, and the entry is closed to the producer of `h`.
+  // The steps of take_tickets, which keeps its own copy: through this function it costs a single
+  // pop three instructions more (GCC 16, -O2).
+  MPMC_ALWAYS_INLINE static std::size_t redeem(const view& v, word h) noexcept {
+    counter& e = v.entry(h);
+    // entry_observe: pairs with the producer's entry_publish.
+    word seen = e.load(orders::entry_observe);
+    for (;;) {
+      const std::int64_t age = scq::age(seen, h, v.mask);
+      if (age == 0) {
+        // Published by the producer of `h`: nobody else writes the lap or the field of this
+        // word now. entry_consume: pairs with the next lap's entry_observe.
+        e.fetch_and(scq::vacating(v.mask), orders::entry_consume);
+        return scq::held_index(seen, v.mask);
+      }
+      if (age > 0) return scq::no_index;
+      const bool vacant = scq::is_vacant(seen, v.mask);
+      if (!vacant && scq::is_unsafe(seen, v.mask)) return scq::no_index;  // an earlier passer's
+      const word spent = vacant ? scq::skipped(seen, h, v.mask) : scq::marked_unsafe(seen, v.mask);
+      // entry_skip: closes the entry to the producer of `h`. entry_retry: the next observe.
+      if (e.compare_exchange_weak(seen, spent, orders::entry_skip, orders::entry_retry)) {
+        return scq::no_index;
+      }
     }
   }
 

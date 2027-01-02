@@ -51,6 +51,7 @@
 #include "config.hpp"
 #include "elastic_orders.hpp"
 #include "layout.hpp"
+#include "run.hpp"
 #include "segment.hpp"
 #include "segment_pool.hpp"
 #include "segment_ref.hpp"
@@ -63,7 +64,7 @@ namespace mpmc::inline MPMC_ABI_TAG::detail {
 // What gave a producer room, other than a pop.
 enum class room : std::uint8_t {
   linked,    // a segment was linked: the tail has free slots
-  returned,  // a spare that was taken went back on the stack: unused, or set aside and now ready
+  returned,  // a spare that was taken went back on the stack: unused, or set aside, not ready
   retired,   // a segment left the chain and is a spare
   reserved,  // spares were allocated
 };
@@ -78,7 +79,7 @@ template <class Cfg>
 struct room_wake<Cfg, true> {
   explicit room_wake(waiting<Cfg>& sleepers) noexcept : sleepers_(&sleepers) {}
   // One producer: if there is room for more, it passes the wake on (waiting.hpp).
-  void operator()(room) const noexcept { sleepers_->template wake<side::producer>(1); }
+  void operator()(room) const noexcept { sleepers_->template wake_one<side::producer>(); }
 
  private:
   waiting<Cfg>* sleepers_;
@@ -99,6 +100,8 @@ class chain {
  public:
   using cell = typename segment_type::cell;
   using allocator_type = typename Cfg::allocator;
+  using run = typename segment_type::run;
+  using batch = typename segment_type::batch;
 
   // See segment_pool for what the constructor throws. `sleepers` must outlive the chain.
   chain(waiting<Cfg>& sleepers, std::size_t segment_capacity, std::size_t max_segments,
@@ -139,27 +142,27 @@ class chain {
 
   // `build(cell&, i)`, i ascending from 0. One claim, as the ring's: the run of free slots at
   // the tail of the tail segment, up to `max`, so that no other producer's element lands
-  // inside. Returns the count. Less than `max`: full, closed (ask is_closed()), or the end of
-  // the segment, and then the next call goes on in the next one.
+  // inside. Returns the run, as the ring's. Less than `max`: full, closed (ask is_closed()), or
+  // the end of the segment, and then the next call goes on in the next one.
   template <class Build>
-  std::size_t push_n(std::size_t max, Build&& build) noexcept {
-    if (max == 0) return 0;
+  run push_n(std::size_t max, Build&& build) noexcept {
+    if (max == 0) return {};
     for (;;) {
       const ref::word r = tail_.value.load(orders::chain_load);
       segment_type& s = pool().at(r);
       const batch b = s.push_n(still(tail_.value, r), max, build);
-      if (b.count != 0 || shift_tail(r, s, b.why) != status::ok) return b.count;
+      if (b.moved.count() != 0 || shift_tail(r, s, b.why) != status::ok) return b.moved;
     }
   }
   // `take(T&, i)`, i ascending from 0, oldest first: one claim in the head segment.
   template <class Take>
-  std::size_t pop_n(std::size_t max, Take&& take) noexcept {
-    if (max == 0) return 0;
+  run pop_n(std::size_t max, Take&& take) noexcept {
+    if (max == 0) return {};
     for (;;) {
       const ref::word r = head_.value.load(orders::chain_load);
       segment_type& s = pool().at(r);
       const batch b = s.pop_n(still(head_.value, r), max, take);
-      if (b.count != 0 || shift_head(r, s, b.why) != status::ok) return b.count;
+      if (b.moved.count() != 0 || shift_head(r, s, b.why) != status::ok) return b.moved;
     }
   }
 

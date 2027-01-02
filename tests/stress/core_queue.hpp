@@ -40,14 +40,15 @@ class core_queue {
   [[nodiscard]] std::size_t try_push_bulk(std::span<T> items) noexcept
     requires requires(Core& c) { c.push_n(items.size(), [](auto&, std::size_t) noexcept {}); }
   {
-    return core_.push_n(items.size(), [&](auto& cell, std::size_t i) noexcept {
-      cell.construct(std::move(items[i]));
-    });
+    return core_
+        .push_n(items.size(),
+                [&](auto& cell, std::size_t i) noexcept { cell.construct(std::move(items[i])); })
+        .count();
   }
   template <class F>
     requires requires(Core& c) { c.pop_n(1, [](T&, std::size_t) noexcept {}); }
   [[nodiscard]] std::size_t try_consume_bulk(F&& f, std::size_t max) noexcept {
-    return core_.pop_n(max, [&](T& v, std::size_t) noexcept { f(std::move(v)); });
+    return core_.pop_n(max, [&](T& v, std::size_t) noexcept { f(std::move(v)); }).count();
   }
 
   void close() noexcept { core_.close(); }

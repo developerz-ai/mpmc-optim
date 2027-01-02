@@ -9,7 +9,7 @@
 | You need | Use | Order | The price |
 |---|---|---|---|
 | A bounded queue. Start here | `mpmc::queue<T>` | FIFO | A thread suspended mid-operation can hold up the others |
-| A suspended thread must not stop the rest | `mpmc::queue<T, mpmc::policy::lock_free>` | FIFO | 6 + 4 shared atomic read-modify-writes per push + pop, against 1 + 1: far slower than `queue` where [measured](docs/benchmarks.md#every-queue) |
+| A suspended thread must not stop the rest | `mpmc::queue<T, mpmc::policy::lock_free>` | FIFO | 6 + 4 shared atomic read-modify-writes per push + pop, against 1 + 1, shared by up to 16 elements in a batch: far slower than `queue` where [measured](docs/benchmarks.md#every-queue) |
 | Room for bursts without reserving it up front | `mpmc::elastic_queue<T>` | FIFO | Growing allocates; no segment is freed before the queue is destroyed; slower than `queue` one element at a time where [measured](docs/benchmarks.md#every-queue) |
 | Less contention on one head and tail | `mpmc::sharded_queue<T>` | Per producer handle only | `full` is per shard; with one shard it is pointless |
 
@@ -141,12 +141,12 @@ With Visual C++ the last line is `cl /std:c++latest /EHsc /Iinclude main.cpp`.
 ```cmake
 include(FetchContent)
 FetchContent_Declare(mpmc
-  URL https://github.com/developerz-ai/mpmc-optim/releases/download/v1.0.0/mpmc-1.0.0.tar.gz)
+  URL https://github.com/developerz-ai/mpmc-optim/releases/download/v1.1.0/mpmc-1.1.0.tar.gz)
 FetchContent_MakeAvailable(mpmc)
 target_link_libraries(app PRIVATE mpmc::mpmc)
 ```
 
-With [CPM](https://github.com/cpm-cmake/CPM.cmake) the first four lines are `CPMAddPackage("gh:developerz-ai/mpmc-optim@1.0.0")`. `cmake -B build && sudo cmake --install build` in the source tree installs it. Then `find_package(mpmc CONFIG REQUIRED)` works, and for pkg-config and Meson `mpmc`, or `mpmc-c` for a C program.
+With [CPM](https://github.com/cpm-cmake/CPM.cmake) the first four lines are `CPMAddPackage("gh:developerz-ai/mpmc-optim@1.1.0")`. `cmake -B build && sudo cmake --install build` in the source tree installs it. Then `find_package(mpmc CONFIG REQUIRED)` works, and for pkg-config and Meson `mpmc`, or `mpmc-c` for a C program.
 
 **vcpkg**, then `find_package(mpmc CONFIG REQUIRED)`
 

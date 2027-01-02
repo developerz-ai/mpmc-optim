@@ -12,9 +12,11 @@
 #if defined(_MSC_VER) && !defined(__clang__)
 #define MPMC_ALWAYS_INLINE [[msvc::forceinline]]
 #define MPMC_COLD __declspec(noinline)
+#define MPMC_NOINLINE __declspec(noinline)
 #else
 #define MPMC_ALWAYS_INLINE [[gnu::always_inline]]
 #define MPMC_COLD [[gnu::cold, gnu::noinline]]
+#define MPMC_NOINLINE [[gnu::noinline]]  // hot, and in the way of something hotter
 #endif
 
 #if defined(_MSC_VER)
@@ -42,6 +44,14 @@ inline constexpr std::size_t destructive_size = 64;
 #endif
 
 namespace detail {
+
+// Whether a seq_cst store is the instruction of a release store (AArch64: stlr). A store-load
+// handshake then costs the store nothing, and handoff.hpp has no cheaper hand-off to offer.
+#if defined(__aarch64__) || defined(_M_ARM64)
+inline constexpr bool seq_cst_store_is_release = true;
+#else
+inline constexpr bool seq_cst_store_is_release = false;
+#endif
 
 // Upper bound for a group that should share one line.
 inline constexpr std::size_t constructive_size = 64;

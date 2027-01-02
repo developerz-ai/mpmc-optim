@@ -112,9 +112,9 @@ auto pop_steals_the_first_of_two() {
 }
 template <class Cfg>
 std::size_t push_up_to(parts<Cfg>& q, std::size_t n) {
-  n = q.ring.push_n(n, [](auto& cell, std::size_t) { cell.construct(0, 0); });
-  if (n != 0) q.waiting.template wake<side::consumer>(n);
-  return n;
+  const auto moved = q.ring.push_n(n, [](auto& cell, std::size_t) { cell.construct(0, 0); });
+  if (moved.count() != 0) q.waiting.template wake<side::consumer>(moved);
+  return moved.count();
 }
 // A bulk push wakes the sleepers and a bulk pop races them for both elements.
 template <class Cfg>
@@ -127,9 +127,10 @@ auto bulk_pop_steals(int sleepers) {
     p.thread([&] { mc::require(push_up_to(q, 2) == 2, "push two"); }, sleepers);
     p.thread(
         [&] {
-          const std::size_t n = q.ring.pop_n(2, [](item&, std::size_t) {});
+          const auto moved = q.ring.pop_n(2, [](item&, std::size_t) {});
+          const std::size_t n = moved.count();
           if (n == 0) return;
-          q.waiting.template wake<side::producer>(n);
+          q.waiting.template wake<side::producer>(moved);
           // `full` for a while is right: a sleeper may have claimed its element and not let go.
           for (std::size_t left = n; left != 0; mc::backend::relax()) left -= push_up_to(q, left);
         },

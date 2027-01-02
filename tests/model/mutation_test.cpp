@@ -13,6 +13,7 @@
 #include <string_view>
 #include <utility>
 
+#include "model/batch_programs.hpp"
 #include "model/checker/checker.hpp"
 #include "model/mutants.hpp"
 #include "model/queue_programs.hpp"
@@ -40,6 +41,14 @@ class hunt {
     caught_by_ = std::string(mc::to_string(r.why)) + " in \"" + program + "\"";
     // Anything else is a broken harness, not a caught mutant.
     MPMC_CHECK(r.why != mc::failure::misuse && r.why != mc::failure::nondeterministic);
+  }
+  // For a program too large to visit in full: `runs` random executions.
+  template <class Body>
+  void sampled(const char* program, std::uint64_t runs, const Body& body) {
+    if (caught()) return;
+    const mc::result r = mc::sample(mpmc_test::seed(), runs, body);
+    executions_ += r.executions;
+    if (!r.ok()) caught_by_ = std::string(mc::to_string(r.why)) + " in \"" + program + "\"";
   }
   [[nodiscard]] bool caught() const { return !caught_by_.empty(); }
   // For a mutant: false, and a failed test, when it survived.
@@ -82,9 +91,12 @@ void run_waiting_programs(hunt& h) {
   h.with("one consumer sleeps", one_consumer_sleeps<Cfg>(1, 1));
   h.with("one producer sleeps", one_producer_sleeps<Cfg>());
   h.with("producer closes", producer_closes<Cfg>());
+  h.with("a batch of pushes races a sleeper", batch_races_a_sleeper<Cfg>(true));
+  h.with("a batch of pops races a sleeper", batch_races_a_sleeper<Cfg>(false));
   if constexpr (!Cfg::single_producer) {
     h.with("close wakes a producer", close_wakes_producers<Cfg>(1));
     h.with("close with a push in flight", close_with_push_in_flight<Cfg>());
+    h.sampled("woken by an older bump", 40'000, woken_by_an_older_bump<Cfg>());
   }
 }
 template <class Cfg>
@@ -108,6 +120,11 @@ void weaken_each_ring_order() {
     if (sizeof...(Roles) != 0 &&
         (member == ring_member::tail_guess || member == ring_member::closing_publish ||
          member == ring_member::closing_observe)) {
+      return;
+    }
+    // The plain hand-off of a run is the ring's, and only where it parks (detail/handoff.hpp).
+    if ((!parks || sizeof...(Roles) != 0) &&
+        (member == ring_member::batch_publish || member == ring_member::batch_release)) {
       return;
     }
     if constexpr (mutant::template changes_something<parks>) {
@@ -166,14 +183,39 @@ TEST("eventcount: each ordering, one step weaker") {
   const auto one = []<std::size_t I>(std::integral_constant<std::size_t, I>) {
     constexpr auto member = static_cast<eventcount_member>(I);
     if constexpr (weakened_eventcount<member>::changes_something) {
+      using broken = broken_eventcount<weakened_epoch<member>::template eventcount>;
       hunt h;
-      run_waiting_programs<broken_eventcount<weakened_epoch<member>::template eventcount>>(h);
+      run_waiting_programs<broken>(h);
+      if (member == eventcount_member::wake_mark) {
+        h.with("a timed pop takes the wake", timeout_takes_the_wake<broken>());
+      }
       h.must_be_caught(std::string(eventcount_member_names[I]));
     }
   };
   [&]<std::size_t... I>(std::index_sequence<I...>) {
     (one(std::integral_constant<std::size_t, I>{}), ...);
   }(std::make_index_sequence<eventcount_member_names.size()>{});
+}
+
+// eventcount_orders::leave, on the producers' side: the count of not_full.
+TEST("eventcount: leave without its acquire, with producers asleep") {
+  using relaxed_leave =
+      broken_eventcount<weakened_epoch<eventcount_member::leave>::template eventcount>;
+  hunt h;
+  h.sampled("room by an older bump", 40'000, room_by_an_older_bump<relaxed_leave>());
+  h.must_be_caught("leave, producers");
+}
+// push_n or pop_n followed by the wake of a single operation. The library cannot write it:
+// waiting::wake takes the run. This is what it would do.
+TEST("waiting: a plain run followed by the look of a handshake") {
+  hunt push;
+  push.with("a batch of pushes races a sleeper",
+            batch_races_a_sleeper<broken_eventcount<looks_with_a_load>>(true));
+  push.must_be_caught("push_n, then a load of the waiters");
+  hunt pop;
+  pop.with("a batch of pops races a sleeper",
+           batch_races_a_sleeper<broken_eventcount<looks_with_a_load>>(false));
+  pop.must_be_caught("pop_n, then a load of the waiters");
 }
 
 TEST("waiting: without the recheck, the wake chain or the wake on close") {
@@ -201,14 +243,31 @@ TEST("waiting: without the recheck, the wake chain or the wake on close") {
   closed.must_be_caught("consumers do not pass `closed` on");
 }
 
+// A park that reports its deadline may have taken a wake. Until every wake left a mark on the
+// count, such a thread notified whatever it found: nothing ordered its look after the publish.
+// Now it is a woken thread like any other, and passes the wake on by their rule.
 TEST("waiting: a timeout that does not pass on the wake it may have taken") {
   using broken = broken_eventcount<timeout_eats_the_wake>;
   hunt consumers;
-  consumers.with("timed pop, push", timeout_races_push<broken>());
+  consumers.with("a timed pop takes the wake", timeout_takes_the_wake<broken>());
   consumers.must_be_caught("timeout eats the wake of a consumer");
   hunt producers;
-  producers.with("timed push, pop", push_timeout_races_pop<broken>());
+  producers.with("a timed push takes the wake", timeout_takes_the_wake<broken>(true));
   producers.must_be_caught("timeout eats the wake of a producer");
+}
+
+// eventcount_orders::wake_mark left out, on either side: what a woken thread knows of its own
+// waker's publish. Relaxed: with the other orderings, above. The program that found the bug, "woken
+// by its own waker", has eight threads and is sampled: it missed a mutant in 3 of 156 runs. This one
+// is explored in full.
+TEST("eventcount: a wake without its mark on the count") {
+  using removed = broken_eventcount<wakes_without_a_mark>;
+  hunt pushes;
+  pushes.with("a timed pop takes the wake", timeout_takes_the_wake<removed>());
+  pushes.must_be_caught("no mark, consumers");
+  hunt pops;
+  pops.with("a timed push takes the wake", timeout_takes_the_wake<removed>(true));
+  pops.must_be_caught("no mark, producers");
 }
 
 template <class Backend, class Wait>
