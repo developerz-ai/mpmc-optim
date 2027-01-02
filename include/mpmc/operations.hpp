@@ -21,7 +21,6 @@
 #include <concepts>
 #include <cstddef>
 #include <iterator>
-#include <memory>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -66,13 +65,14 @@ concept element_source =
 template <class... Stop>
 concept maybe_stop = sizeof...(Stop) <= 1 && (stoppable_token<Stop> && ...);
 
-// An array is read and written by index, its address a copy in the callback. An iterator that the
-// callback counts up has its address taken: GCC keeps it in memory, and each element waits for the
-// store of the one before. What that costs: docs/idea/11-cpp23-craft.md, toolbox.
+// An iterator over an array is read and written by index, a copy of it in the callback. One that
+// the callback counts up has its address taken: GCC keeps it in memory, and each element waits for
+// the store of the one before. What that costs: docs/idea/11-cpp23-craft.md, toolbox. Not through
+// std::to_address: an iterator that checks its bounds has to go on doing so.
 template <class It>
-inline constexpr bool moves_from_array = false;
-template <std::contiguous_iterator It>
-inline constexpr bool moves_from_array<std::move_iterator<It>> = true;
+inline constexpr bool over_array = std::contiguous_iterator<It>;
+template <class It>
+inline constexpr bool over_array<std::move_iterator<It>> = std::contiguous_iterator<It>;
 
 template <class T, class Cfg>
 class producer_ops {
@@ -92,13 +92,9 @@ class producer_ops {
   }
   template <class It>
   static auto read_from(It& first) noexcept {
-    if constexpr (std::contiguous_iterator<It>) {
-      return [at = std::to_address(first)](auto& cell, std::size_t i) noexcept {
-        cell.construct(at[i]);
-      };
-    } else if constexpr (moves_from_array<It>) {
-      return [at = std::to_address(first.base())](auto& cell, std::size_t i) noexcept {
-        cell.construct(std::move(at[i]));
+    if constexpr (over_array<It>) {
+      return [at = first](auto& cell, std::size_t i) noexcept {
+        cell.construct(at[static_cast<std::iter_difference_t<It>>(i)]);
       };
     } else {
       return [&first](auto& cell, std::size_t) noexcept {
@@ -280,8 +276,10 @@ class consumer_ops {
   // What a bulk pop hands its elements to. Called with i ascending from 0, each i once.
   template <class Out>
   static auto write_to(Out& out) noexcept {
-    if constexpr (std::contiguous_iterator<Out>) {
-      return [at = std::to_address(out)](T& v, std::size_t i) noexcept { at[i] = std::move(v); };
+    if constexpr (over_array<Out>) {
+      return [at = out](T& v, std::size_t i) noexcept {
+        at[static_cast<std::iter_difference_t<Out>>(i)] = std::move(v);
+      };
     } else {
       return [&out](T& v, std::size_t) noexcept {
         *out = std::move(v);

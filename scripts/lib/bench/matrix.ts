@@ -36,6 +36,9 @@ function distinct(cells: readonly Cell[]): Cell[] {
   return [...new Map(cells.map((c) => [cellName(c), c])).values()];
 }
 
+/** The largest capacity that a plan asks for. The self-test checks that every queue takes it. */
+export const LARGEST_CAPACITY = 2 ** 21;
+
 /**
  * Capacities whose 16-byte slots (8 B payload, 8 B sequence) fill half of L1d, half of L2 and twice
  * the L3. A queue that pads its slots leaves each cache earlier, and that is part of its result.
@@ -43,7 +46,7 @@ function distinct(cells: readonly Cell[]): Cell[] {
 export function capacitySweep(caches: CacheSizes): number[] {
   const slots = (bytes: number) => 2 ** Math.floor(Math.log2(bytes / 16));
   const beyondL3 = 2 ** Math.ceil(Math.log2((2 * caches.l3) / 16));
-  return [64, slots(caches.l1d / 2), slots(caches.l2 / 2), Math.min(beyondL3, 2 ** 21)];
+  return [64, slots(caches.l1d / 2), slots(caches.l2 / 2), Math.min(beyondL3, LARGEST_CAPACITY)];
 }
 
 export function quickPlan(cpus: number): Plan {

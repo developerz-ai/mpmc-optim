@@ -12,7 +12,7 @@ namespace bench {
 namespace {
 
 // README, "Preallocation": with try_enqueue the block index must be sized for the elements one
-// producer can hold. It is a compile-time trait, and an oversized one costs cache, hence two sizes.
+// producer can hold. It is a compile-time trait, and an oversized one costs cache, hence three sizes.
 template <std::size_t Blocks>
 struct index_for : moodycamel::ConcurrentQueueDefaultTraits {
   static const std::size_t EXPLICIT_INITIAL_INDEX_SIZE = Blocks;
@@ -20,6 +20,7 @@ struct index_for : moodycamel::ConcurrentQueueDefaultTraits {
 };
 constexpr std::size_t small_index = 64;
 constexpr std::size_t large_index = std::size_t{1} << 16;
+constexpr std::size_t largest_index = std::size_t{1} << 17;  // matrix.ts goes up to 2^21 elements
 constexpr std::size_t block = moodycamel::ConcurrentQueueDefaultTraits::BLOCK_SIZE;
 
 template <class T, wait_mode W, bool Tokens, std::size_t Blocks>
@@ -126,6 +127,9 @@ outcome run_sized(const cell& c) {
   }
   if (c.capacity <= (large_index - 1) * block) {
     return run_cell<moodycamel_queue<T, W, Tokens, large_index>, T, W>(c);
+  }
+  if (c.capacity <= (largest_index - 1) * block) {
+    return run_cell<moodycamel_queue<T, W, Tokens, largest_index>, T, W>(c);
   }
   throw std::invalid_argument("capacity above the largest block index of this adapter");
 }

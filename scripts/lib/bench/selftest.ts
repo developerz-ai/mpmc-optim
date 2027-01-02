@@ -4,7 +4,7 @@ import { capture } from '../run';
 import { type Contender, groupSamples, type Sample, verdictInGroup } from './analysis';
 import { type Cell, canRun, cellName, isOpenLoop, type Workload } from './cells';
 import { commandFor, measure } from './driver';
-import type { Timing } from './matrix';
+import { LARGEST_CAPACITY, type Timing } from './matrix';
 import { runJobs } from './session';
 
 const TIMING: Timing = { repetitions: 5, warmupMs: 10, durationMs: 40 };
@@ -60,7 +60,8 @@ function conservationCells(): Cell[] {
   const mapped = (['lazy', 'prefault', 'huge'] as const).map(
     (memory): Cell => ({ ...base, ...one, workload: 'cold', memory, capacity: 4096 }),
   );
-  return [...flows, ...single, ...batches, ...large, ...mapped];
+  const roomy: Cell = { ...base, ...one, workload: 'throughput', capacity: LARGEST_CAPACITY };
+  return [...flows, ...single, ...batches, ...large, ...mapped, roomy];
 }
 
 /** The harness is right when no real queue loses elements and every planted defect is caught. */

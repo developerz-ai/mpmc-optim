@@ -390,7 +390,7 @@ Compile-time policies; breaking the promise is undefined behaviour.
 | Exact "empty" | `policy::lock_free` (C): `empty` means nothing was inside at some instant of the call, or only elements that a pop in flight is taking. Default (A): only after `close()`, as `closed` | shipped with C; not offered by A |
 | Survive stalled or killed threads | C (SCQ): `policy::lock_free` | shipped |
 | Unbounded or elastic | D, as a chain of rings: `elastic_queue` | shipped |
-| Order relaxed, contention spread over shards | E: `sharded_queue`; the gain is unmeasured | shipped |
+| Order relaxed, contention spread over shards | E: `sharded_queue`; the gain on up to four CPUs: [benchmarks](../benchmarks.md#every-queue) | shipped |
 
 Why A: one contended RMW per side, the target in the vision; small state space to model check; inline payload of any nothrow-movable `T`. What it gives up, stated in the public contract: lock-freedom and exact empty.
 

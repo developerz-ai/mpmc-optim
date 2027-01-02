@@ -150,7 +150,7 @@ Words: the count `W` is written by RMWs only: announce `A` (`seq_cst`), leave `D
 
 **Assumed (one thing):** RMWs on one word take effect in real time: if one ends before another begins, it is earlier in the modification order. The same for the bumps of the epoch and for park and unpark, which the kernel or the parking lock orders. Fair because an RMW owns its cache line while it runs, on every machine; C++ does not say it, and says nothing about time at all. Loads get no such help: a load may return an old value, and the proof lets it.
 
-**Given (two things):** the run comes to rest, so that there is a last unpark: while wakes go on, nobody sleeps for ever beside them. And fewer than 2^32 bumps fall between a waiter's key and its sleep, as the kernel compares 32 bits ([`eventcount.hpp`](../../include/mpmc/detail/eventcount.hpp)).
+**Given (two things):** the run comes to rest, so that there is a last unpark: a run in which wakes go on for ever, and pass over the same sleeper each time, is not covered. And fewer than 2^32 bumps fall between a waiter's key and its sleep, as the kernel compares 32 bits ([`eventcount.hpp`](../../include/mpmc/detail/eventcount.hpp)).
 
 | Step | Claim | Edge |
 |---|---|---|

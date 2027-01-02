@@ -6,7 +6,9 @@
 #include <mpmc/sharded_queue.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <list>
 #include <memory>
@@ -147,4 +149,79 @@ TEST("a waiting batch larger than the queue goes on where the last claim ended")
   // One producer: one shard, so its order is the order of the elements.
   mpmc::sharded_queue<owner> sharded(8, 2);
   run(sharded.producer(), sharded.consumer());
+}
+
+// The lock-free core ends a batch that is no multiple of its chunk with single operations.
+TEST("lock-free core: every length of a batch, through an array") {
+  mpmc::queue<owner, policy::lock_free> q(capacity);
+  for (std::size_t n = 1; n <= some; ++n) {
+    auto in = owners(n);
+    MPMC_CHECK_EQ(q.try_push_bulk(std::make_move_iterator(in.data()), n).count, n);
+    std::array<owner, some + 1> out;
+    MPMC_CHECK_EQ(q.try_pop_bulk(out.data(), n).count, n);
+    for (std::size_t i = 0; i < n; ++i) {
+      if (MPMC_CHECK(out[i] != nullptr)) MPMC_CHECK_EQ(*out[i], static_cast<int>(i));
+    }
+    MPMC_CHECK(out[n] == nullptr);
+  }
+}
+
+// One consumer empties both shards, so one batch of the two is not from its home.
+TEST("sharded queue: a batch from each shard starts at the front of the array") {
+  mpmc::sharded_queue<int> q(capacity, 2);
+  auto first = q.producer();
+  auto second = q.producer();
+  auto consumer = q.consumer();
+  const std::array<int, 3> low{1, 2, 3};
+  const std::array<int, 3> high{11, 12, 13};
+  MPMC_CHECK_EQ(first.try_push_bulk(low.data(), low.size()).count, low.size());
+  MPMC_CHECK_EQ(second.try_push_bulk(high.data(), high.size()).count, high.size());
+  for (int batch = 0; batch < 2; ++batch) {
+    std::array<int, 4> out{};
+    MPMC_CHECK_EQ(consumer.try_pop_bulk(out.data(), out.size()).count, low.size());
+    MPMC_CHECK(out == (std::array{1, 2, 3, 0}) || out == (std::array{11, 12, 13, 0}));
+  }
+  MPMC_CHECK_EQ(consumer.try_pop_bulk(std::array<int, 1>{}.data(), 1).why, status::empty);
+}
+
+// A batch that finds nothing tries one single pop, which another thread's push can let through.
+TEST("batches through arrays, with threads in each other's way") {
+  constexpr std::uint64_t each = 60'000;
+  const auto run = [](auto& q) {
+    std::atomic<std::uint64_t> sum{0};
+    {
+      std::vector<std::jthread> threads;
+      for (int p = 0; p < 2; ++p) {
+        threads.emplace_back([&q] {
+          std::array<std::uint64_t, 3> in{};
+          for (std::uint64_t v = 1; v <= each; v += in.size()) {
+            for (std::size_t i = 0; i < in.size(); ++i) in[i] = v + i;
+            for (std::size_t sent = 0; sent < in.size();) {
+              const std::size_t n = q.try_push_bulk(in.data() + sent, in.size() - sent).count;
+              if (n == 0) std::this_thread::yield();
+              sent += n;
+            }
+          }
+        });
+      }
+      std::atomic<std::uint64_t> left{2 * each};
+      const auto consume = [&q, &sum, &left] {
+        while (left.load() != 0) {
+          std::array<std::uint64_t, 5> out{};
+          const std::size_t n = q.try_pop_bulk(out.data(), out.size() - 1).count;
+          for (std::size_t i = 0; i < out.size(); ++i) MPMC_CHECK_EQ(out[i] != 0, i < n);
+          for (const std::uint64_t v : out) sum += v;
+          left -= n;
+          if (n == 0) std::this_thread::yield();
+        }
+      };
+      std::jthread other(consume);
+      consume();
+    }
+    MPMC_CHECK_EQ(sum.load(), each * (each + 1));
+  };
+  mpmc::queue<std::uint64_t> ring(4);
+  run(ring);
+  mpmc::queue<std::uint64_t, policy::lock_free> lock_free(4);
+  run(lock_free);
 }
