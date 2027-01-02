@@ -12,9 +12,11 @@
 #if defined(_MSC_VER) && !defined(__clang__)
 #define MPMC_ALWAYS_INLINE [[msvc::forceinline]]
 #define MPMC_COLD __declspec(noinline)
+#define MPMC_NOINLINE __declspec(noinline)
 #else
 #define MPMC_ALWAYS_INLINE [[gnu::always_inline]]
 #define MPMC_COLD [[gnu::cold, gnu::noinline]]
+#define MPMC_NOINLINE [[gnu::noinline]]  // hot, and in the way of something hotter
 #endif
 
 #if defined(_MSC_VER)

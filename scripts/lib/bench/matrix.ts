@@ -93,7 +93,7 @@ export function fullPlan(cpus: number, caches: CacheSizes): Plan {
       [shape(1, 1), middle, shape(half, half)].map((s) => cell({ ...s, wait })),
     ),
     cell({ ...shape(cpus, cpus), wait: 'block' }),
-    ...[2, 8, 64].map((batch) => cell({ ...middle, wait: 'block', batch })),
+    ...[2, 4, 8, 64].map((batch) => cell({ ...middle, wait: 'block', batch })),
     ...[0.5, 0.8].flatMap((load) =>
       [shape(1, 1), middle, shape(half, half)].map((s) =>
         cell({ workload: 'latency', load, ...s }),

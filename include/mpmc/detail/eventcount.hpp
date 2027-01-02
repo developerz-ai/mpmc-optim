@@ -119,8 +119,8 @@ class alignas(destructive_size) eventcount {
       wake(n);
   }
   // The same after publishes that were release stores, any number of them. Right after seq_cst
-  // publishes too, and dearer there.
-  void notify_after_batch(std::uint32_t n) noexcept {
+  // publishes too, and dearer there. Out of line: see handoff.hpp, fill_plainly.
+  MPMC_NOINLINE void notify_after_batch(std::uint32_t n) noexcept {
     if (waiters_.fetch_add(0, Orders::batch_look) != 0) [[unlikely]]
       bump_and_unpark(n);  // the look was the mark
   }

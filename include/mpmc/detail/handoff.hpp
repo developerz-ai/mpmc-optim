@@ -78,14 +78,7 @@ struct handoff {
   MPMC_ALWAYS_INLINE static run fill_run(const View& at, word first, std::size_t n,
                                          Build& build) noexcept {
     if constexpr (plain_runs) {
-      if (n >= plain_from) {
-        for (std::size_t i = 0; i < n; ++i) {
-          // batch_publish: pairs with pop_observe, as push_publish. No handshake: see run.hpp.
-          fill_as<orders::batch_publish>(at, ticket::advance(first, i),
-                                         [&](auto& c) noexcept { build(c, i); });
-        }
-        return run::plainly(n);
-      }
+      if (n >= plain_from) return fill_plainly(at, first, n, build);
     }
     for (std::size_t i = 0; i < n; ++i) {
       fill(at, ticket::advance(first, i), [&](auto& c) noexcept { build(c, i); });
@@ -97,14 +90,7 @@ struct handoff {
   MPMC_ALWAYS_INLINE static run drain_run(const View& at, word first, std::size_t n,
                                           Take& take) noexcept {
     if constexpr (plain_runs) {
-      if (n >= plain_from) {
-        for (std::size_t i = 0; i < n; ++i) {
-          // batch_release: pairs with push_observe, as pop_release. No handshake: see run.hpp.
-          drain_as<orders::batch_release>(at, ticket::advance(first, i),
-                                          [&](auto& v) noexcept { take(v, i); });
-        }
-        return run::plainly(n);
-      }
+      if (n >= plain_from) return drain_plainly(at, first, n, take);
     }
     for (std::size_t i = 0; i < n; ++i) {
       drain(at, ticket::advance(first, i), [&](auto& v) noexcept { take(v, i); });
@@ -113,6 +99,29 @@ struct handoff {
   }
 
  private:
+  // Out of line, as eventcount::notify_after_batch is: inlined beside the loop above, they took a
+  // quarter to a third from batches of 1 and 2 (docs/idea/07-waiting.md, after a run of slots).
+  template <class View, class Build>
+  MPMC_NOINLINE static run fill_plainly(const View at, word first, std::size_t n,
+                                        Build& build) noexcept {
+    for (std::size_t i = 0; i < n; ++i) {
+      // batch_publish: pairs with pop_observe, as push_publish. No handshake: see run.hpp.
+      fill_as<orders::batch_publish>(at, ticket::advance(first, i),
+                                     [&](auto& c) noexcept { build(c, i); });
+    }
+    return run::plainly(n);
+  }
+  template <class View, class Take>
+  MPMC_NOINLINE static run drain_plainly(const View at, word first, std::size_t n,
+                                         Take& take) noexcept {
+    for (std::size_t i = 0; i < n; ++i) {
+      // batch_release: pairs with push_observe, as pop_release. No handshake: see run.hpp.
+      drain_as<orders::batch_release>(at, ticket::advance(first, i),
+                                      [&](auto& v) noexcept { take(v, i); });
+    }
+    return run::plainly(n);
+  }
+
   template <std::memory_order Publish, class View, class Build>
   MPMC_ALWAYS_INLINE static void fill_as(const View& at, word w, Build&& build) noexcept {
     auto& s = at.slot(w);
