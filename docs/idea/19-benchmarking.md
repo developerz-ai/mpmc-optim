@@ -225,6 +225,7 @@ Pitfalls:
 - What to do instead: keep ASLR on and use many process runs, so layout is sampled; vary link order or function alignment (`-falign-functions`, [21-build-and-toolchain.md](21-build-and-toolchain.md)) as an extra axis for any win under a few percent; confirm with a mechanism (fewer instructions, fewer misses, fewer HITMs).
 - Disabling ASLR picks one layout and measures it precisely. That is lower variance and the same bias. Use it for debugging a result, not for publishing one.
 - A change with no mechanism and a small speedup is layout noise until shown otherwise.
+- And the other way round: "the instructions are the same, so it is layout" is a claim to test. 2027-01-02: bulk calls lost 9 to 19% on three Neoverse N2 with equal hot loops. Both versions, each built in six ways (`-falign-*` at 16 and 64, without alignment, `-O2`, without the stack protector) and run in turn: the loss stayed in every alignment and was gone with the last two. It was code: an iterator kept in memory ([11-cpp23-craft.md](11-cpp23-craft.md#toolbox)).
 - Worst in the refusal loops (`full-push`, `empty-poll`): a few instructions, so one more line of the code cache per lap shows. Measured 2026-12-29: `mpmc-sharded` in `full-push` at 0.84x and 0.86x of a build with the same 84 instructions (EPYC 9V45 and Xeon 8370C, GCC 15.2). A difference of that size there needs the instruction count or the disassembly before it is called a regression.
 
 ## Statistics

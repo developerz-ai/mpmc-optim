@@ -35,9 +35,9 @@ inline constexpr std::size_t never_plain = ~std::size_t{0};
 // 53271107444 of the repository's benchmark; GCC 15.2 -O3; ratios of medians):
 //   x86-64 (EPYC 9V45, EPYC 7763, Xeon 8573C). 64 slots: ring 2.01, 1.29, 1.53; sharded 2.65,
 //   1.42, 1.40. 8 slots: ring 1.01, 1.15, 1.03; sharded 1.90, 1.10, 2.27; elastic 1.52, 1.89,
-//   1.44. 2 slots: ring 0.75, 1.10, 0.99; sharded 0.79, 0.53, 0.54. A sharded queue has one count
-//   for all its consumers, and with short runs every producer writes its line for each of them.
-//   So 8, where nothing loses.
+//   1.44. 2 slots: ring 0.75, 1.10, 0.99; sharded 0.79, 0.53, 0.54; elastic 1.34, 1.30, 1.40. A
+//   sharded queue has one count for all its consumers, and with short runs every producer writes
+//   its line for each of them. So 8, where nothing loses. 4 is not measured: 23-open-questions.md.
 //   AArch64 (Neoverse V3, N2, N2): 0.81 to 1.09, mostly ties, sharded with 2 slots 0.92, 0.82,
 //   0.81. A seq_cst store is the release store's instruction there (stlr), so a plain run saves
 //   nothing and pays the RMW for the load: never.

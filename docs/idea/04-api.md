@@ -178,6 +178,7 @@ int main() {
 - A short count is normal: one claim moves at most `capacity()` elements, and on an `elastic_queue` stops at the end of a segment.
 - A timed `push_bulk` has one deadline for all its claims, and ends at it with room left or not. It looks at the clock between claims, from the second one on: a batch that fits in one claim costs no clock read, and a timeout of 0 makes one claim.
 - An iterator that throws terminates (`noexcept`). Reserve before `back_inserter`: it allocates inside the slot window.
+- Pointers, `std::vector` and `std::array` iterators, and move iterators over them are read and written by index, which is faster ([why](11-cpp23-craft.md#toolbox)). Every other iterator is counted up.
 
 ## Handles
 

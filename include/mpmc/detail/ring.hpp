@@ -193,8 +193,8 @@ class ring {
   // be true when that operation would still fail: when the guess went stale under it another
   // thread just moved the counter, and the answer errs towards a spare wake, never a lost one.
   // The loads are the ones push and pop make: in the total order of the seq_cst publishes, and,
-  // as the caller has left the waiter count, after every plain run that was looked for before
-  // (eventcount.hpp: leave). Not because it was woken: that orders nothing.
+  // as the caller has left the waiter count, after everything that a waker or a plain run published
+  // before its look (eventcount.hpp: leave). Not because it was woken: that orders nothing.
   [[nodiscard]] bool push_actionable() const noexcept {
     const word w = load_tail();
     return ticket::is_closed(w) || where().distance_to_empty(w) >= 0;

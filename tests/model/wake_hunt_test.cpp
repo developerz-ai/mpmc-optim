@@ -69,7 +69,7 @@ TEST("hunt: the sharded queue") {
   nothing_found<two_shards<lock_free>>("sharded lock-free 2 x 2", 4, 8'000, 2);
 }
 
-// --- The hunt finds each of the three lost wakeups when its fix is taken out ------------------------
+// --- The hunt finds two of the three lost wakeups when their fixes are taken out --------------------
 //
 // A fixed seed, so that the count of runs is a fact and not a hope: 19 programs and 300 000
 // executions for each. Another seed, another count (MPMC_HUNT_SEED=<n>): 26 programs with

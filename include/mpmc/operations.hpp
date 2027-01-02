@@ -21,6 +21,7 @@
 #include <concepts>
 #include <cstddef>
 #include <iterator>
+#include <memory>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -65,6 +66,14 @@ concept element_source =
 template <class... Stop>
 concept maybe_stop = sizeof...(Stop) <= 1 && (stoppable_token<Stop> && ...);
 
+// An array is read and written by index, its address a copy in the callback. An iterator that the
+// callback counts up has its address taken: GCC keeps it in memory, and each element waits for the
+// store of the one before. What that costs: docs/idea/11-cpp23-craft.md, toolbox.
+template <class It>
+inline constexpr bool moves_from_array = false;
+template <std::contiguous_iterator It>
+inline constexpr bool moves_from_array<std::move_iterator<It>> = true;
+
 template <class T, class Cfg>
 class producer_ops {
   template <class Self, class Limit, class U>
@@ -83,10 +92,20 @@ class producer_ops {
   }
   template <class It>
   static auto read_from(It& first) noexcept {
-    return [&first](auto& cell, std::size_t) noexcept {
-      cell.construct(*first);
-      ++first;
-    };
+    if constexpr (std::contiguous_iterator<It>) {
+      return [at = std::to_address(first)](auto& cell, std::size_t i) noexcept {
+        cell.construct(at[i]);
+      };
+    } else if constexpr (moves_from_array<It>) {
+      return [at = std::to_address(first.base())](auto& cell, std::size_t i) noexcept {
+        cell.construct(std::move(at[i]));
+      };
+    } else {
+      return [&first](auto& cell, std::size_t) noexcept {
+        cell.construct(*first);
+        ++first;
+      };
+    }
   }
 
  public:
@@ -256,11 +275,19 @@ class consumer_ops {
   template <class Self, class Limit, class Out>
   static bulk_result extract_some(Self& self, const Limit& limit, Out out,
                                   std::size_t max) noexcept {
-    return transfer::pop_some(access::queue(self), access::tally(self), limit, max,
-                              [&](T& v) noexcept {
-                                *out = std::move(v);
-                                ++out;
-                              });
+    return transfer::pop_some(access::queue(self), access::tally(self), limit, max, write_to(out));
+  }
+  // What a bulk pop hands its elements to. Called with i ascending from 0, each i once.
+  template <class Out>
+  static auto write_to(Out& out) noexcept {
+    if constexpr (std::contiguous_iterator<Out>) {
+      return [at = std::to_address(out)](T& v, std::size_t i) noexcept { at[i] = std::move(v); };
+    } else {
+      return [&out](T& v, std::size_t) noexcept {
+        *out = std::move(v);
+        ++out;
+      };
+    }
   }
 
  public:
@@ -281,16 +308,13 @@ class consumer_ops {
   /// or use this queue, and one that throws terminates.
   template <std::output_iterator<T> Out>
   bulk_result try_pop_bulk(this mutable_self auto&& self, Out out, std::size_t max) noexcept {
-    return transfer::pop_n(access::queue(self), access::tally(self), max, [&](T& v) noexcept {
-      *out = std::move(v);
-      ++out;
-    });
+    return transfer::pop_n(access::queue(self), access::tally(self), max, write_to(out));
   }
   /// try_consume for up to `max` elements, in order, with the results of try_pop_bulk.
   template <sink<T> F>
   bulk_result try_consume_bulk(this mutable_self auto&& self, F&& f, std::size_t max) noexcept {
     return transfer::pop_n(access::queue(self), access::tally(self), max,
-                           [&](T& v) noexcept { f(std::move(v)); });
+                           [&](T& v, std::size_t) noexcept { f(std::move(v)); });
   }
 
   /// Waits for an element. `closed` once the queue is closed and drained. `empty` only after a stop.

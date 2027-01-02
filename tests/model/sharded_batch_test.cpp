@@ -24,7 +24,7 @@ std::size_t push_run(producer_end<Cfg>& end, std::size_t n) {
 }
 template <class Cfg>
 std::size_t pop_run(consumer_end<Cfg>& end, std::size_t n) {
-  return detail::transfer::pop_run(end, n, [](item&) noexcept {}).count;
+  return detail::transfer::pop_run(end, n, [](item&, std::size_t) noexcept {}).count;
 }
 
 // A bulk push to shard `to` races consumers at home in shard 0, whose scans may end in a sleep.

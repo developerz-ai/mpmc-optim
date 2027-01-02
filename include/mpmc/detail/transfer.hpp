@@ -101,16 +101,16 @@ struct transfer {
     if (s == status::ok) q.waiting_.template wake_one<side::consumer>();
     return {s == status::ok ? std::size_t{1} : 0, s};
   }
-  // The mirror. `take(T&)`, oldest first.
+  // The mirror. `take(T&, i)`, oldest first, i ascending from 0.
   template <class Q, class Take>
   static bulk_result pop_run(Q& q, std::size_t max, Take&& take) noexcept {
     using T = typename Q::value_type;
-    const auto moved = q.core_.pop_n(max, [&](T& v, std::size_t) noexcept { take(v); });
+    const auto moved = q.core_.pop_n(max, take);
     if (moved.count() != 0) {
       q.waiting_.template wake<side::producer>(moved);
       return {moved.count(), status::ok};
     }
-    const status s = q.core_.pop([&](T& v) noexcept { take(v); });
+    const status s = q.core_.pop([&](T& v) noexcept { take(v, std::size_t{0}); });
     if (s == status::ok) q.waiting_.template wake_one<side::producer>();
     return {s == status::ok ? std::size_t{1} : 0, s};
   }

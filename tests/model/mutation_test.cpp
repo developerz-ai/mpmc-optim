@@ -186,9 +186,8 @@ TEST("eventcount: each ordering, one step weaker") {
       using broken = broken_eventcount<weakened_epoch<member>::template eventcount>;
       hunt h;
       run_waiting_programs<broken>(h);
-      // Eight threads: sampled, with the seed of the run.
       if (member == eventcount_member::wake_mark) {
-        h.sampled("woken by its own waker", 600'000, woken_by_its_own_waker<broken>());
+        h.with("a timed pop takes the wake", timeout_takes_the_wake<broken>());
       }
       h.must_be_caught(std::string(eventcount_member_names[I]));
     }
@@ -258,15 +257,16 @@ TEST("waiting: a timeout that does not pass on the wake it may have taken") {
 }
 
 // eventcount_orders::wake_mark left out, on either side: what a woken thread knows of its own
-// waker's publish. Relaxed: with the other orderings, above. Eight threads: sampled, with the seed
-// of the run.
+// waker's publish. Relaxed: with the other orderings, above. The program that found the bug, "woken
+// by its own waker", has eight threads and is sampled: it missed a mutant in 3 of 156 runs. This one
+// is explored in full.
 TEST("eventcount: a wake without its mark on the count") {
   using removed = broken_eventcount<wakes_without_a_mark>;
   hunt pushes;
-  pushes.sampled("woken by its own waker", 600'000, woken_by_its_own_waker<removed>());
+  pushes.with("a timed pop takes the wake", timeout_takes_the_wake<removed>());
   pushes.must_be_caught("no mark, consumers");
   hunt pops;
-  pops.sampled("woken by its own waker, producers", 600'000, woken_by_its_own_waker<removed>(true));
+  pops.with("a timed push takes the wake", timeout_takes_the_wake<removed>(true));
   pops.must_be_caught("no mark, producers");
 }
 
