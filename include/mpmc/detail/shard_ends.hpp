@@ -17,6 +17,7 @@
 #include "../status.hpp"
 #include "checked.hpp"
 #include "config.hpp"
+#include "run.hpp"
 #include "shards.hpp"
 #include "side.hpp"
 #include "waiting.hpp"
@@ -46,7 +47,7 @@ struct producer_end {
       return at->core.push(std::forward<Build>(build));
     }
     template <class Build>
-    std::size_t push_n(std::size_t max, Build&& build) const noexcept {
+    run push_n(std::size_t max, Build&& build) const noexcept {
       return at->core.push_n(max, std::forward<Build>(build));
     }
     [[nodiscard]] bool push_actionable() const noexcept { return at->core.push_actionable(); }
@@ -63,9 +64,14 @@ struct producer_end {
     }
     // An element for any consumer.
     template <side S>
-    void wake(std::size_t n) const noexcept {
+    void wake_one() const noexcept {
       static_assert(S == side::consumer);
-      elements->template wake<S>(n);
+      elements->template wake_one<S>();
+    }
+    template <side S>
+    void wake(const run& moved) const noexcept {
+      static_assert(S == side::consumer);
+      elements->template wake<S>(moved);
     }
   };
 
@@ -89,7 +95,7 @@ class shard_cursor {
     std::size_t drained = 0;
     const auto at = [&](shard_type& s) noexcept {
       const status got = s.core.pop(take);
-      if (got == status::ok) s.room.template wake<side::producer>(1);
+      if (got == status::ok) s.room.template wake_one<side::producer>();
       drained += got == status::closed ? 1 : 0;
       return got == status::ok;
     };
@@ -98,17 +104,18 @@ class shard_cursor {
     return drained == count_ ? status::closed : status::empty;
   }
 
-  // `take(T&, i)`, i ascending: the first shard that has anything gives up to `max`.
+  // `take(T&, i)`, i ascending: the first shard that has anything gives up to `max`. The run it
+  // returns has had its wake, in that shard.
   template <class Take>
-  std::size_t pop_n(std::size_t max, Take&& take) noexcept {
-    std::size_t n = 0;
+  run pop_n(std::size_t max, Take&& take) noexcept {
+    run moved;
     const auto at = [&](shard_type& s) noexcept {
-      n = s.core.pop_n(max, take);
-      if (n != 0) s.room.template wake<side::producer>(n);
-      return n != 0;
+      moved = s.core.pop_n(max, take);
+      if (moved.count() != 0) s.room.template wake<side::producer>(moved);
+      return moved.count() != 0;
     };
     if (!at(shards_[home_]) && count_ != 1) static_cast<void>(elsewhere(at));
-    return n;
+    return moved;
   }
 
   // For wake chaining: false only when a pop started now would report `empty`. A shard that is
@@ -188,7 +195,11 @@ struct consumer_end {
     }
     // The cursor has told the producers of the shard it took from.
     template <side S>
-    static void wake(std::size_t) noexcept {
+    static void wake_one() noexcept {
+      static_assert(S == side::producer);
+    }
+    template <side S>
+    static void wake(const run&) noexcept {
       static_assert(S == side::producer);
     }
   };

@@ -16,7 +16,7 @@ template <class Cfg>
 struct room_wake<Cfg, true> {
   explicit room_wake(waiting<Cfg>& sleepers) noexcept : sleepers_(&sleepers) {}
   void operator()(room what) const noexcept {
-    if (what != Cfg::orders::silent_room) sleepers_->template wake<side::producer>(1);
+    if (what != Cfg::orders::silent_room) sleepers_->template wake_one<side::producer>();
   }
 
  private:
@@ -38,6 +38,44 @@ TEST("sim: a machine that loses the wake of a single sleeper is found out") {
   using subject = bounded<loses_a_wake, policy::park>;
   is_found("queue, park", 2'000,
            [](std::uint64_t seed) { return program<subject>(subject{}).run(seed); });
+}
+
+// The simulator reaches the new paths of a bulk call with a sleeper beside it. A run of slots that
+// a parking queue hands over plainly is followed by an RMW that adds nothing to the waiter count
+// (detail/eventcount.hpp): here it sees nobody, ever, so that wake is never made.
+struct blind_after_a_run : backend {
+  template <class V>
+  struct atomic : sim::atomic<V> {
+    V fetch_add(V v, std::memory_order o) noexcept {
+      const V before = sim::atomic<V>::fetch_add(v, o);
+      return v == 0 ? V{0} : before;
+    }
+  };
+};
+TEST("sim: a bulk call whose look for waiters sees nobody is found out") {
+  using queue = bounded<blind_after_a_run, policy::park>;
+  is_found("queue, park", 20'000,
+           [](std::uint64_t seed) { return program<queue>(queue{}).run(seed); });
+}
+// And the chunks of the lock-free core (detail/scq_chunk.hpp): the fetch_add that hands a chunk
+// its tickets hands out the first one only, so the next taker gets the others as well.
+struct one_ticket_a_chunk : backend {
+  template <class V>
+  struct atomic : sim::atomic<V> {
+    V fetch_add(V v, std::memory_order o) noexcept {
+      namespace ticket = mpmc::detail::ticket;
+      const bool chunk = sizeof(V) == sizeof(ticket::word) && v > ticket::step;
+      return sim::atomic<V>::fetch_add(chunk ? static_cast<V>(ticket::step) : v, o);
+    }
+  };
+};
+struct twice_given : bounded<one_ticket_a_chunk, policy::lock_free, policy::park> {
+  static constexpr rules contract{.exact_empty = true};
+};
+TEST("sim: a chunk whose tickets are handed out twice is found out") {
+  using judged = twice_given;
+  is_found("lock_free, park", 20'000,
+           [](std::uint64_t seed) { return program<judged>(judged{}).run(seed); });
 }
 
 // Each notify that follows room for a producer (detail/chain.hpp), by the calls that need it:

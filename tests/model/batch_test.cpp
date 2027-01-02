@@ -1,0 +1,116 @@
+// A run of slots handed over plainly, then one RMW that looks for waiters (detail/handoff.hpp,
+// detail/eventcount.hpp): no wake is lost. A lost wakeup is a deadlock. The mutants of the three
+// orderings and of the hazard: mutation_test.cpp.
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+
+#include "model/batch_programs.hpp"
+#include "model/queue_programs.hpp"
+#include "model/report.hpp"
+#include "support/check.hpp"
+
+namespace {
+using namespace mc_test;
+using mc::order;
+using parking = model_config<policy::park>;
+using by_default = model_config<>;  // spin_then_park
+
+mc::options names(std::size_t capacity) {
+  mc::options opts;
+  opts.names = queue_names(capacity);
+  return opts;
+}
+
+TEST("batch: which runs are handed over plainly") {
+  const auto run_of = []<class Cfg>(std::type_identity<Cfg>, std::size_t n) {
+    detail::run moved;
+    const mc::result r = mc::check([&](mc::program& p) {
+      auto& q = p.make<parts<Cfg>>(std::size_t{4});
+      moved = q.ring.push_n(n, [](auto& cell, std::size_t) { cell.construct(0, 0); });
+    });
+    MPMC_CHECK(r.ok());
+    return moved;
+  };
+  MPMC_CHECK(run_of(std::type_identity<parking>{}, 2).plain());
+  MPMC_CHECK(run_of(std::type_identity<by_default>{}, 4).plain());
+  MPMC_CHECK(!run_of(std::type_identity<parking>{}, 1).plain());
+  MPMC_CHECK(!run_of(std::type_identity<model_config<policy::no_wait>>{}, 4).plain());
+  MPMC_CHECK(!run_of(std::type_identity<model_config<policy::spin>>{}, 4).plain());
+  using spsc = model_config<policy::park, policy::single_producer, policy::single_consumer>;
+  MPMC_CHECK(!run_of(std::type_identity<spsc>{}, 4).plain());
+  MPMC_CHECK_EQ(run_of(std::type_identity<parking>{}, 9).count(), 4U);
+}
+TEST("batch: one sleeper, one batch, nothing staged") {
+  prove("push", batch_races_a_sleeper<parking>(true), names(2));
+  prove("pop", batch_races_a_sleeper<parking>(false), names(2));
+  prove("push, spin_then_park", batch_races_a_sleeper<by_default>(true), names(2));
+  prove("pop, spin_then_park", batch_races_a_sleeper<by_default>(false), names(2));
+  using one_producer = model_config<policy::park, policy::single_producer>;
+  using one_consumer = model_config<policy::park, policy::single_consumer>;
+  prove("push, single producer", batch_races_a_sleeper<one_producer>(true), names(2));
+  prove("pop, single consumer", batch_races_a_sleeper<one_consumer>(false), names(2));
+}
+TEST("batch: a park that returns for no reason") {
+  mc::options opts = names(2);
+  opts.spurious_wakes = 1;
+  prove("push", batch_races_a_sleeper<parking>(true), opts);
+  prove("pop", batch_races_a_sleeper<parking>(false), opts);
+}
+TEST("batch: two sleepers, nothing staged") {
+  sample("push", 60'000, batch_races_a_sleeper<parking>(true, 2), names(2));
+  sample("pop", 60'000, batch_races_a_sleeper<parking>(false, 2), names(2));
+}
+TEST("batch: less than asked for, and a batch of one") {
+  prove("three into two slots", partial_batch<parking>(true), names(2));
+  prove("three out of two elements", partial_batch<parking>(false), names(2));
+  prove("one free slot", batch_of_one<parking>(), names(2));
+}
+TEST("batch: a thief takes one") { prove("push", batch_and_thief<parking>(), names(2)); }
+TEST("batch: beside a single push, and two batches out of order") {
+  sample("single, sleepers first", 60'000, batch_beside_single<parking>(true), names(4));
+  sample("single, nothing staged", 60'000, batch_beside_single<parking>(false), names(4));
+  sample("two batches, sleepers first", 60'000, two_batches<parking>(true), names(4));
+  sample("two batches, nothing staged", 60'000, two_batches<parking>(false), names(4));
+}
+TEST("batch: a timeout beside it") { prove("push", timeout_beside_batch<parking>(), names(2)); }
+TEST("batch: the close in the middle") {
+  prove("one consumer", close_races_batch<parking>(1), names(2));
+  sample("two consumers", 60'000, close_races_batch<parking>(2), names(2));
+  prove("a producer waits for a bulk pop", close_races_bulk_pop<parking>(), names(2));
+}
+TEST("batch: a bulk push against a bulk pop, a sleeper on each side") {
+  sample("capacity 2", 60'000, batches_both_ways<parking>(), names(2));
+}
+
+// Why the look after a plain run is an RMW, as a litmus test: the waiter count is loaded after a
+// seq_cst store, and the run before that store was released. The load sees no waiter, the waiter
+// does not see the first slot.
+TEST("litmus: a seq_cst store and load do not order the release store before them") {
+  for (const bool rmw : {false, true}) {
+    bool lost = false;
+    const mc::result r = mc::check([&](mc::program& p) {
+      auto& slot0 = p.make<mc::atomic<std::uint64_t>>();
+      auto& slot1 = p.make<mc::atomic<std::uint64_t>>();
+      auto& waiters = p.make<mc::atomic<std::uint64_t>>();
+      auto& got = p.make<std::array<std::uint64_t, 2>>();
+      p.finally([&] { lost = lost || (got[0] == 0 && got[1] == 0); });
+      p.thread([&] {
+        slot0.store(1, order::release);
+        slot1.store(1, order::seq_cst);
+        got[0] = rmw ? waiters.fetch_add(0, order::release) : waiters.load(order::seq_cst);
+      });
+      p.thread([&] {
+        waiters.fetch_add(1, order::seq_cst);
+        got[1] = slot0.load(order::seq_cst);
+      });
+    });
+    MPMC_CHECK(r.proved());
+    std::printf("  %s: the wake is %s\n", rmw ? "RMW look" : "seq_cst store, then load",
+                lost ? "LOST" : "never lost");
+    MPMC_CHECK_EQ(lost, !rmw);
+  }
+}
+}  // namespace

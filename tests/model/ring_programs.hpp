@@ -88,9 +88,11 @@ template <class Ring>
 void produce(Ring& ring, const shape& s, int id, int attempts, tally& sent, mc::cell<int>& note) {
   for (int i = 0; i < attempts; ++i) {
     if (s.push_batch != 0) {
-      const std::size_t n = ring.push_n(s.push_batch, [&](auto& cell, std::size_t k) {
-        cell.construct(id, i * 10 + static_cast<int>(k));
-      });
+      const std::size_t n = ring.push_n(s.push_batch,
+                                        [&](auto& cell, std::size_t k) {
+                                          cell.construct(id, i * 10 + static_cast<int>(k));
+                                        })
+                                .count();
       for (std::size_t k = 0; k < n; ++k) sent.add(id, i * 10 + static_cast<int>(k));
       continue;
     }
@@ -256,7 +258,7 @@ auto closed_then_pop_program(told_by how, std::size_t capacity = 1) {
       const auto build = [](auto& cell, std::size_t = 0) { cell.construct(0, 0); };
       const bool closed = how == told_by::is_closed ? ring.is_closed()
                           : how == told_by::push    ? ring.push(build) == status::closed
-                                                    : ring.push_n(1, build) == 0;
+                                                    : ring.push_n(1, build).count() == 0;
       if (!closed) return;
       mc::require(ring.pop([](item&) {}) == status::closed, "empty after the close was seen");
     });

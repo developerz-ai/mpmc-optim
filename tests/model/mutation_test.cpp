@@ -82,6 +82,8 @@ void run_waiting_programs(hunt& h) {
   h.with("one consumer sleeps", one_consumer_sleeps<Cfg>(1, 1));
   h.with("one producer sleeps", one_producer_sleeps<Cfg>());
   h.with("producer closes", producer_closes<Cfg>());
+  h.with("a batch of pushes races a sleeper", batch_races_a_sleeper<Cfg>(true));
+  h.with("a batch of pops races a sleeper", batch_races_a_sleeper<Cfg>(false));
   if constexpr (!Cfg::single_producer) {
     h.with("close wakes a producer", close_wakes_producers<Cfg>(1));
     h.with("close with a push in flight", close_with_push_in_flight<Cfg>());
@@ -108,6 +110,11 @@ void weaken_each_ring_order() {
     if (sizeof...(Roles) != 0 &&
         (member == ring_member::tail_guess || member == ring_member::closing_publish ||
          member == ring_member::closing_observe)) {
+      return;
+    }
+    // The plain hand-off of a run is the ring's, and only where it parks (detail/handoff.hpp).
+    if ((!parks || sizeof...(Roles) != 0) &&
+        (member == ring_member::batch_publish || member == ring_member::batch_release)) {
       return;
     }
     if constexpr (mutant::template changes_something<parks>) {
@@ -174,6 +181,19 @@ TEST("eventcount: each ordering, one step weaker") {
   [&]<std::size_t... I>(std::index_sequence<I...>) {
     (one(std::integral_constant<std::size_t, I>{}), ...);
   }(std::make_index_sequence<eventcount_member_names.size()>{});
+}
+
+// push_n or pop_n followed by the wake of a single operation. The library cannot write it:
+// waiting::wake takes the run. This is what it would do.
+TEST("waiting: a plain run followed by the look of a handshake") {
+  hunt push;
+  push.with("a batch of pushes races a sleeper",
+            batch_races_a_sleeper<broken_eventcount<looks_with_a_load>>(true));
+  push.must_be_caught("push_n, then a load of the waiters");
+  hunt pop;
+  pop.with("a batch of pops races a sleeper",
+           batch_races_a_sleeper<broken_eventcount<looks_with_a_load>>(false));
+  pop.must_be_caught("pop_n, then a load of the waiters");
 }
 
 TEST("waiting: without the recheck, the wake chain or the wake on close") {

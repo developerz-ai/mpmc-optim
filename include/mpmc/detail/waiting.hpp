@@ -12,7 +12,8 @@
 //   Close with a push in flight. close() publishes the bit, then wakes everyone; consumers see
 //   `empty`, not `closed`, and sleep again. The late publish wakes one, and closed-and-drained
 //   counts as actionable, so the chain carries `closed` to every sleeper.
-//   Bulk. One notify(n) after the last publish; if it wakes fewer than n, chaining covers it.
+//   Bulk. One notify(n) after the last publish; if it wakes fewer than n, chaining covers it. How
+//   the run's slots were handed over decides which notify: wake() takes the run, never a count.
 //
 // A stop token ends a wait too. Its callback interrupts the eventcount, and the waiter looks at the
 // token after prepare(): see eventcount::interrupt.
@@ -33,6 +34,7 @@
 #include "config.hpp"
 #include "eventcount.hpp"
 #include "park.hpp"
+#include "run.hpp"
 #include "side.hpp"
 #include "spin.hpp"
 
@@ -165,12 +167,24 @@ struct sleepers<Cfg, true> {
 template <class Cfg>
 class waiting {
  public:
-  // After a publish that side S waits for.
+  // After one publish that side S waits for, made with the handshake store: a single push or
+  // pop, a link, a spare. There is no such call with a count: a run brings its own (below).
   template <side S>
-  void wake(std::size_t n) noexcept {
+  void wake_one() noexcept {
+    if constexpr (Cfg::parks) sleepers_of<S>().notify(1);
+  }
+  // After a core's push_n or pop_n: up to as many sleepers as slots moved, found with the look
+  // that the run's hand-off needs (run.hpp).
+  template <side S>
+  void wake(const run& moved) noexcept {
     if constexpr (Cfg::parks) {
       constexpr std::size_t most = std::numeric_limits<std::uint32_t>::max();
-      sleepers_of<S>().notify(static_cast<std::uint32_t>(std::min(n, most)));
+      const auto n = static_cast<std::uint32_t>(std::min(moved.count(), most));
+      if (moved.plain()) {
+        sleepers_of<S>().notify_after_batch(n);
+      } else {
+        sleepers_of<S>().notify(n);
+      }
     }
   }
   // After close().

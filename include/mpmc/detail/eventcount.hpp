@@ -2,7 +2,8 @@
 // the epoch are separate words, so a notify that finds nobody waiting is one load.
 //
 //   waiter:    key = prepare();  recheck the queue;  success: cancel()   failure: wait(key)
-//   notifier:  publish to the queue;  notify(n)
+//   notifier:  publish to the queue;  notify(n), or notify_after_batch(n) when the publishes were
+//              release stores
 //
 // No lost wakeup. Four seq_cst operations form a store-load (Dekker) pair with one total order S:
 // the notifier's publish P (Cfg::orders: push_publish, pop_release, closing_publish and
@@ -13,6 +14,15 @@
 //     the bump: the kernel compares epoch and key under its queue lock, so the waiter refuses to
 //     sleep or is asleep in time for the wake. A key read after it: that acquire read of the
 //     release bump orders P before R, so R sees the publish. The epoch needs no seq_cst.
+// After a batch. A run of slots published with release stores (orders.hpp: batch_publish,
+// batch_release) is in no total order, and a load of the waiter count orders nothing against it.
+// There the look is an RMW that changes nothing, N'. The count is only ever written by RMWs, so N'
+// and A are in its modification order, and every write between them continues N's release sequence:
+//   N' before A: A, an acquire, happens-after N', and so after every store of the batch and all
+//     else the notifier had done or seen. The recheck R sees it.
+//   A before N': N' reads A's count or a later one, so it counts the waiter unless that has left.
+// Stronger than the pair above in what the waiter sees, and dearer: an RMW on a line that notify()
+// only reads. Its hazard is the other function: notify() after such a batch loses a wakeup.
 // The count goes down relaxed: late costs a notifier a spare wake; early is impossible, a waiter
 // decrements after its own increment.
 // A timeout racing a wake: wait() may report the deadline and still have taken the wake, without
@@ -43,6 +53,11 @@ struct eventcount_orders {
   static constexpr std::memory_order announce = std::memory_order_seq_cst;
   // The notifier's half: the caller published, then this load looks for waiters.
   static constexpr std::memory_order look = std::memory_order_seq_cst;
+  // The notifier's half after a batch of release stores: an RMW that adds nothing. Pairs with
+  // announce, an RMW of the same word: whichever is later reads the other through RMWs only. Release
+  // is all it needs, since an announce that comes later is an acquire and the one that came before
+  // is counted by atomicity. A seq_cst load in its place orders nothing against the stores.
+  static constexpr std::memory_order batch_look = std::memory_order_release;
   static constexpr std::memory_order leave = std::memory_order_relaxed;
   static constexpr std::memory_order epoch_bump =
       std::memory_order_release;  // pairs with epoch_read
@@ -78,9 +93,15 @@ class alignas(destructive_size) eventcount {
     return in_time;
   }
 
-  // Wakes up to n waiters. Call after a seq_cst publish.
+  // Wakes up to n waiters. Call after a seq_cst publish, and after nothing weaker.
   void notify(std::uint32_t n) noexcept {
     if (waiters_.load(Orders::look) != 0) [[unlikely]]
+      wake(n);
+  }
+  // The same after publishes that were release stores, any number of them. Right after seq_cst
+  // publishes too, and dearer there.
+  void notify_after_batch(std::uint32_t n) noexcept {
+    if (waiters_.fetch_add(0, Orders::batch_look) != 0) [[unlikely]]
       wake(n);
   }
   void notify_all() noexcept { notify(~std::uint32_t{0}); }

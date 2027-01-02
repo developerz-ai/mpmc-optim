@@ -123,7 +123,7 @@ auto spare_set_aside() {
         s.consumer_is_inside.wait();
         mc::assume(detail::ref::is_null(q.chain.pool().stack_word()));
       });
-      if (popped == status::ok) q.waiting.template wake<side::producer>(1);
+      if (popped == status::ok) q.waiting.template wake_one<side::producer>();
     });
     p.thread(
         [&s, push] {

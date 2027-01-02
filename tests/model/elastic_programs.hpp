@@ -90,13 +90,13 @@ struct elastic_state {
 template <class Cfg>
 status elastic_push(elastic_parts<Cfg>& q, int producer, int number) {
   const status s = q.chain.push([&](auto& cell) noexcept { cell.construct(producer, number); });
-  if (s == status::ok) q.waiting.template wake<side::consumer>(1);
+  if (s == status::ok) q.waiting.template wake_one<side::consumer>();
   return s;
 }
 template <class Cfg>
 status elastic_pop(elastic_parts<Cfg>& q, tally& into) {
   const status s = q.chain.pop([&](item& v) noexcept { into.add(v); });
-  if (s == status::ok) q.waiting.template wake<side::producer>(1);
+  if (s == status::ok) q.waiting.template wake_one<side::producer>();
   return s;
 }
 template <class Cfg>
@@ -132,19 +132,20 @@ void elastic_step(elastic_state<Cfg>& state, char op, std::size_t id, mc::cell<i
       break;
     }
     case 'U': {
-      const std::size_t n = q.chain.push_n(2, [&](auto& cell, std::size_t i) noexcept {
+      const detail::run moved = q.chain.push_n(2, [&](auto& cell, std::size_t i) noexcept {
         cell.construct(producer, number + static_cast<int>(i));
       });
-      if (n != 0) q.waiting.template wake<side::consumer>(n);
+      const std::size_t n = moved.count();
+      if (n != 0) q.waiting.template wake<side::consumer>(moved);
       for (std::size_t i = 0; i < n; ++i)
         state.sent[id].add(producer, number + static_cast<int>(i));
       number += 2;
       break;
     }
     case 'O': {
-      const std::size_t n =
+      const detail::run moved =
           q.chain.pop_n(2, [&](item& v, std::size_t) noexcept { state.received[id].add(v); });
-      if (n != 0) q.waiting.template wake<side::producer>(n);
+      if (moved.count() != 0) q.waiting.template wake<side::producer>(moved);
       break;
     }
     case 'c': elastic_close(state); break;
@@ -361,7 +362,7 @@ auto elastic_closed_then_pop(told_by how, std::size_t segments, std::size_t clos
       const auto build = [](auto& cell, std::size_t = 0) noexcept { cell.construct(0, 0); };
       const bool closed = how == told_by::is_closed ? q.chain.is_closed()
                           : how == told_by::push    ? q.chain.push(build) == status::closed
-                                                    : q.chain.push_n(1, build) == 0;
+                                                    : q.chain.push_n(1, build).count() == 0;
       if (!closed) return;
       mc::require(q.chain.pop([](item&) noexcept {}) == status::closed,
                   "empty after the close was seen");

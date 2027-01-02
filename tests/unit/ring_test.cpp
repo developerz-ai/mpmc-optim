@@ -88,13 +88,16 @@ class erased_ring final : public any_ring {
     });
   }
   std::size_t push_n(std::size_t max, int first) override {
-    return ring_.push_n(
-        max, [&](auto& cell, std::size_t i) { cell.construct(first + static_cast<int>(i)); });
+    return ring_
+        .push_n(max,
+                [&](auto& cell, std::size_t i) { cell.construct(first + static_cast<int>(i)); })
+        .count();
   }
   std::size_t pop_n(std::size_t max, int first) override {
-    return ring_.pop_n(max, [&](tracked& t, std::size_t i) {
-      MPMC_CHECK_EQ(t.value(), first + static_cast<int>(i));
-    });
+    return ring_
+        .pop_n(max, [&](tracked& t,
+                        std::size_t i) { MPMC_CHECK_EQ(t.value(), first + static_cast<int>(i)); })
+        .count();
   }
   bool close() override { return ring_.close(); }
   bool is_closed() const override { return ring_.is_closed(); }

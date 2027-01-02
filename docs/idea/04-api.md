@@ -35,7 +35,7 @@ Start with `queue`. Move when its row below does not fit. Algorithms and proofs:
 | `closed` from a pop | closed and drained, final | same | same | every shard closed and drained, final |
 | A thread stalls mid-operation | pushes and pops behind its slot wait | the others go on, one slot short | consumers wait at its element; the chain grows behind a producer, up to the limit; its segment is not reused | stops as its shard would; other shards go on |
 | Progress | mutex-free | lock-free ([what that covers](06-progress-and-reclamation.md#what-policylock_free-claims)) | mutex-free | mutex-free (shards lock-free with the policy) |
-| Bulk | one claim, consecutive | single operations in a row | one claim, ends with its segment | one shard per claim |
+| Bulk | one claim, consecutive | chunks of up to 16, one claim each, not adjacent | one claim, ends with its segment | one shard per claim |
 | Allocates | constructor | constructor | constructor, a push that grows, `reserve_segments()` | constructor |
 | Calls are made on | queue or handle | queue or handle | queue or handle | handles only |
 
@@ -257,10 +257,10 @@ A policy of `queue` and of `sharded_queue`: the same calls on another ring (SCQ,
 | Point | Contract |
 |---|---|
 | Stalled push or pop | Keeps one slot, with its element if it has one. `full` can come with fewer than `capacity()` elements inside |
-| Stalled bulk call | Promised: no more slots than elements it was asked for. Today it holds one at a time; a claim for several at once may come in a 1.x release |
+| Stalled bulk call | Promised: no more slots than elements it was asked for. Today at most 16, the chunk it is in, and never more than it was asked for or than `capacity()`: so one stopped bulk call can hold every slot of a queue of 16 or fewer, and pushes then say `full` with nothing inside. The 16 may change in a 1.x release, the promise not |
 | `empty` | Also the answer after `close()` while an accepted push is still in flight; `closed` comes once it has landed |
-| Bulk | Single operations in a row: elements of one batch keep their order, another producer's element may land between them |
-| Cost | 6 RMWs a push and 4 a pop, against 1 and 1 |
+| Bulk | Chunks of up to 16 elements, one claim each: elements of one batch keep their order, another producer's element may land between them. A chunk goes in whole or not at all, so a `try_` batch that a `close()` meets stops at a chunk's edge |
+| Cost | 6 RMWs a push and 4 a pop, against 1 and 1. In a bulk call, per element of a chunk of `n`: `2 + 4/n` and `2 + 2/n` |
 | Roles | One `single_` side changes nothing. Both select the wait-free SPSC ring, and `lock_free` has no effect |
 | Capacity | Rounded up as for `queue`; the largest legal request is half as large |
 
@@ -293,7 +293,7 @@ A policy of `queue` and of `sharded_queue`: the same calls on another ring (SCQ,
 | `full` | The handle's shard had no free slot ready. A producer can have `shard_capacity()` in flight, not `capacity()` |
 | `empty` | Each shard looked at once: the home shard first, then the others. An element pushed meanwhile to a shard already passed is missed |
 | `closed`, `close()` | `close()` closes every shard; a racing push lands or is refused, never lost. `closed` is exact and final |
-| Bulk | A push goes to the handle's shard (one claim per run; single operations with `lock_free`). A pop takes from the first shard that has anything: a short count says nothing about the others |
+| Bulk | A push goes to the handle's shard (one claim per run; chunks of up to 16 with `lock_free`). A pop takes from the first shard that has anything: a short count says nothing about the others |
 | Errors | 0 shards or slots: `invalid_argument`; too many shards (32-bit count) or slots: `length_error` |
 | Refused | `single_producer`, `single_consumer` |
 

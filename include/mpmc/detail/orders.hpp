@@ -5,7 +5,8 @@
 // waiters" against "announce, then recheck". Every ring access that can be the publish or part of
 // the recheck is then seq_cst: the slot hand-offs, close, and the tail load that must not miss a
 // close. On x86 that costs a publish an xchg; on AArch64 it is the same instruction. The other half
-// is eventcount_orders. See docs/idea/07-waiting.md.
+// is eventcount_orders. See docs/idea/07-waiting.md. The exception is a run of slots, batch_publish
+// and batch_release, whose handshake is one RMW on the waiter count.
 #pragma once
 
 #include <atomic>
@@ -34,6 +35,14 @@ struct ring_orders {
   static constexpr std::memory_order pop_observe = handshake_load;  // pairs with push_publish
   static constexpr std::memory_order pop_claim = std::memory_order_relaxed;
   static constexpr std::memory_order pop_release = handshake_store;  // pairs with push_observe
+
+  // A run of handoff::plain_from slots or more in a queue that parks (handoff.hpp). Same pairs as
+  // push_publish and pop_release, which is all that the element and its destruction need. The
+  // store-load handshake of each slot is replaced by one RMW after the run (eventcount:
+  // batch_look), which releases all of them to whoever announces itself later. Not used by a queue
+  // that does not park: its push_publish is this order already.
+  static constexpr std::memory_order batch_publish = std::memory_order_release;  // pop_observe
+  static constexpr std::memory_order batch_release = std::memory_order_release;  // push_observe
 
   // Close. A `closed` result happens-after the close() call that caused it.
   static constexpr std::memory_order close_publish =

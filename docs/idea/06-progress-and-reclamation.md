@@ -44,7 +44,7 @@ Code: [`detail/scq_ring.hpp`](../../include/mpmc/detail/scq_ring.hpp). Algorithm
 | `close()` | Wait-free: one `fetch_or` | |
 | `closed` from a pop | Waits for every committed push | By contract: `closed` means no element will ever come. A push stalled after its commit will deliver one. Until then pops answer `empty`, and blocking pops sleep and are woken by that push |
 
-A thread stopped at any step holds at most one index and one ticket:
+A thread stopped at any step of a single call holds at most one index and one ticket; in a bulk call, those of its chunk, at most 16 ([Chunks](#chunks)):
 
 | Stopped | Holds | Others |
 |---|---|---|
@@ -53,6 +53,8 @@ A thread stopped at any step holds at most one index and one ticket:
 | Push, between its ticket and its entry CAS | also a ticket of `used` | the consumer of that ticket bumps the entry's lap and goes on; the late CAS fails and the push takes a new ticket |
 | Pop, between its ticket and its entry | the element at that entry, if a push puts one there | later elements are popped past it. That one element is delivered when the thread resumes: order between it and later ones is then not FIFO **in time of delivery**, but still a legal linearization, since the stalled pop was called first |
 | Pop, with an index | one index, and the element it is taking | as a stalled push |
+| Bulk push, inside a chunk of `n` | `n` indices and up to `n` tickets of `used`; past the commit, on the first cell only, also `closed` | capacity is `C − n`: in a ring of 16 slots or fewer it can be 0, and every push says `full` until the thread resumes. Pops go on; consumers pass its tickets as they pass one |
+| Bulk pop, inside a chunk of `n` | up to `n` tickets of `used`, then `n` indices and their elements | those elements are delayed, not lost; later ones are popped past them. Capacity is `C − n` |
 
 Why some operation always completes (lock-freedom of the core):
 
@@ -63,6 +65,24 @@ Why some operation always completes (lock-freedom of the core):
 - So an infinite run with no completed operation would need infinitely many consumer tickets while no index is put and none is consumed. The indices in the ring are then a fixed, finite set, every sighting is of one of them at or beyond a head that only moves forward, and without a pop that takes an index each taker takes at most one more ticket without a sighting, plus one for each store of `tickets` that a pop in flight still owes: the tickets are finite. Nothing in the tree checks that argument as a whole. Two reviews did, with programs of their own: on 2026-12-30 every sequentially consistent interleaving of a transcription of the whole core, at capacity 1 and 2 with up to six threads, pollers that poll for ever included. Each finished graph is finite, and its only cycles are refused polls.
 
 Not lock-free in a stronger sense: one thread can starve, since another producer's elements can keep taking the consumers past its ticket. Wait-freedom is wCQ's subject, not ours. What cannot happen any more is that the other side's **refused** calls starve it: v0.2.0 let every poll of an empty ring take a ticket (03, third failure).
+
+### Chunks
+
+A bulk call moves chunks of up to 16 elements: one `fetch_add` for the chunk's tickets on each index ring and, for a push, one commit. Code: [`detail/scq_chunk.hpp`](../../include/mpmc/detail/scq_chunk.hpp), `put_all` and `take_all` in [`detail/scq_index.hpp`](../../include/mpmc/detail/scq_index.hpp). No ordering is new. A chunk of one element, which is every chunk at capacity 1, is the single operation itself.
+
+| Claim | Argument | Attacked with |
+|---|---|---|
+| Each ticket is still a turn of its own | A chunk's tickets are `n <= C` consecutive words, so `n` different entries of the `2C`. Each is used by `put_at` or by the steps of a single pop, once, in ticket order. A thread with `n` tickets is `n` single operations that got their tickets early and run one after the other: every state the entry table allows a slow thread, it allows this one. Tickets in hand never outnumber indices in hand, so at most `C` are out, as before | `model_scq_batch`: bulk against bulk and single, capacity 1, 2 and 4, look mode and tickets mode |
+| Order | `put_all` puts its indices in the order given, each at the lowest ticket in hand that still takes one, and takes more tickets only for what is left: ascending tickets, so one producer's elements keep their order (I2). Another producer's may sit between | the oracle of every ring program |
+| A consumer takes only as many tickets as it saw indices | `take_all` looks first, always (head, tail, entries, head: the look of a single pop), and takes the tickets from the head to the end of the first run of indices, never more than it has room for, since any of them may find an index. So every ticket follows a sighting, a ring hands out at most one ticket per taker for an element, and the lock-freedom argument above holds as for look mode. `0` comes from the look only: exact | "more threads than slots", three bulk poppers and three bulk pushers at capacity 2; "never `empty` with an element inside" |
+| The mode word | A bulk taker neither reads nor writes it. It never takes a ticket without a sighting, so it adds none to the tickets that the argument for tickets mode counts, and it never owes a store of `look` | the same programs from tickets mode |
+| Close | All tickets of a chunk come from one `fetch_add` on the word `close()` writes: the chunk is before the close, whole, or its first word carries the bit and it gives its indices back. Then `n` tickets stay unfilled where a single push leaves one. A look covers a whole lap and takes an index of a later lap for one, so consumers walk past them as before, `n` at a time | "tickets that a close leaves unfilled do not hide an element", one and two attempts; unit test "tickets that a close leaves unfilled" |
+| `closed` stays exact with one commit | The commit is on the chunk's first cell, before any element is built, and `commit_done` follows the last index into `used`. A seal walk ends only after it sealed every cell, so not while that count stands: `empty`, not `closed`, until the whole chunk is in. A first cell that was sealed before refuses the commit, and the chunk gives up whole. The other cells may be sealed meanwhile: a seal refuses commits, and the chunk makes none there. Indices never used are taken by one CAS before the tickets, so a seal that read the count before belongs to a close the tickets will see | "a close races it, and closed means drained": six shapes, and with sleepers "the close in the middle" |
+| `empty` and `full` | Answered by the single operations: `pop_n` and `push_n` return a count, and the queue asks a single pop or push why it was 0. `full` can now come `n` elements early while one bulk call is in flight, and at capacity `<= 16` with nothing inside | `stress_scq`, contract `per_element`, and two histories written by hand |
+| A chunk larger than the capacity | Cannot be asked for: a call moves at most `capacity()` elements and a chunk at most what is left of that | "asked for more than the capacity", 3 and 5 of 2 |
+| Progress | A retry of `put_all` is a ticket that a consumer passed, and a retry of `take_all` a ticket that found nothing after a sighting: both are the retries of the single operations, bounded by the same count of consumer tickets | `stress_progress`: a thread stopped after each step of a bulk push and of a bulk pop of two; the others push and pop three laps |
+
+Seen red on purpose, 2027-01-01, each by an edit of the headers that was taken back: `commit_done` before the chunk's indices are in, and a chunk that ignores the closed bit of its tickets ("closed was reported before the last element", `model_scq_batch`); `put_all` in reverse order ("out of order"); a taker that takes as many tickets as it has room for (correct, so the model checker passes it; 9.9 tickets per element for a bound of 6 in `tickets_test`); tickets of a chunk handed out twice (`sim_queues`, 11 runs). The model checker exhausts the two- and three-thread programs of up to about 70 000 executions and samples the rest (400 000 in order, then 30 000 at random): its output says which.
 
 ### Tickets per element
 
@@ -83,6 +103,20 @@ Not lock-free in a stronger sense: one thread can starve, since another producer
 - What grows: the number of threads. Each taker can lose the race for the same element once (about a quarter of 32 pollers do), and each slow producer in flight leaves a ticket unfilled that a consumer passes on its way to an element: 2.7 to 3.0 tickets per push with 32 slow producers and one consumer, 3.9 with four (64 times slower).
 - Asserted, not proved: `takers + 3` where one side waits for a single slower thread, `threads + 4` at equal speed, 2.5 per push for a single slow producer, and no call that takes more tickets than there are threads. The first is where a threshold of 1 fails (one ticket for every taker after each put and each look), the last where a sighting worth more than the way to its index does (84 to 172 tickets in one call for 14 or 15).
 - Without the catch-up of the tail the single slow producer pays 9.6 tickets per push with 32 pollers: one for each consumer that ran ahead of it.
+
+**Chunks cost more tickets, and fewer RMWs.** The bound is the same, `2 × takers + 2` with one producer, by the same argument: a bulk taker's tickets follow a look, one per index seen. What changes is how often a late ticket does harm. A producer holds the tickets of its chunk before it fills them, so a taker's ticket that comes late meets one where a single push had none out; and a taker that lost the race for a run of indices has as many tickets to lose as the run was long. Counted on the fair schedule above, capacity 64, 2027-01-01, tickets per element:
+
+| Load | Single calls | Batches of 8 | Batches of 40 (three chunks) | Asserted for batches |
+|---|---|---|---|---|
+| 1 producer, 2 consumers, equal speed | 4.5 | 4.5 | 4.6 | 6 (proved) |
+| 1 producer 8 times slower, 2 pollers | 4.5 | 4.8 | 4.6 | 6 (proved) |
+| 1 producer 8 times slower, 6 pollers | 5.7 | 7.2 | 6.9 | 14 (proved) |
+| 6 producers, 1 consumer 8 times slower | 5.2 | 6.5 | 6.4 | 9 |
+| 16 producers 8 times slower, 4 consumers | 5.5 | 7.8 | 11.2 | 14 |
+
+- One call: up to 331 tickets for 40 elements (8.3 each) with 16 slow producers. Asserted, not argued: 10 for each element asked for.
+- Worst case, argued: a consumer on its way to an index spends every unfilled ticket in front of it, which is at most the other indices in hand, `C − 1`. With single calls that many threads would have to be in flight; with chunks, a sixteenth of them.
+- Shared RMWs per element, a chunk of `n`: push `2 + 4/n` (6 single), pop `2 + 2/n` (4 single).
 
 Test: [`tests/sim/tickets_test.cpp`](../../tests/sim/tickets_test.cpp), no clock.
 
@@ -176,7 +210,7 @@ Standard library, C++26: hazard pointers ([P2530R3](https://wg21.link/p2530r3), 
 | Design | A thread stalls forever | Memory bound |
 |---|---|---|
 | Bounded ring A, B | Queue stops delivering past its ticket | Fixed at construction |
-| SCQ (`policy::lock_free`) | It holds one index, with its element if it has one, until it resumes: capacity is one less. `closed` waits for it if it is a committed push | Fixed |
+| SCQ (`policy::lock_free`) | It holds one index, with its element if it has one, until it resumes: capacity is one less. In a bulk call: up to 16. `closed` waits for it if it is a committed push | Fixed |
 | `elastic_queue` | Stalled producer: consumers stop at its element and the chain grows behind it. Stalled consumer or spare holder: that segment is not reused | Segments up to the limit, kept until the destructor |
 | Alternative: unbounded + hazard pointers | Its 1 to 2 protected segments stay allocated | live elements + threads × protected segments |
 | Alternative: unbounded + epochs | No segment is ever freed again | none |

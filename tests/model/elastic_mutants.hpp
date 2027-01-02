@@ -179,7 +179,7 @@ template <class Cfg>
 struct room_wake<Cfg, true> {
   explicit room_wake(waiting<Cfg>& sleepers) noexcept : sleepers_(&sleepers) {}
   void operator()(room what) const noexcept {
-    if (what != Cfg::orders::silent_room) sleepers_->template wake<side::producer>(1);
+    if (what != Cfg::orders::silent_room) sleepers_->template wake_one<side::producer>();
   }
 
  private:

@@ -41,6 +41,8 @@ enum class ring_member : std::uint8_t {
   pop_observe,
   pop_claim,
   pop_release,
+  batch_publish,
+  batch_release,
   close_publish,
   close_observe,
   closing_publish,
@@ -51,11 +53,13 @@ enum class ring_member : std::uint8_t {
   hint,
   quiescent,
 };
-inline constexpr std::array<std::string_view, 17> ring_member_names{
-    "tail_guess",    "push_observe",  "push_claim",      "push_publish",
-    "head_guess",    "pop_observe",   "pop_claim",       "pop_release",
-    "close_publish", "close_observe", "closing_publish", "closing_observe",
-    "claim_retry",   "owner_load",    "owner_claim",     "hint",
+inline constexpr std::array<std::string_view, 19> ring_member_names{
+    "tail_guess",      "push_observe",    "push_claim",
+    "push_publish",    "head_guess",      "pop_observe",
+    "pop_claim",       "pop_release",     "batch_publish",
+    "batch_release",   "close_publish",   "close_observe",
+    "closing_publish", "closing_observe", "claim_retry",
+    "owner_load",      "owner_claim",     "hint",
     "quiescent"};
 
 template <ring_member M>
@@ -75,6 +79,8 @@ struct weakened_ring {
     static constexpr order pop_observe = load(ring_member::pop_observe, base::pop_observe);
     static constexpr order pop_claim = rmw(ring_member::pop_claim, base::pop_claim);
     static constexpr order pop_release = store(ring_member::pop_release, base::pop_release);
+    static constexpr order batch_publish = store(ring_member::batch_publish, base::batch_publish);
+    static constexpr order batch_release = store(ring_member::batch_release, base::batch_release);
     // An RMW with many producers, a store with one: the step must be valid for both.
     static constexpr order close_publish = store(ring_member::close_publish, base::close_publish);
     static constexpr order close_observe = load(ring_member::close_observe, base::close_observe);
@@ -97,6 +103,7 @@ struct weakened_ring {
            a::push_claim != b::push_claim || a::push_publish != b::push_publish ||
            a::head_guess != b::head_guess || a::pop_observe != b::pop_observe ||
            a::pop_claim != b::pop_claim || a::pop_release != b::pop_release ||
+           a::batch_publish != b::batch_publish || a::batch_release != b::batch_release ||
            a::close_publish != b::close_publish || a::close_observe != b::close_observe ||
            a::closing_publish != b::closing_publish || a::closing_observe != b::closing_observe ||
            a::claim_retry != b::claim_retry || a::owner_load != b::owner_load ||
@@ -104,9 +111,16 @@ struct weakened_ring {
   }();
 };
 
-enum class eventcount_member : std::uint8_t { announce, look, leave, epoch_bump, epoch_read };
-inline constexpr std::array<std::string_view, 5> eventcount_member_names{
-    "announce", "look", "leave", "epoch_bump", "epoch_read"};
+enum class eventcount_member : std::uint8_t {
+  announce,
+  look,
+  batch_look,
+  leave,
+  epoch_bump,
+  epoch_read
+};
+inline constexpr std::array<std::string_view, 6> eventcount_member_names{
+    "announce", "look", "batch_look", "leave", "epoch_bump", "epoch_read"};
 
 template <eventcount_member M>
 struct weakened_eventcount : detail::eventcount_orders {
@@ -115,6 +129,8 @@ struct weakened_eventcount : detail::eventcount_orders {
   static constexpr order announce =
       is(eventcount_member::announce) ? weaker_rmw(base::announce) : base::announce;
   static constexpr order look = is(eventcount_member::look) ? weaker_load(base::look) : base::look;
+  static constexpr order batch_look =
+      is(eventcount_member::batch_look) ? weaker_rmw(base::batch_look) : base::batch_look;
   static constexpr order leave =
       is(eventcount_member::leave) ? weaker_rmw(base::leave) : base::leave;
   static constexpr order epoch_bump =
@@ -122,8 +138,8 @@ struct weakened_eventcount : detail::eventcount_orders {
   static constexpr order epoch_read =
       is(eventcount_member::epoch_read) ? weaker_load(base::epoch_read) : base::epoch_read;
   static constexpr bool changes_something =
-      announce != base::announce || look != base::look || leave != base::leave ||
-      epoch_bump != base::epoch_bump || epoch_read != base::epoch_read;
+      announce != base::announce || look != base::look || batch_look != base::batch_look ||
+      leave != base::leave || epoch_bump != base::epoch_bump || epoch_read != base::epoch_read;
 };
 
 // --- Broken eventcounts -----------------------------------------------------------------------------
@@ -156,6 +172,14 @@ class skips_recheck : public detail::eventcount<Backend> {
   bool wait(key, const detail::park_deadline* deadline = nullptr) noexcept {
     return base::wait(base::prepare(), deadline);
   }
+};
+
+// The hazard of a plain run (detail/run.hpp): its wake looks for waiters with the load that
+// follows a handshake store. What waiting::wake would be if it took a count and not the run.
+template <class Backend>
+class looks_with_a_load : public detail::eventcount<Backend> {
+ public:
+  void notify_after_batch(std::uint32_t n) noexcept { this->notify(n); }
 };
 
 // close() publishes its bit and wakes nobody.

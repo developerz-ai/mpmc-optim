@@ -108,7 +108,7 @@ status try_push(producer_end<Cfg>& end, int number = 0, Look look = {}) {
     look(cell);
     cell.construct(0, number);
   });
-  if (s == status::ok) end.waiting_.template wake<side::consumer>(1);
+  if (s == status::ok) end.waiting_.template wake_one<side::consumer>();
   return s;
 }
 template <class Cfg>

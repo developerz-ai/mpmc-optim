@@ -291,20 +291,22 @@ TEST("scq_ring: interleaved keeps the cells of consecutive pushes on different l
 }
 
 TEST("scq_ring: a bulk call moves at most the capacity, whatever happens meanwhile") {
-  ring<> r(2);
+  constexpr int chunk = 16;  // scq_chunk::most: what one claim covers
+  ring<> r(2 * chunk);
+  // The elements of a chunk are taken out while the next one is built: without the cap this push_n
+  // never ends short.
   int in = 0;
-  // Each element is taken out as soon as it is in: without the cap this push_n never ends short.
-  const std::size_t pushed = r.push_n(100, [&](auto& cell, std::size_t) noexcept {
-    if (in != 0) MPMC_CHECK_EQ(pop(r, in - 1), status::ok);
+  const mpmc::detail::run pushed = r.push_n(100, [&](auto& cell, std::size_t) noexcept {
+    if (in >= chunk) MPMC_CHECK_EQ(pop(r, in - chunk), status::ok);
     cell.construct(in++);
   });
-  MPMC_CHECK_EQ(pushed, 2U);
-  MPMC_CHECK_EQ(pop(r, 1), status::ok);
-  MPMC_CHECK_EQ(push(r, 0), status::ok);
-  int out = 0;
-  const std::size_t popped = r.pop_n(
-      100, [&](tracked&, std::size_t) noexcept { MPMC_CHECK_EQ(push(r, ++out), status::ok); });
-  MPMC_CHECK_EQ(popped, 2U);
+  MPMC_CHECK_EQ(pushed.count(), std::size_t{2 * chunk});
+  MPMC_CHECK(!pushed.plain());
+  // As many are left as a chunk takes, and each one taken is replaced.
+  int out = in;
+  const mpmc::detail::run popped = r.pop_n(
+      100, [&](tracked&, std::size_t) noexcept { MPMC_CHECK_EQ(push(r, out++), status::ok); });
+  MPMC_CHECK_EQ(popped.count(), std::size_t{2 * chunk});
 }
 
 // The seal walk resumes: with a push in flight on the last cell, pops that find the ring closed
@@ -352,15 +354,17 @@ TEST("scq_ring: pushes into a closed ring leave nothing for pops to walk past") 
 TEST("scq_ring: the destructor destroys what is left, bulk calls included") {
   {
     ring<policy::static_capacity<4>> r;
-    MPMC_CHECK_EQ(r.push_n(9, [](auto& cell,
-                                 std::size_t i) noexcept { cell.construct(static_cast<int>(i)); }),
-                  4U);
+    MPMC_CHECK_EQ(
+        r.push_n(9, [](auto& cell, std::size_t i) noexcept { cell.construct(static_cast<int>(i)); })
+            .count(),
+        4U);
     int next = 0;
     MPMC_CHECK_EQ(r.pop_n(3,
                           [&](tracked& t, std::size_t i) noexcept {
                             MPMC_CHECK_EQ(t.value(), next++);
                             MPMC_CHECK_EQ(static_cast<int>(i) + 1, next);
-                          }),
+                          })
+                      .count(),
                   3U);
     MPMC_CHECK_EQ(push(r, 4), status::ok);
     MPMC_CHECK_EQ(tracked::live.load(), 2);
