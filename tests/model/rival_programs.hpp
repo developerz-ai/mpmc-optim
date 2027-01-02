@@ -112,7 +112,7 @@ auto pop_steals_the_first_of_two() {
 }
 template <class Cfg>
 std::size_t push_up_to(parts<Cfg>& q, std::size_t n) {
-  const detail::run moved = q.ring.push_n(n, [](auto& cell, std::size_t) { cell.construct(0, 0); });
+  const auto moved = q.ring.push_n(n, [](auto& cell, std::size_t) { cell.construct(0, 0); });
   if (moved.count() != 0) q.waiting.template wake<side::consumer>(moved);
   return moved.count();
 }
@@ -127,7 +127,7 @@ auto bulk_pop_steals(int sleepers) {
     p.thread([&] { mc::require(push_up_to(q, 2) == 2, "push two"); }, sleepers);
     p.thread(
         [&] {
-          const detail::run moved = q.ring.pop_n(2, [](item&, std::size_t) {});
+          const auto moved = q.ring.pop_n(2, [](item&, std::size_t) {});
           const std::size_t n = moved.count();
           if (n == 0) return;
           q.waiting.template wake<side::producer>(moved);

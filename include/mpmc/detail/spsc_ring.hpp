@@ -51,6 +51,7 @@ class spsc_ring {
  public:
   using cell = typename backend::template cell<T>;
   using allocator_type = typename Cfg::allocator;
+  using run = handshake_run;  // the counters are the hand-off
 
   // See storage for what the constructor throws. Nothing is owned yet when it does.
   explicit spsc_ring(std::size_t min_capacity, const allocator_type& a = {}, first_lap start = {})
@@ -122,7 +123,7 @@ class spsc_ring {
   // `build(cell&, std::size_t i)`, i ascending from 0, over at most two contiguous runs of cells.
   // Returns the run, handed over by the one store below: a count of 0 means full or closed.
   template <class Build>
-  run push_n(std::size_t max, Build&& build) noexcept {
+  handshake_run push_n(std::size_t max, Build&& build) noexcept {
     const word w = producer_.value.tail.load(orders::owner_load);
     if (ticket::is_closed(w)) return {};
     const std::size_t n = free_slots(w, max);
@@ -130,13 +131,13 @@ class spsc_ring {
     for_each_cell(w, n, [&](cell& c, std::size_t i) { build(c, i); });
     // push_publish: pairs with pop_observe, hands all n elements over at once.
     producer_.value.tail.store(ticket::advance(w, n), orders::push_publish);
-    return run::by_handshake(n);
+    return handshake_run::by_handshake(n);
   }
 
   // `take(T&, std::size_t i)`, i ascending from 0, over at most two contiguous runs of cells.
   // 0 means empty or closed and drained.
   template <class Take>
-  run pop_n(std::size_t max, Take&& take) noexcept {
+  handshake_run pop_n(std::size_t max, Take&& take) noexcept {
     const word h = consumer_.value.head.load(orders::owner_load);
     const std::size_t n = ready_slots(h, max);
     if (n == 0) return {};
@@ -146,7 +147,7 @@ class spsc_ring {
     });
     // pop_release: pairs with push_observe, hands all n dead slots over at once.
     consumer_.value.head.store(ticket::advance(h, n), orders::pop_release);
-    return run::by_handshake(n);
+    return handshake_run::by_handshake(n);
   }
 
   // True for the call that closed the ring. Producer role: see the header comment.

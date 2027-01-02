@@ -157,6 +157,8 @@ TEST("elastic, parking: a spare that was set aside and put back, ready or not") 
   // The consumer is in the last slot of a bulk pop: its release is a plain store.
   prove("3 x 2: a spare set aside under a pop_n of two", spare_set_aside<watched<>>(2),
         with_an_oracle());
+  prove("4 x 1: acquire() looks twice and keeps the notify of its first put",
+        acquire_keeps_the_notify<parking>(), with_an_oracle());
 }
 
 TEST("elastic, parking: a spare that was taken and put back unused") {

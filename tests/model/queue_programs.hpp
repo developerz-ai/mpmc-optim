@@ -97,13 +97,13 @@ status try_pop(parts<Cfg>& q, Look look = {}) {
 // A bulk push or pop of up to `n`, and the wake that its run asks for (detail/run.hpp).
 template <class Cfg>
 std::size_t push_some(parts<Cfg>& q, std::size_t n = 2) {
-  const detail::run moved = q.ring.push_n(n, [](auto& cell, std::size_t) { cell.construct(0, 0); });
+  const auto moved = q.ring.push_n(n, [](auto& cell, std::size_t) { cell.construct(0, 0); });
   if (moved.count() != 0) q.waiting.template wake<side::consumer>(moved);
   return moved.count();
 }
 template <class Cfg>
 std::size_t pop_some(parts<Cfg>& q, std::size_t n = 2) {
-  const detail::run moved = q.ring.pop_n(n, [](item&, std::size_t) {});
+  const auto moved = q.ring.pop_n(n, [](item&, std::size_t) {});
   if (moved.count() != 0) q.waiting.template wake<side::producer>(moved);
   return moved.count();
 }
@@ -258,7 +258,7 @@ auto bulk_push_wakes_two() {
     }
     p.thread(
         [&] {
-          const detail::run moved =
+          const auto moved =
               q.ring.push_n(2, [](auto& cell, std::size_t) { cell.construct(0, 0); });
           mc::require(moved.count() == 2, "push_n");
           q.waiting.template wake<side::consumer>(moved);
@@ -276,7 +276,7 @@ auto bulk_pop_wakes_two() {
     }
     p.thread(
         [&] {
-          const detail::run moved = q.ring.pop_n(2, [](item&, std::size_t) {});
+          const auto moved = q.ring.pop_n(2, [](item&, std::size_t) {});
           mc::require(moved.count() == 2, "pop_n");
           q.waiting.template wake<side::producer>(moved);
         },

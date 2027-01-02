@@ -33,8 +33,9 @@ namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 // What a guarded operation found. `stale`: the queue's ref has moved, nothing was touched.
 enum class found : std::uint8_t { ok, not_ready, closed, stale };
-struct batch {
-  run moved;  // how many, and the hand-off that the caller's wake must follow (run.hpp)
+template <class Run>
+struct batch_of {
+  Run moved;  // how many, and the hand-off that the caller's wake must follow (run.hpp)
   found why;  // of the attempt that ended the batch; ok when something moved
 };
 
@@ -50,6 +51,8 @@ class guarded_ring {
 
  public:
   using cell = typename ring_type::cell;
+  using run = typename slots::run;
+  using batch = batch_of<run>;
 
   // Throws what the ring throws.
   guarded_ring(std::size_t capacity, const typename Cfg::allocator& a, first_lap start)

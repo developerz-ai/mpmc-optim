@@ -142,7 +142,7 @@ auto spare_set_aside(std::size_t slots = 1) {
         const status popped = q.chain.pop(inside);
         if (popped == status::ok) q.waiting.template wake_one<side::producer>();
       } else {
-        const detail::run moved = q.chain.pop_n(
+        const auto moved = q.chain.pop_n(
             2, [&](item& v, std::size_t i) noexcept { i == 0 ? received.add(v) : inside(v); });
         if (moved.count() != 0) q.waiting.template wake<side::producer>(moved);
       }
@@ -181,6 +181,51 @@ auto spare_set_aside(std::size_t slots = 1) {
         2);
   };
 }
+// segment_pool::acquire() alone: its first look sets a spare aside and puts it back, loses the
+// last claim to another thread, and its second look finds nothing. It must still tell its caller
+// to notify: the put is owed one whatever came after. From the review of 2027-01-02.
+//   held     in the slot of a segment that it retires meanwhile: on the stack, not ready
+//   other    takes the ready spare below it, then the last claim
+template <class Cfg>
+auto acquire_keeps_the_notify() {
+  return [](mc::program& p) {
+    using pool_type = detail::segment_pool<item, Cfg>;
+    auto& pool = p.make<pool_type>(std::size_t{1}, std::size_t{4}, typename Cfg::allocator{},
+                                   detail::first_lap{1});
+    auto& step = p.make<mc::atomic<int>>();
+    const auto always = [] { return true; };
+    // Three segments exist and one claim is left. On the stack: one ready spare.
+    static_cast<void>(pool.reserve(3));
+    auto* const held = pool.acquire().segment;
+    static_cast<void>(held->push(always, [](auto& cell) noexcept { cell.construct(0, 0); }));
+    p.thread([&pool, &step, held, always] {
+      static_cast<void>(held->pop(always, [&](item&) noexcept {
+        held->close();
+        pool.retire(*held);
+        step.store(1, std::memory_order_release);
+        mc::assume(step.load(std::memory_order_relaxed) == 2);  // until the look below is over
+      }));
+    });
+    p.thread([&pool, &step] {
+      mc::assume(step.load(std::memory_order_acquire) == 1);
+      mc::assume(pool.acquire().segment != nullptr);
+      mc::assume(pool.acquire().segment != nullptr);
+    });
+    p.thread([&pool, &step] {
+      mc::assume(step.load(std::memory_order_acquire) == 1);
+      const detail::ref::word before = pool.stack_word();
+      const auto found = pool.acquire();
+      const detail::ref::word after = pool.stack_word();
+      // The other thread writes the stack three times. A fourth write is this thread's put.
+      const auto writes = detail::ref::generation(after) - detail::ref::generation(before);
+      if (found.segment == nullptr && writes >= 4) {
+        mc::require(found.notify, "a spare was put back, and the caller is not told");
+      }
+      step.store(2, std::memory_order_relaxed);
+    });
+  };
+}
+
 // The notify after a spare that was taken and put back unused, as a slot came free meanwhile.
 // The sleeper is a producer that had found no room, before the pop. In its recheck it loses the
 // claim of that slot to the producer that put the spare back, and goes on from the tail word that

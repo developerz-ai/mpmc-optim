@@ -62,6 +62,7 @@ class ring {
  public:
   using cell = typename backend::template cell<T>;
   using allocator_type = typename Cfg::allocator;
+  using run = typename slots::run;  // of push_n and pop_n: run.hpp
 
   // See storage for what the constructor throws. Nothing is owned yet when it does.
   explicit ring(std::size_t min_capacity, const allocator_type& a = {}, first_lap start = {})

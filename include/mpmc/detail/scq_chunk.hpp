@@ -54,7 +54,7 @@ struct scq_chunk {
   // `build(cell&, i)`, i ascending from 0. A chunk goes in whole or not at all. At most
   // capacity() elements: the caller's wake follows the batch, so it must end.
   template <class Build>
-  static run push_n(ring& r, std::size_t max, Build& build) noexcept {
+  static handshake_run push_n(ring& r, std::size_t max, Build& build) noexcept {
     max = std::min(max, r.capacity());
     const auto at = r.where();
     std::size_t n = 0;
@@ -66,12 +66,12 @@ struct scq_chunk {
       if (got == 0) break;
       n += got;
     }
-    return run::by_handshake(n);  // every entry write of this core is a handshake store
+    return handshake_run::by_handshake(n);  // every entry write of this core is a handshake store
   }
 
   // `take(T&, i)`, i ascending from 0. Chunks until one finds nothing and the single pop agrees.
   template <class Take>
-  static run pop_n(ring& r, std::size_t max, Take& take) noexcept {
+  static handshake_run pop_n(ring& r, std::size_t max, Take& take) noexcept {
     max = std::min(max, r.capacity());
     const auto at = r.where();
     std::size_t n = 0;
@@ -93,7 +93,7 @@ struct scq_chunk {
       index::put_all(at.free, ticket::without_closed(index::next_tickets(at.free, got)), held, got);
       n += got;
     }
-    return run::by_handshake(n);
+    return handshake_run::by_handshake(n);
   }
 
  private:

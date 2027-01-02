@@ -43,6 +43,14 @@ inline constexpr std::size_t destructive_size = 64;
 
 namespace detail {
 
+// Whether a seq_cst store is the instruction of a release store (AArch64: stlr). A store-load
+// handshake then costs the store nothing, and handoff.hpp has no cheaper hand-off to offer.
+#if defined(__aarch64__) || defined(_M_ARM64)
+inline constexpr bool seq_cst_store_is_release = true;
+#else
+inline constexpr bool seq_cst_store_is_release = false;
+#endif
+
 // Upper bound for a group that should share one line.
 inline constexpr std::size_t constructive_size = 64;
 

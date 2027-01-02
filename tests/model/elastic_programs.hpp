@@ -132,7 +132,7 @@ void elastic_step(elastic_state<Cfg>& state, char op, std::size_t id, mc::cell<i
       break;
     }
     case 'U': {
-      const detail::run moved = q.chain.push_n(2, [&](auto& cell, std::size_t i) noexcept {
+      const auto moved = q.chain.push_n(2, [&](auto& cell, std::size_t i) noexcept {
         cell.construct(producer, number + static_cast<int>(i));
       });
       const std::size_t n = moved.count();
@@ -143,7 +143,7 @@ void elastic_step(elastic_state<Cfg>& state, char op, std::size_t id, mc::cell<i
       break;
     }
     case 'O': {
-      const detail::run moved =
+      const auto moved =
           q.chain.pop_n(2, [&](item& v, std::size_t) noexcept { state.received[id].add(v); });
       if (moved.count() != 0) q.waiting.template wake<side::producer>(moved);
       break;

@@ -47,7 +47,7 @@ struct producer_end {
       return at->core.push(std::forward<Build>(build));
     }
     template <class Build>
-    run push_n(std::size_t max, Build&& build) const noexcept {
+    auto push_n(std::size_t max, Build&& build) const noexcept {
       return at->core.push_n(max, std::forward<Build>(build));
     }
     [[nodiscard]] bool push_actionable() const noexcept { return at->core.push_actionable(); }
@@ -68,8 +68,8 @@ struct producer_end {
       static_assert(S == side::consumer);
       elements->template wake_one<S>();
     }
-    template <side S>
-    void wake(const run& moved) const noexcept {
+    template <side S, bool Plain>
+    void wake(const run_of<Plain>& moved) const noexcept {
       static_assert(S == side::consumer);
       elements->template wake<S>(moved);
     }
@@ -107,8 +107,8 @@ class shard_cursor {
   // `take(T&, i)`, i ascending: the first shard that has anything gives up to `max`. The run it
   // returns has had its wake, in that shard.
   template <class Take>
-  run pop_n(std::size_t max, Take&& take) noexcept {
-    run moved;
+  auto pop_n(std::size_t max, Take&& take) noexcept {
+    typename core_for<T, Cfg>::run moved;
     const auto at = [&](shard_type& s) noexcept {
       moved = s.core.pop_n(max, take);
       if (moved.count() != 0) s.room.template wake<side::producer>(moved);
@@ -198,8 +198,8 @@ struct consumer_end {
     static void wake_one() noexcept {
       static_assert(S == side::producer);
     }
-    template <side S>
-    static void wake(const run&) noexcept {
+    template <side S, bool Plain>
+    static void wake(const run_of<Plain>&) noexcept {
       static_assert(S == side::producer);
     }
   };

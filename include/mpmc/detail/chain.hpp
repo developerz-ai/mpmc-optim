@@ -100,6 +100,8 @@ class chain {
  public:
   using cell = typename segment_type::cell;
   using allocator_type = typename Cfg::allocator;
+  using run = typename segment_type::run;
+  using batch = typename segment_type::batch;
 
   // See segment_pool for what the constructor throws. `sleepers` must outlive the chain.
   chain(waiting<Cfg>& sleepers, std::size_t segment_capacity, std::size_t max_segments,

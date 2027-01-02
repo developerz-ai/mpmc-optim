@@ -23,15 +23,22 @@
 //   A before N': N' reads A's count or a later one, so it counts the waiter unless that has left.
 // Stronger than the pair above in what the waiter sees, and dearer: an RMW on a line that notify()
 // only reads. Its hazard is the other function: notify() after such a batch loses a wakeup.
-// What a thread knows after it waited. Not its waker's publish, by the epoch: wait() ends when the
-// epoch differs from the key, and that load may return an older bump than the one that woke it.
-// With seq_cst publishes the total order covers it (waiting.hpp, wake chaining). For runs the
-// count does: it goes down with an acquire RMW (leave), which happens-after every batch_look
-// before it, as an announce does. A batch_look that comes later counts whoever is still waiting.
+// What a thread knows after it waited: everything that every waker so far had published. It
+// needs that for its own looks, the attempt after wait() and the one that decides whether it
+// passes the wake on (waiting.hpp). Neither the wake nor the epoch tells it: a park orders nothing,
+// and wait() ends on any bump, an older one than its waker's included. The total order of the
+// seq_cst publishes does not either: a load that misses a store precedes the storer's look in
+// that order, and the storer's look may be the very one that woke this thread. The count does.
+//   Every wake makes an RMW on the count before its bump: wake_mark, a release, after a notify that
+//     found waiters; a batch_look is one already.
+//   A waiter leaves the count with an acquire RMW (leave). All writes of the count are RMWs, so
+//     that RMW reads a value in the release sequence of every wake_mark and batch_look before it.
+// Assumed, as for the kernel's compare: RMWs on one word take effect in the order of real time
+// where one ends before the other begins. A thread leaves after it was woken, its waker marked
+// before it woke anybody: the leave is the later one. docs/idea/07-waiting.md has the proof.
 // Late costs a notifier a spare wake; early is impossible, a waiter decrements after its own
-// increment.
-// A timeout racing a wake: wait() may report the deadline and still have taken the wake, without
-// the ordering a wake gives. Its caller therefore passes a wake on: see waiting.hpp.
+// increment. A park that reports its deadline and has taken a wake is a woken thread like any
+// other.
 // A waiter that sleeps through exactly 2^32 notifies between its key and its sleep misses them.
 // interrupt() is for a change that is not in the queue and not seq_cst: a stop request. It skips the
 // look, so a waiter needs no store-load pair with it. Key read before the bump: the kernel refuses
@@ -63,12 +70,14 @@ struct eventcount_orders {
   // is all it needs, since an announce that comes later is an acquire and the one that came before
   // is counted by atomicity. A seq_cst load in its place orders nothing against the stores.
   static constexpr std::memory_order batch_look = std::memory_order_release;
+  // A notifier that found waiters, before its bump: an RMW that adds nothing, as batch_look, and
+  // for what comes after the sleep. Pairs with leave: whoever leaves the count later happens-after
+  // this, and so after what this thread published. A notify with nobody waiting does not pay it.
+  static constexpr std::memory_order wake_mark = std::memory_order_release;
   // The waiter takes itself off the count: after a sleep, or when its recheck found something. An
-  // acquire, for the look that follows it (wake chaining, and the attempt after a sleep): an RMW
-  // reads the last write of the count, all writes of the count are RMWs, so that write is in the
-  // release sequence of every batch_look before it, and the thread sees every run that was looked
-  // for so far. The epoch does not give that: a woken thread may read a bump older than its
-  // waker's. Nothing is released: late costs a notifier a spare wake, early is impossible.
+  // acquire, for the looks that follow it: an RMW reads the last write of the count, all writes of
+  // the count are RMWs, so that write is in the release sequence of every wake_mark and
+  // batch_look before it. Nothing is released.
   static constexpr std::memory_order leave = std::memory_order_acquire;
   static constexpr std::memory_order epoch_bump =
       std::memory_order_release;  // pairs with epoch_read
@@ -113,7 +122,7 @@ class alignas(destructive_size) eventcount {
   // publishes too, and dearer there.
   void notify_after_batch(std::uint32_t n) noexcept {
     if (waiters_.fetch_add(0, Orders::batch_look) != 0) [[unlikely]]
-      wake(n);
+      bump_and_unpark(n);  // the look was the mark
   }
   void notify_all() noexcept { notify(~std::uint32_t{0}); }
   // Wakes everybody, and turns back whoever is between prepare() and wait().
@@ -121,6 +130,11 @@ class alignas(destructive_size) eventcount {
 
  private:
   MPMC_COLD void wake(std::uint32_t n) noexcept {
+    // wake_mark: pairs with leave. What the caller published reaches whoever leaves from now on.
+    waiters_.fetch_add(0, Orders::wake_mark);
+    bump_and_unpark(n);
+  }
+  MPMC_COLD void bump_and_unpark(std::uint32_t n) noexcept {
     epoch_.fetch_add(1, Orders::epoch_bump);  // wraps: only inequality with a key matters
     if constexpr (parks_here) {
       Backend::unpark(epoch_, n, sleepers_);

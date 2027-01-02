@@ -5,13 +5,12 @@
 // Two things a ring adds to the eventcount argument (eventcount.hpp):
 //   Out-of-order publish. Ticket t + 1 may be published before t. Its notify wakes a consumer that
 //   finds nothing and sleeps again, and the one notify for t then makes two elements poppable. So
-//   a thread that slept in this call and was woken notifies its own side again if the ring is
-//   still actionable (wake chaining); one that timed out in its sleep always does. A wake is
-//   thus spent on an element or passed on; the ring answers "not actionable" only after seeing
-//   the awaited slot unpublished, and that slot's publish brings the next notify: a seq_cst store
-//   that the look missed is later in the total order, and a run that it missed has its look for
-//   waiters after this thread left the count (eventcount.hpp: leave). docs/idea/07-waiting.md
-//   lists every look that ends in a sleep or in no notify.
+//   a thread that slept in this call, woken or timed out, notifies its own side again if the ring
+//   is still actionable (wake chaining). A wake is thus spent on an element or passed on. The
+//   look that says "not actionable" is made after the thread left the waiter count, so it sees
+//   what every waker so far had published (eventcount.hpp: wake_mark, leave): what it misses is
+//   published by a thread that has yet to look for waiters. docs/idea/07-waiting.md has the
+//   proof, and lists every look that ends in a sleep or in no notify.
 //   Close with a push in flight. close() publishes the bit, then wakes everyone; consumers see
 //   `empty`, not `closed`, and sleep again. The late publish wakes one, and closed-and-drained
 //   counts as actionable, so the chain carries `closed` to every sleeper.
@@ -178,8 +177,8 @@ class waiting {
   }
   // After a core's push_n or pop_n: up to as many sleepers as slots moved, found with the look
   // that the run's hand-off needs (run.hpp).
-  template <side S>
-  void wake(const run& moved) noexcept {
+  template <side S, bool Plain>
+  void wake(const run_of<Plain>& moved) noexcept {
     if constexpr (Cfg::parks) {
       constexpr std::size_t most = std::numeric_limits<std::uint32_t>::max();
       const auto n = static_cast<std::uint32_t>(std::min(moved.count(), most));
@@ -287,14 +286,10 @@ class waiting {
         tally.parked();
         const bool in_time = sleepers.wait(key, deadline);
         auto r = attempt();
-        if (!in_time) {
-          // A park that reports its deadline may still have taken a wake, and orders nothing: the
-          // attempt above may predate the publish behind that wake. Whatever it found, the wake
-          // goes on to another sleeper, who rechecks after it.
-          sleepers.notify(1);
-          return r;
-        }
-        if (!must_wait(status_of(r))) return leave(std::move(r));
+        // A park that reports its deadline may still have taken a wake. It has left the count
+        // since, as every woken thread: its attempt and its look in leave() see what the waker
+        // published (eventcount.hpp), and the wake is passed on by the rule of all of them.
+        if (!in_time || !must_wait(status_of(r))) return leave(std::move(r));
       }
     }
   }

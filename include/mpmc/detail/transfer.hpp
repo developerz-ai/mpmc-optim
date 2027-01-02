@@ -92,7 +92,7 @@ struct transfer {
   // a sleep needs. `build(cell&, i)`, i ascending from 0.
   template <class Q, class Build>
   static bulk_result push_run(Q& q, std::size_t max, Build&& build) noexcept {
-    const run moved = q.core_.push_n(max, build);
+    const auto moved = q.core_.push_n(max, build);
     if (moved.count() != 0) {
       q.waiting_.template wake<side::consumer>(moved);
       return {moved.count(), status::ok};
@@ -105,7 +105,7 @@ struct transfer {
   template <class Q, class Take>
   static bulk_result pop_run(Q& q, std::size_t max, Take&& take) noexcept {
     using T = typename Q::value_type;
-    const run moved = q.core_.pop_n(max, [&](T& v, std::size_t) noexcept { take(v); });
+    const auto moved = q.core_.pop_n(max, [&](T& v, std::size_t) noexcept { take(v); });
     if (moved.count() != 0) {
       q.waiting_.template wake<side::producer>(moved);
       return {moved.count(), status::ok};

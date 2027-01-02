@@ -47,8 +47,8 @@ struct shard<T, Cfg> {
     void wake_one() noexcept {
       shared->template wake_one<S>();
     }
-    template <side S>
-    void wake(const run& moved) noexcept {
+    template <side S, bool Plain>
+    void wake(const run_of<Plain>& moved) noexcept {
       shared->template wake<S>(moved);
     }
     void wake_all() noexcept { shared->wake_all(); }

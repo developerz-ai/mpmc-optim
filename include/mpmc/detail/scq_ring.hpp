@@ -103,6 +103,7 @@ class scq_ring {
  public:
   using cell = typename backend::template cell<T>;
   using allocator_type = typename Cfg::allocator;
+  using run = handshake_run;  // every hand-off of this core is a handshake store
 
   // See storage for what the constructor throws. Nothing is owned yet when it does.
   explicit scq_ring(std::size_t min_capacity, const allocator_type& a = {}, first_lap start = {})

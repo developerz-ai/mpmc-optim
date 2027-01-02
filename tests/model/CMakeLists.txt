@@ -33,7 +33,10 @@ mpmc_add_model_test(model_batch SOURCES batch_test.cpp LABELS model TIMEOUT 900)
 mpmc_add_model_test(model_stop SOURCES stop_test.cpp LABELS model TIMEOUT 600)
 mpmc_add_model_test(model_close SOURCES close_test.cpp LABELS model TIMEOUT 600)
 
-mpmc_add_model_test(model_mutation SOURCES mutation_test.cpp LABELS mutation TIMEOUT 300)
+# Random programs of late claims over every core that parks, and the mutants they must find.
+mpmc_add_model_test(model_wake_hunt SOURCES wake_hunt_test.cpp LABELS model mutation TIMEOUT 900)
+
+mpmc_add_model_test(model_mutation SOURCES mutation_test.cpp LABELS mutation TIMEOUT 600)
 target_compile_definitions(model_mutation
                            PRIVATE MPMC_INCLUDE_DIR="${PROJECT_SOURCE_DIR}/include/mpmc")
 

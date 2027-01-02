@@ -2,6 +2,7 @@
 // detail/eventcount.hpp): no wake is lost. A lost wakeup is a deadlock. The mutants of the three
 // orderings and of the hazard: mutation_test.cpp.
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -26,7 +27,7 @@ mc::options names(std::size_t capacity) {
 
 TEST("batch: which runs are handed over plainly") {
   const auto run_of = []<class Cfg>(std::type_identity<Cfg>, std::size_t n) {
-    detail::run moved;
+    typename parts<Cfg>::ring_type::run moved;
     const mc::result r = mc::check([&](mc::program& p) {
       auto& q = p.make<parts<Cfg>>(std::size_t{4});
       moved = q.ring.push_n(n, [](auto& cell, std::size_t) { cell.construct(0, 0); });
@@ -42,6 +43,27 @@ TEST("batch: which runs are handed over plainly") {
   using spsc = model_config<policy::park, policy::single_producer, policy::single_consumer>;
   MPMC_CHECK(!run_of(std::type_identity<spsc>{}, 4).plain());
   MPMC_CHECK_EQ(run_of(std::type_identity<parking>{}, 9).count(), 4U);
+}
+// The other path: a backend that names no plain run, as AArch64 ships, hands every run over by
+// the handshake, and the run's type says that it cannot be plain.
+struct by_handshake : mc::backend {
+  static constexpr std::size_t plain_from = detail::never_plain;
+};
+using handshaking = detail::make_config<detail::use_backend<by_handshake>, policy::park,
+                                        policy::allocator<mc::allocator<std::byte>>>;
+TEST("batch: the threshold is the backend's, or the machine's") {
+  static_assert(detail::handoff<parking>::plain_from == 2);
+  static_assert(!detail::handoff<handshaking>::plain_runs);
+  static_assert(std::same_as<parts<handshaking>::ring_type::run, detail::handshake_run>);
+  static_assert(detail::plain_run_from ==
+                (detail::seq_cst_store_is_release ? detail::never_plain : 8));
+  using native = detail::make_config<policy::park>;
+  static_assert(detail::handoff<native>::plain_from == detail::plain_run_from);
+  static_assert(sizeof(detail::run_of<true>) == sizeof(std::size_t));
+  prove("push, by the handshake", batch_races_a_sleeper<handshaking>(true), names(2));
+  prove("pop, by the handshake", batch_races_a_sleeper<handshaking>(false), names(2));
+  prove("three into two slots, by the handshake", partial_batch<handshaking>(true), names(2));
+  prove("the close in the middle, by the handshake", close_races_batch<handshaking>(1), names(2));
 }
 TEST("batch: one sleeper, one batch, nothing staged") {
   prove("push", batch_races_a_sleeper<parking>(true), names(2));

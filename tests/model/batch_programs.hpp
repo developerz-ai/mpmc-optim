@@ -7,6 +7,7 @@
 #include <cstddef>
 
 #include "model/checker/checker.hpp"
+#include "model/late_programs.hpp"
 #include "model/queue_programs.hpp"
 
 namespace mc_test {
@@ -144,17 +145,6 @@ auto batches_both_ways() {
   };
 }
 
-// A thread that waits for another and learns nothing from it: relaxed, and a park orders nothing.
-struct relaxed_gate {
-  mc::atomic<std::uint32_t> open_;
-  void open() noexcept {
-    open_.store(1, std::memory_order_relaxed);
-    mc::backend::unpark(open_, 1);
-  }
-  void wait() noexcept {
-    while (open_.load(std::memory_order_relaxed) == 0) mc::backend::park(open_, 0, nullptr);
-  }
-};
 // A woken thread knows of its waker's publish by nothing but the waiter count. Ring of four,
 // three consumers asleep. `slow` holds ticket 0. `run` hands over tickets 1 and 2 with one push_n,
 // `single` ticket 3, and the consumers they wake find ticket 0 missing and sleep again. `slow`
@@ -187,7 +177,7 @@ auto woken_by_an_older_bump() {
     p.thread(
         [&] {  // run
           g.slow_is_inside.wait();
-          const detail::run moved = q.ring.push_n(2, [&](auto& cell, std::size_t i) {
+          const auto moved = q.ring.push_n(2, [&](auto& cell, std::size_t i) {
             if (i == 0) g.run_is_inside.open();
             cell.construct(0, 0);
           });
@@ -232,7 +222,7 @@ auto room_by_an_older_bump() {
     p.thread(
         [&] {  // run
           g.slow_is_inside.wait();
-          const detail::run moved = q.ring.pop_n(2, [&](item&, std::size_t i) {
+          const auto moved = q.ring.pop_n(2, [&](item&, std::size_t i) {
             if (i == 0) g.run_is_inside.open();
           });
           q.waiting.template wake<side::producer>(moved);

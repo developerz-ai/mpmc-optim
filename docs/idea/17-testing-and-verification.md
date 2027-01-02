@@ -265,6 +265,8 @@ Elsewhere:
 
 "Proved" means: this program, at this size, under this model. The checker is itself tested: litmus tests (`litmus_test.cpp`), seeded bugs (`detection_test.cpp`), replay and random sampling (`sampling_test.cpp`), and the search against two brute-force enumerations (`differential_test.cpp`). x86-64 and AArch64 only; skipped under TSan and RTSan (it switches stacks by hand).
 
+**A lost wakeup that nobody thought of has no program either.** [`wake_hunt_test.cpp`](../../tests/model/wake_hunt_test.cpp) draws programs of claims that are handed over late, sleepers, thieves, closes, deadlines and stop requests, over the ring, the elastic queue, the lock-free core and the sharded queue, and samples each. With a fixed seed it finds the wake without its mark and the leave without its acquire after 19 programs; with the seed of a gate run and the dozen programs a queue gets there, on some days. It does not find the spare that is put back untold: [07-waiting.md](07-waiting.md#no-lost-wakeup-the-proof).
+
 **A missing ordering that nobody thought of has no program and no mutant.** For one rule of the elastic queue, `full` only where room was missing, [`elastic_differential_test.cpp`](../../tests/model/elastic_differential_test.cpp) goes through small programs by itself: each runs with `seq_cst` at every operation and with the shipped orders, and what only the second refuses lacks an edge. It found three that a review had not (2026-12-29), and it goes red on the headers of v0.2.0. It says nothing about larger programs, nor about a refusal that `seq_cst` allows too.
 
 Programs of their own:

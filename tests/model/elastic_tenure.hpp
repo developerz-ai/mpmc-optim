@@ -102,7 +102,7 @@ class segment<T, Cfg> : public segment<T, typename Cfg::plain_config> {
     return mc::engine::active().concurrent() && mc_test::this_thread() == mc_test::tenures.late;
   }
   static found why(found f) noexcept { return f; }
-  static found why(const batch& b) noexcept { return b.why; }
+  static found why(const typename base::batch& b) noexcept { return b.why; }
   template <class Call>
   auto attempt(const refs& came_by, Call call) noexcept {
     if (late()) mc::assume(came_by[mc_test::this_thread()] == ref::to(0, 0));
@@ -132,7 +132,7 @@ class segment<T, Cfg> : public segment<T, typename Cfg::plain_config> {
     });
   }
   template <class Guard, class Build>
-  batch push_n(Guard&& current, std::size_t max, Build&& build) noexcept {
+  auto push_n(Guard&& current, std::size_t max, Build&& build) noexcept {
     return attempt(mc_test::tenures.by_tail, [&](auto judge) noexcept {
       return base::push_n(current, max, [&](auto& cell, std::size_t i) noexcept {
         judge();
@@ -150,7 +150,7 @@ class segment<T, Cfg> : public segment<T, typename Cfg::plain_config> {
     });
   }
   template <class Guard, class Take>
-  batch pop_n(Guard&& current, std::size_t max, Take&& take) noexcept {
+  auto pop_n(Guard&& current, std::size_t max, Take&& take) noexcept {
     return attempt(mc_test::tenures.by_head, [&](auto judge) noexcept {
       return base::pop_n(current, max, [&](T& v, std::size_t i) noexcept {
         judge();

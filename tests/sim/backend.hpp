@@ -109,6 +109,9 @@ class cell {
 };
 
 struct backend {
+  // Runs of two slots are handed over plainly (detail/handoff.hpp): the shortest there are, and
+  // on every machine, whatever the library ships for it.
+  static constexpr std::size_t plain_from = 2;
   template <class V>
   using atomic = sim::atomic<V>;
   template <class T>
