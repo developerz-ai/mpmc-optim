@@ -1,8 +1,14 @@
 // Two wakes of the elastic queue. The second is spare_returned() below, which shows that its notify
-// is not needed. The first, by the program that needs it: the notify for a spare that a producer set aside, not ready, and found ready
-// when it put it back (segment_pool.hpp, take_ready). It matters only where that producer then
-// gives up. One that goes on takes a segment, and the notify that follows the link or the return
-// reaches the same sleeper.
+// is not needed. The first, by the program that needs it: the notify for a spare that a producer
+// set aside, not ready, and put back (segment_pool.hpp, take_ready). It matters only where that
+// producer then gives up. One that goes on takes a segment, and the notify that follows the link or
+// the return reaches the same sleeper.
+//
+// The notify follows every such put, ready or not. With segments of two slots and the consumer in
+// the last slot of a pop_n of two, its release is a plain store (detail/handoff.hpp): `gives_up`
+// may still read the slot as held after the put, while the consumer's look for waiters came before
+// the sleeper's announce and the sleeper saw the stack without the spare. A notify only for a
+// spare that looks ready is then a lost wake, and was correct while every release was seq_cst.
 //
 //   consumer   is in the slot of the first segment, which has left the chain: a spare, not ready
 //   gives_up   sees a ready spare below that one, takes the one above off the stack, and finds
@@ -31,25 +37,29 @@ namespace mc_test {
 // The thread whose push is to find no segment. Set by that thread, for the pool below.
 inline int finds_no_segment = -1;
 
-// The shipped pool behind a look at what acquire() answers, for the program below. With `Silent`
-// a mutant: nobody is told of a spare that was set aside and is ready again.
-template <bool Silent>
+// Who is told of a spare that was set aside and put back: as shipped, or one of two mutants.
+enum class aside : std::uint8_t {
+  told,           // shipped: one producer, always
+  told_if_ready,  // only if the spare on top looks ready after the put: right until a release could be plain
+  forgotten,  // nobody
+};
+// The shipped pool behind a look at what acquire() answers, for the programs below.
+template <aside Told>
 struct watched_pool {
   template <bool CanBlock>
   struct orders : detail::ring_orders<CanBlock> {
-    static constexpr bool forgets_what_was_set_aside = Silent;
+    static constexpr aside set_aside = Told;
   };
 };
-template <bool Silent>
-using watched =
-    model_config<policy::park, detail::use_orders<watched_pool<Silent>::template orders>>;
+template <aside Told = aside::told>
+using watched = model_config<policy::park, detail::use_orders<watched_pool<Told>::template orders>>;
 
 }  // namespace mc_test
 
 namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 template <element T, class Cfg>
-  requires requires { Cfg::orders::forgets_what_was_set_aside; }
+  requires requires { Cfg::orders::set_aside; }
 class segment_pool<T, Cfg> : public segment_pool<T, mc_test::model_config<typename Cfg::wait>> {
   using base = segment_pool<T, mc_test::model_config<typename Cfg::wait>>;
 
@@ -62,7 +72,11 @@ class segment_pool<T, Cfg> : public segment_pool<T, mc_test::model_config<typena
     if (run.concurrent() && run.thread_id() == mc_test::finds_no_segment) {
       mc::assume(found.segment == nullptr);
     }
-    if (Cfg::orders::forgets_what_was_set_aside) found.notify = false;
+    if (Cfg::orders::set_aside == mc_test::aside::forgotten) found.notify = false;
+    if (Cfg::orders::set_aside == mc_test::aside::told_if_ready) {
+      const ref::word top = this->stack_word();
+      found.notify = found.notify && !ref::is_null(top) && this->at(top).ready();
+    }
     return found;
   }
 };
@@ -85,16 +99,18 @@ class gate {
   }
 };
 
+// `slots` of a segment: 1, or 2, and then the consumer is in the second slot of a pop_n of two.
 template <class Cfg>
-auto spare_set_aside() {
-  return [](mc::program& p) {
+auto spare_set_aside(std::size_t slots = 1) {
+  return [slots](mc::program& p) {
     struct scene {
-      elastic_state<Cfg> state{1, 3};
+      elastic_state<Cfg> state;
       gate consumer_is_inside;
       detail::ref::word full_stack = 0;
       bool sleeps = false;
+      explicit scene(std::size_t capacity) : state(capacity, 3) {}
     };
-    auto& s = p.make<scene>();
+    auto& s = p.make<scene>(slots);
     auto& q = s.state.q;
     finds_no_segment = -1;
     const auto push = [&s, &q](int producer) {
@@ -109,21 +125,27 @@ auto spare_set_aside() {
     p.finally([&s] {
       if (!s.sleeps) elastic_judge(s.state);
     });
-    static_cast<void>(push(setup));
-    static_cast<void>(push(setup));
+    for (std::size_t i = 0; i < 2 * slots; ++i) static_cast<void>(push(setup));
 
-    p.thread([&s, &q, push] {
+    p.thread([&s, &q, push, slots] {
       tally& received = s.state.received[consumer];
-      const status popped = q.chain.pop([&](item& first) noexcept {
-        received.add(first);
+      const auto inside = [&](item& mine) noexcept {
+        received.add(mine);
         // This pop moves the head off the segment that the thread is still in.
         static_cast<void>(elastic_pop(q, received));
         static_cast<void>(push(consumer));  // the tail segment is full again
         s.full_stack = q.chain.pool().stack_word();
         s.consumer_is_inside.wait();
         mc::assume(detail::ref::is_null(q.chain.pool().stack_word()));
-      });
-      if (popped == status::ok) q.waiting.template wake_one<side::producer>();
+      };
+      if (slots == 1) {
+        const status popped = q.chain.pop(inside);
+        if (popped == status::ok) q.waiting.template wake_one<side::producer>();
+      } else {
+        const detail::run moved = q.chain.pop_n(
+            2, [&](item& v, std::size_t i) noexcept { i == 0 ? received.add(v) : inside(v); });
+        if (moved.count() != 0) q.waiting.template wake<side::producer>(moved);
+      }
     });
     p.thread(
         [&s, push] {
@@ -133,10 +155,10 @@ auto spare_set_aside() {
         },
         1);
     p.thread(
-        [&s, &q, push] {
+        [&s, &q, push, slots] {
           // The spare that is not ready is off the stack.
           mc::assume(q.chain.pool().stack_word() != s.full_stack);
-          mc::assume(push(grows) == status::ok);
+          for (std::size_t i = 0; i < slots; ++i) mc::assume(push(grows) == status::ok);
           // What a push into a full queue looks at before it sleeps. It takes nothing.
           no_tally none;
           bool looked = false;

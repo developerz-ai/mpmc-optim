@@ -8,7 +8,10 @@
 //   a thread that slept in this call and was woken notifies its own side again if the ring is
 //   still actionable (wake chaining); one that timed out in its sleep always does. A wake is
 //   thus spent on an element or passed on; the ring answers "not actionable" only after seeing
-//   the awaited slot unpublished, and that slot's publish brings the next notify.
+//   the awaited slot unpublished, and that slot's publish brings the next notify: a seq_cst store
+//   that the look missed is later in the total order, and a run that it missed has its look for
+//   waiters after this thread left the count (eventcount.hpp: leave). docs/idea/07-waiting.md
+//   lists every look that ends in a sleep or in no notify.
 //   Close with a push in flight. close() publishes the bit, then wakes everyone; consumers see
 //   `empty`, not `closed`, and sleep again. The late publish wakes one, and closed-and-drained
 //   counts as actionable, so the chain carries `closed` to every sleeper.

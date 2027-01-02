@@ -70,8 +70,9 @@ class segment_pool {
     return grown_.value.count.load(orders::index_observe);
   }
 
-  // What acquire() found. `notify`: a spare that was not ready when it was set aside is ready
-  // now, back on the stack: room that the caller announces to one producer.
+  // What acquire() found. `notify`: spares that were not ready were set aside and are back on the
+  // stack. The caller announces that to one producer, ready or not: one that looked at the stack
+  // meanwhile saw them missing, and sleeps on what this thread did.
   struct acquired {
     segment_type* segment;
     bool notify;
@@ -81,11 +82,13 @@ class segment_pool {
   // new one. A spare is not ready while a consumer of its last elements is still in a slot;
   // such spares are stepped over, and a stack that holds no ready one is not touched.
   [[nodiscard]] acquired acquire() noexcept {
+    bool put_back = false;  // by an earlier look of this call
     for (;;) {
       // Before the look at the stack, and with an edge from the last claim (create_look): with every
       // segment claimed by then, a stack without a ready one is the answer.
       const bool may_grow = grown_.value.claimed.load(orders::create_look) < limit();
       acquired found = take_ready();
+      found.notify |= put_back;
       if (found.segment != nullptr) {
         found.segment->reopen();
         return found;
@@ -95,10 +98,9 @@ class segment_pool {
         found.segment = create();
         return found;
       }
-      // The last ones were claimed since, and may be on the stack by now: look again. A spare that
-      // this look put back ready needs no notify here. The next look takes it, or a ready one
-      // above it, and the caller notifies after the link or the release. Or another thread has
-      // taken it, and does.
+      // The last ones were claimed since, and may be on the stack by now: look again. What this
+      // look put back is still owed its notify, whatever the next one finds.
+      put_back = found.notify;
     }
   }
   // Of a segment the caller holds and did not link. The caller notifies a producer.
@@ -285,7 +287,10 @@ class segment_pool {
     return false;
   }
   // A ready spare from anywhere on the stack. The spares above it are taken off and put back in
-  // their order. One of those that became ready meanwhile is room nobody was told of: `notify`.
+  // their order: `notify`. While they were off, a producer on its way to sleep saw a stack
+  // without them, and a consumer that left one of them told nobody who could find it. Whether
+  // one is ready by now is not asked: the consumer's release may be a plain store (handoff.hpp),
+  // and a look at it from here proves nothing about what the sleeper will see.
   [[nodiscard]] acquired take_ready() noexcept {
     for (;;) {
       const ref::word top = grown_.value.spares.load(orders::chain_load);
@@ -308,9 +313,7 @@ class segment_pool {
         const ref::word below = s.spare_link();
         aside = ref::is_null(below) ? nullptr : &at(below);
         put(s);
-        // After the put: a consumer that left its slot before this look notified while the
-        // segment was in this thread's hands, and one that leaves after it finds it on the stack.
-        found.notify |= s.ready();
+        found.notify = true;
       }
       return found;
     }

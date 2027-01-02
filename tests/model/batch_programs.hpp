@@ -144,4 +144,109 @@ auto batches_both_ways() {
   };
 }
 
+// A thread that waits for another and learns nothing from it: relaxed, and a park orders nothing.
+struct relaxed_gate {
+  mc::atomic<std::uint32_t> open_;
+  void open() noexcept {
+    open_.store(1, std::memory_order_relaxed);
+    mc::backend::unpark(open_, 1);
+  }
+  void wait() noexcept {
+    while (open_.load(std::memory_order_relaxed) == 0) mc::backend::park(open_, 0, nullptr);
+  }
+};
+// A woken thread knows of its waker's publish by nothing but the waiter count. Ring of four,
+// three consumers asleep. `slow` holds ticket 0. `run` hands over tickets 1 and 2 with one push_n,
+// `single` ticket 3, and the consumers they wake find ticket 0 missing and sleep again. `slow`
+// publishes and wakes one consumer, which may read the epoch that `single` bumped: it takes
+// ticket 0, and its look at ticket 1 decides whether the other two are woken. Found by a review
+// of the plain hand-off, 2027-01-02, as two consumers asleep beside three elements.
+template <class Cfg>
+auto woken_by_an_older_bump() {
+  return [](mc::program& p) {
+    auto& q = p.make<parts<Cfg>>(std::size_t{4});
+    struct gates {
+      relaxed_gate slow_is_inside, run_is_inside, single_is_done, run_is_done;
+    };
+    auto& g = p.make<gates>();
+    for (int t = 0; t < 3; ++t) {
+      p.thread([&] { mc::require(blocking_pop(q) == status::ok, "pop"); });
+    }
+    p.thread(
+        [&] {  // slow
+          const status s = q.ring.push([&](auto& cell) {
+            g.slow_is_inside.open();
+            g.single_is_done.wait();
+            g.run_is_done.wait();
+            cell.construct(0, 0);
+          });
+          mc::assume(s == status::ok);
+          q.waiting.template wake_one<side::consumer>();
+        },
+        1);
+    p.thread(
+        [&] {  // run
+          g.slow_is_inside.wait();
+          const detail::run moved = q.ring.push_n(2, [&](auto& cell, std::size_t i) {
+            if (i == 0) g.run_is_inside.open();
+            cell.construct(0, 0);
+          });
+          q.waiting.template wake<side::consumer>(moved);
+          g.run_is_done.open();
+        },
+        1);
+    p.thread(
+        [&] {  // single
+          g.run_is_inside.wait();
+          mc::require(try_push(q) == status::ok, "push");
+          g.single_is_done.open();
+        },
+        1);
+  };
+}
+// The mirror: a full ring of four, three producers asleep, a slow pop in the slot of ticket 0, a
+// pop_n of tickets 1 and 2 and a pop of ticket 3.
+template <class Cfg>
+auto room_by_an_older_bump() {
+  return [](mc::program& p) {
+    auto& q = p.make<parts<Cfg>>(std::size_t{4});
+    struct gates {
+      relaxed_gate slow_is_inside, run_is_inside, single_is_done, run_is_done;
+    };
+    auto& g = p.make<gates>();
+    for (int i = 0; i < 4; ++i) static_cast<void>(try_push(q));
+    for (int t = 0; t < 3; ++t) {
+      p.thread([&] { mc::require(blocking_push(q) == status::ok, "push"); });
+    }
+    p.thread(
+        [&] {  // slow
+          const status s = q.ring.pop([&](item&) {
+            g.slow_is_inside.open();
+            g.single_is_done.wait();
+            g.run_is_done.wait();
+          });
+          mc::assume(s == status::ok);
+          q.waiting.template wake_one<side::producer>();
+        },
+        1);
+    p.thread(
+        [&] {  // run
+          g.slow_is_inside.wait();
+          const detail::run moved = q.ring.pop_n(2, [&](item&, std::size_t i) {
+            if (i == 0) g.run_is_inside.open();
+          });
+          q.waiting.template wake<side::producer>(moved);
+          g.run_is_done.open();
+        },
+        1);
+    p.thread(
+        [&] {  // single
+          g.run_is_inside.wait();
+          mc::require(try_pop(q) == status::ok, "pop");
+          g.single_is_done.open();
+        },
+        1);
+  };
+}
+
 }  // namespace mc_test

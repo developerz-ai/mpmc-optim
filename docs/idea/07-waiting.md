@@ -106,7 +106,7 @@ A close is two publishes, and a consumer's recheck may see neither, the first or
 | `epoch_bump` | release | `epoch_read` | a waiter reads the new epoch without the publish | deadlock "one consumer sleeps" |
 | `epoch_read` | acquire | `epoch_bump` | same | deadlock "one consumer sleeps" |
 | `batch_look` | release RMW (`fetch_add(0)`) | `announce`, through the modification order of the count | a waiter that announces itself after the look does not see the run, and the look did not count it | deadlock "a batch of pushes races a sleeper" (2027-01-01) |
-| `leave` | relaxed | | late costs a spare wake; early is impossible | none: relaxed already |
+| `leave` | acquire RMW | every `batch_look` before it, through the modification order of the count | a thread that waited passes no wake on for a run it cannot see: sleepers beside elements | deadlock "woken by an older bump", and on the producers' side "room by an older bump" (2027-01-02). Relaxed until bulk runs were handed over plainly |
 
 Leaving out the recheck, or the wake chaining below, deadlocks too ("sleeps without a recheck", "consumers do not pass a wake on", and the producer and `closed` variants).
 
@@ -136,7 +136,29 @@ Needed for correctness, not speed. Slots publish out of order:
 2. The woken consumer finds ticket `t` unpublished and sleeps again. That wake is spent.
 3. `t` publishes and notifies **one** consumer, but now two elements are poppable.
 
-Rule: a thread that slept in this call and returns anything but a timeout calls `notify(1)` on its own side again if the ring is still actionable (`pop_actionable` / `push_actionable`). A waiter whose sleep timed out calls `notify(1)` whatever its recheck returned: `park()` may report a timeout and still have consumed a wake meant for another sleeper, and nothing orders the recheck after that wake (found by the model checker; not reachable with Linux futex semantics). Closed-and-drained counts as actionable, so `closed` reaches every sleeper even when `close()` raced a push in flight and the sleepers it woke saw only `empty`. A bulk operation sends one `notify(n)`, or `notify_after_batch(n)`; chaining covers a shortfall. A thread that was woken, or turned back by the epoch, read the bumped epoch with acquire, and every bump is an RMW: it happens-after the publishes of every waker so far, runs included, so its own look at the ring sees them. A waiter whose deadline passed rechecks before it reports a timeout.
+Rule: a thread that slept in this call and returns anything but a timeout calls `notify(1)` on its own side again if the ring is still actionable (`pop_actionable` / `push_actionable`). A waiter whose sleep timed out calls `notify(1)` whatever its recheck returned: `park()` may report a timeout and still have consumed a wake meant for another sleeper, and nothing orders the recheck after that wake (found by the model checker; not reachable with Linux futex semantics). Closed-and-drained counts as actionable, so `closed` reaches every sleeper even when `close()` raced a push in flight and the sleepers it woke saw only `empty`. A bulk operation sends one `notify(n)`, or `notify_after_batch(n)`; chaining covers a shortfall. What the look of a woken thread may lean on: [below](#every-look-that-ends-in-a-sleep-or-in-no-notify). A waiter whose deadline passed rechecks before it reports a timeout.
+
+### Every look that ends in a sleep or in no notify
+
+While every slot store was `seq_cst`, one total order covered any thread that looked at a slot and then slept or kept quiet: a load that missed the store came before it, so the storer's look for waiters came after that load. A run's stores are in no such order ([above](#after-a-run-of-slots)). Two lost wakeups came of it, both found by a review with the model checker, 2027-01-02: a woken consumer whose chaining look missed a run, and a producer that put a spare back and kept quiet. What each look leans on now:
+
+| Look | By, and then | Against a single operation (`seq_cst` store, load of the count) | Against a run (release stores, `batch_look`) |
+|---|---|---|---|
+| Recheck: the slot at the tail or head, per shard in a scan | a thread after its `announce`; sleeps | the store-load pair | `announce` is an acquire RMW on the count: it happens-after every `batch_look` before it; a later one counts it |
+| Recheck of an elastic producer: also the slots of the spares (`ready()`), the last slot of the head segment (`drained()`) | the same | the same pair, with the consumer that leaves the slot | the same, with that consumer's `batch_look` on `not_full` |
+| Chaining: `pop_actionable`, `push_actionable`, in a sharded queue over every shard, in an elastic one with `available()` and `drained()` | a thread that slept, after `wait()` or `cancel()`; no `notify(1)` if it says no | the total order: a load that missed the store precedes the storer's look | `leave` is an acquire RMW on the count, as `announce`: the look sees every run whose `batch_look` came before. A run that is missed looks later, and counts whoever still sleeps |
+| The first attempt after a sleep | the same thread; sleeps again only after a new `announce` | | as the recheck |
+| A spare set aside by `take_ready()` and put back | any producer, also one that never waits; told nobody unless the spare looked ready | was right: its load of the slot, after the put, was in the total order with the consumer's release | nothing orders that load. So it is not asked: every such put is followed by `notify(1)`, kept across the retries of `acquire()` |
+| `pass_drained_head()`, `stays_full()`, `take_ready()` on a stack with no ready spare, `close_full()` | a producer; `full`, or a segment closed early | nothing taken off the stack and no ref moved: no sleeper saw less because of it | the same. `full` for a slot whose release is not yet visible is "not ready", as in a queue that does not park |
+| `settle()`, `ready()`, `discard()`, `reopen()` | the holder of a spare | a stale load says "held": the spare waits | the same |
+| Timed-out waiter | always `notify(1)` | | |
+| `policy::lock_free`, `spsc_ring` | | every hand-off is a handshake store, in bulk too | no plain run |
+
+Why `leave` and not the epoch: `wait()` ends when the epoch differs from the key, and that load may return an older bump than the one that woke the thread. So "a woken thread happens-after its waker's publish" is false, also in 1.0, where the eventcount's text suggests it ("a key read after the bump ... orders the publish before the recheck" holds for the key, not for the load that ends a sleep). 1.0 does not lean on it: there every slot store is `seq_cst` and the total order does the work.
+
+Why `leave` is enough, in short. All writes of the count are RMWs, so an acquire RMW reads a value in the release sequence of every `batch_look` before it. Suppose sleepers stay asleep for ever beside something to do. Each of them saw a slot or a chain word in a state that was later changed, and the author of that change looked for waiters after the sleeper's `announce` (the pairs above; chain words are `seq_cst` with a `seq_cst` look, and every put, link and retire is followed by one). Take the last wake of all. It woke a thread that left the count after it, made its attempt and did not pass the wake on, so its look missed a change. A `seq_cst` change: its author's look is later in the total order than that look. A run: its `batch_look` is later than the thread's `leave`. Either way a look for waiters follows the last wake and finds the sleepers counted: a later wake. Not covered, as before: memory that comes back after an allocator refused.
+
+Checks: `model_batch` "woken by an older bump" (six threads, sampled, both sides); `model_elastic` "a spare set aside under a pop_n of two" (exhaustive); mutants `leave` relaxed (deadlock on each side) and `told_if_ready` (lost wake under a bulk pop, survives single pops, as it must).
 
 ### Which clock
 

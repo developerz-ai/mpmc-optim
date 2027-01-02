@@ -23,8 +23,13 @@
 //   A before N': N' reads A's count or a later one, so it counts the waiter unless that has left.
 // Stronger than the pair above in what the waiter sees, and dearer: an RMW on a line that notify()
 // only reads. Its hazard is the other function: notify() after such a batch loses a wakeup.
-// The count goes down relaxed: late costs a notifier a spare wake; early is impossible, a waiter
-// decrements after its own increment.
+// What a thread knows after it waited. Not its waker's publish, by the epoch: wait() ends when the
+// epoch differs from the key, and that load may return an older bump than the one that woke it.
+// With seq_cst publishes the total order covers it (waiting.hpp, wake chaining). For runs the
+// count does: it goes down with an acquire RMW (leave), which happens-after every batch_look
+// before it, as an announce does. A batch_look that comes later counts whoever is still waiting.
+// Late costs a notifier a spare wake; early is impossible, a waiter decrements after its own
+// increment.
 // A timeout racing a wake: wait() may report the deadline and still have taken the wake, without
 // the ordering a wake gives. Its caller therefore passes a wake on: see waiting.hpp.
 // A waiter that sleeps through exactly 2^32 notifies between its key and its sleep misses them.
@@ -58,7 +63,13 @@ struct eventcount_orders {
   // is all it needs, since an announce that comes later is an acquire and the one that came before
   // is counted by atomicity. A seq_cst load in its place orders nothing against the stores.
   static constexpr std::memory_order batch_look = std::memory_order_release;
-  static constexpr std::memory_order leave = std::memory_order_relaxed;
+  // The waiter takes itself off the count: after a sleep, or when its recheck found something. An
+  // acquire, for the look that follows it (wake chaining, and the attempt after a sleep): an RMW
+  // reads the last write of the count, all writes of the count are RMWs, so that write is in the
+  // release sequence of every batch_look before it, and the thread sees every run that was looked
+  // for so far. The epoch does not give that: a woken thread may read a bump older than its
+  // waker's. Nothing is released: late costs a notifier a spare wake, early is impossible.
+  static constexpr std::memory_order leave = std::memory_order_acquire;
   static constexpr std::memory_order epoch_bump =
       std::memory_order_release;  // pairs with epoch_read
   static constexpr std::memory_order epoch_read =

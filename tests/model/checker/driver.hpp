@@ -45,7 +45,8 @@ class rng {
 // few random points (Burckhardt et al., ASPLOS 2010), which finds bugs that need few switches.
 class random_driver final : public driver {
  public:
-  random_driver(std::uint64_t seed, std::uint64_t runs) : seed_(seed), runs_(runs) {}
+  // The seed is mixed first: with seed + run alone, seeds 2 and 4 share all runs but two.
+  random_driver(std::uint64_t seed, std::uint64_t runs) : seed_(rng(seed)()), runs_(runs) {}
 
   bool next_run() override {
     if (run_ == runs_) return false;

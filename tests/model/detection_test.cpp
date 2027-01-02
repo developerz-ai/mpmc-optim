@@ -1,5 +1,5 @@
 // Checks the checker: each kind of failure is reported for a program that has it, and not for the
-// corrected one. Also the futex model, replay and random sampling.
+// corrected one. Also the futex model. Replay and random sampling: sampling_test.cpp.
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -361,40 +361,6 @@ TEST("allocator: refuses as often as it is told to, any of a thread's requests")
   const auto ask_twice = [&] { refused.insert(refuses() + 2 * refuses()); };
   passes(mc::check([&](mc::program& p) { p.thread(ask_twice); }, opts));
   MPMC_CHECK((refused == std::set<int>{0, 1, 2}));
-}
-
-// The classic lost wakeup: the sleeper announces itself, but its recheck may read an old value.
-auto store_buffer_sleep(order o) {
-  return [o](mc::program& p) {
-    auto& work = p.make<word>();
-    auto& waiting = p.make<word>();
-    auto& epoch = p.make<word>();
-    p.thread([&, o] {
-      waiting.store(1, o);
-      if (work.load(o == seq_cst ? seq_cst : acquire) == 0) mc::backend::park(epoch, 0, nullptr);
-    });
-    p.thread([&, o] {
-      work.store(1, o);
-      if (waiting.load(o == seq_cst ? seq_cst : acquire) == 1) {
-        epoch.store(1, relaxed);
-        mc::backend::unpark(epoch, 1);
-      }
-    });
-  };
-}
-TEST("a failure replays from its schedule, and random sampling finds it too") {
-  passes(mc::check(store_buffer_sleep(seq_cst)));
-  const mc::result found = mc::check(store_buffer_sleep(release));
-  if (!reports(found, mc::failure::deadlock)) return;
-  const mc::result again = mc::replay(found.schedule, store_buffer_sleep(release));
-  reports(again, mc::failure::deadlock);
-  MPMC_CHECK_EQ(again.trace, found.trace);
-  MPMC_CHECK_EQ(again.schedule, found.schedule);
-
-  const mc::result sampled = mc::sample(1, 1000, store_buffer_sleep(release));
-  reports(sampled, mc::failure::deadlock);
-  reports(mc::replay(sampled.schedule, store_buffer_sleep(release)), mc::failure::deadlock);
-  reports(mc::sample(1, 1000, store_buffer_sleep(seq_cst)), mc::failure::none);
 }
 
 }  // namespace

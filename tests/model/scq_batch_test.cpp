@@ -92,6 +92,8 @@ auto refused_chunks_program(int attempts) {
       while ((last = ring.pop([](item&) {})) == status::ok) ++left;
       mc::require(last == status::closed, "a drained, closed ring does not say closed");
       mc::require(left + moved[1] == moved[0] + moved[2], "closed with an element inside");
+      // Every index is free again: a chunk that the close refused gave all of its own back.
+      mc::require(ring.size_approx() == 0, "a refused chunk kept an index");
     });
   };
 }
@@ -115,6 +117,63 @@ auto never_empty_chunk_program() {
       }
     });
   };
+}
+
+// --- take_all on an index ring of its own: what pop_n's fall-back to a single pop would hide ------
+
+using index = detail::scq_index<scq_config<policy::no_wait>>;
+// Two indices, four entries. All bytes zero is an empty ring.
+struct index_ring {
+  std::array<index::counter, 4> entries;
+  index::counter tail, head, mode;
+  [[nodiscard]] index::view view() noexcept {
+    return {entries.data(), detail::scq::ring_mask(2), 0, &tail, &head, &mode};
+  }
+};
+// An index is inside at every instant of the bulk take: index 0 from the start, and index 1 goes
+// in before the other thread takes one. `unfilled`: a third thread takes a ticket at the tail and
+// never fills it, so a chunk's ticket can find nothing with an index behind it. Without it the
+// look itself spans the hand-over: its entry is vacated after its tail load.
+auto take_all_never_empty(bool unfilled) {
+  return [unfilled](mc::program& p) {
+    auto& ring = p.make<index_ring>();
+    index::put(ring.view(), 0);
+    if (unfilled) p.thread([&ring] { static_cast<void>(index::next_ticket(ring.view())); });
+    p.thread([&ring] {
+      index::put(ring.view(), 1);
+      static_cast<void>(index::take(ring.view()));
+    });
+    p.thread([&ring] {
+      std::array<std::size_t, 2> out{};
+      mc::require(index::take_all(ring.view(), out.data(), 2) != 0,
+                  "empty with an index inside throughout");
+    });
+  };
+}
+// Two bulk takers for one index: the loser's ticket is beyond the tail, and it moves the tail up.
+auto take_all_catches_up() {
+  return [](mc::program& p) {
+    auto& ring = p.make<index_ring>();
+    auto& got = p.make<std::array<std::size_t, 2>>();
+    index::put(ring.view(), 0);
+    for (std::size_t t = 0; t < 2; ++t) {
+      p.thread([&ring, &got, t] {
+        std::array<std::size_t, 2> out{};
+        got[t] = index::take_all(ring.view(), out.data(), 2);
+      });
+    }
+    p.finally([&ring, &got] {
+      mc::require(got[0] + got[1] == 1, "one index, taken once");
+      const auto tail = ring.tail.load(std::memory_order_relaxed);
+      const auto head = ring.head.load(std::memory_order_relaxed);
+      mc::require(detail::ticket::pending(tail, head) >= 0, "the tail was left behind the head");
+    });
+  };
+}
+TEST("scq chunk: take_all says 0 only for a ring that was empty, and leaves no tail behind") {
+  prove("behind an unfilled ticket", take_all_never_empty(true));
+  prove("a look that spans a hand-over", take_all_never_empty(false));
+  prove("two bulk takers, one index", take_all_catches_up());
 }
 
 // shape: capacity, attempts of each producer, of each consumer, close, push batch, pop batch

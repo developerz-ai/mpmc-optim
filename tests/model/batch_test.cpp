@@ -85,6 +85,14 @@ TEST("batch: a bulk push against a bulk pop, a sleeper on each side") {
   sample("capacity 2", 60'000, batches_both_ways<parking>(), names(2));
 }
 
+// Six threads: sampled. The mutant that finds the lost wake here, eventcount_orders::leave without
+// its acquire, does so within a few thousand executions (mutation_test.cpp).
+TEST("batch: a thread that is woken by an older bump still passes the wake on") {
+  sample("three consumers asleep", 150'000, woken_by_an_older_bump<parking>());
+  sample("three producers asleep", 150'000, room_by_an_older_bump<parking>());
+  sample("three consumers asleep, spin_then_park", 50'000, woken_by_an_older_bump<by_default>());
+}
+
 // Why the look after a plain run is an RMW, as a litmus test: the waiter count is loaded after a
 // seq_cst store, and the run before that store was released. The load sees no waiter, the waiter
 // does not see the first slot.

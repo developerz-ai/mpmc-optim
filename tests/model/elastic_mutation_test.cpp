@@ -215,9 +215,20 @@ TEST("elastic in a parking queue: room without a notify") {
   run<silent<detail::room::linked>>(link, woken_by_link);
   link.must_be_caught("silent after a link");
 
-  hunt aside;
-  aside.with("3 x 1: a spare set aside", spare_set_aside<watched<true>>(), with_an_oracle());
-  aside.must_be_caught("silent after set aside");
+  hunt forgotten;
+  forgotten.with("3 x 1: a spare set aside", spare_set_aside<watched<aside::forgotten>>(),
+                 with_an_oracle());
+  forgotten.must_be_caught("silent after set aside");
+  // Told only of a spare that looks ready after the put: enough for a consumer that leaves with a
+  // seq_cst store, and a lost wake under one that leaves the last slot of a bulk pop.
+  hunt single;
+  single.with("3 x 1: a spare set aside", spare_set_aside<watched<aside::told_if_ready>>(),
+              with_an_oracle());
+  single.must_survive("told if ready, single pops", "every release is a handshake store there");
+  hunt bulk;
+  bulk.with("3 x 2: a spare set aside under a pop_n of two",
+            spare_set_aside<watched<aside::told_if_ready>>(2), with_an_oracle());
+  bulk.must_be_caught("told if ready, under a bulk pop");
 
   hunt unused;
   unused.with("2 x 1: a spare returned", spare_returned<silent<detail::room::returned>>(),

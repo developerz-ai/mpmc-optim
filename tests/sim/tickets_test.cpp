@@ -262,10 +262,12 @@ TEST("lock_free: more threads than slots keep the count") {
 }
 
 // Bulk calls: the core moves them in chunks, one fetch_add for the tickets of a chunk on each
-// ring (detail/scq_chunk.hpp). Argued, for any schedule: a bulk taker looks before every
-// fetch_add and takes no more tickets than lead to the end of the run of indices it saw, so a
-// ring still hands out at most one ticket per taker for an element, and 2 * takers + 2 per
-// element holds as it does for single calls. What a chunk changes is how often that is reached:
+// ring (detail/scq_chunk.hpp). A bulk taker looks before every fetch_add and takes no more
+// tickets than lead to the end of the run of indices it saw. That is the look mode of the single
+// calls, but nothing is proved for a bulk call as a whole: its last element, when one is left,
+// is a single operation, and a single pop can be in tickets mode. One push_n(3) against one
+// pop_n(3) at capacity 4 can take 14 tickets, 2 more than 2 * takers + 2 for each element. So
+// every bound here is asserted from counts. What a chunk changes is how often a ticket is lost:
 // a producer holds the tickets of its chunk before it fills them, so a taker's ticket that comes
 // late meets one of them where a single push had none out, and a taker that lost the race for a
 // run of indices has as many tickets to lose as the run was long. Counted on this schedule,
@@ -279,12 +281,13 @@ TEST("lock_free: bulk calls in chunks cost more tickets than single calls, withi
     double per_element;
     double per_push;
   };
-  constexpr auto proved = [](std::size_t takers) { return 2.0 * static_cast<double>(takers) + 2; };
+  // As many as look mode allows single calls. Asserted: see above.
+  constexpr auto as_look = [](std::size_t takers) { return 2.0 * static_cast<double>(takers) + 2; };
   for (const std::size_t batch : {std::size_t{1}, std::size_t{8}, std::size_t{40}}) {
     for (const row& r :
-         {row{"1 producer, 2 consumers", {1, 2, 1, 1, 64}, proved(2), 3},
-          row{"1 producer 8 times slower, 2 consumers", {1, 2, 8, 1, 64}, proved(2), 3},
-          row{"1 producer 8 times slower, 6 consumers", {1, 6, 8, 1, 64}, proved(6), 4},
+         {row{"1 producer, 2 consumers", {1, 2, 1, 1, 64}, as_look(2), 3},
+          row{"1 producer 8 times slower, 2 consumers", {1, 2, 8, 1, 64}, as_look(2), 3},
+          row{"1 producer 8 times slower, 6 consumers", {1, 6, 8, 1, 64}, as_look(6), 4},
           row{"6 producers, 1 consumer 8 times slower", {6, 1, 1, 8, 64}, waiting(6), waiting(6)},
           row{"3 producers, 3 consumers, capacity 2", {3, 3, 1, 1, 2}, evenly(6), 6},
           row{"16 producers 8 times slower, 4 consumers", {16, 4, 8, 1, 64}, 14, 8}}) {

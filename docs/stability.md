@@ -11,7 +11,7 @@ Not covered, may change in any release:
 | Not covered | Example |
 |---|---|
 | Anything in `detail` | `mpmc::detail::...`, `include/mpmc/detail/` |
-| The inline namespace | `mpmc::v1_0_0` |
+| The inline namespace | `mpmc::v1_1_0` |
 | `Cfg` | what `basic_queue<T, Cfg>` holds. Deducing it in your own template is fine |
 | Undocumented `MPMC_` macros | documented ones: `MPMC_VERSION`, `MPMC_DESTRUCTIVE_SIZE`, `MPMC_VM_PORTABLE`, `MPMC_PARK_PORTABLE`, and those of `mpmc.h` |
 | Forward declarations | include the header |

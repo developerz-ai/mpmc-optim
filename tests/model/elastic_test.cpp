@@ -152,8 +152,11 @@ TEST("elastic: a spare whose last consumer has not left is not taken") {
 // A producer that takes nothing in the end had a spare in its hands meanwhile. The pool is the
 // shipped one: what is watched is its answer, to drop the executions in which that producer does
 // find a segment.
-TEST("elastic, parking: a spare that was set aside, and is ready when it is put back") {
-  prove("3 x 1: a spare set aside", spare_set_aside<watched<false>>(), with_an_oracle());
+TEST("elastic, parking: a spare that was set aside and put back, ready or not") {
+  prove("3 x 1: a spare set aside", spare_set_aside<watched<>>(), with_an_oracle());
+  // The consumer is in the last slot of a bulk pop: its release is a plain store.
+  prove("3 x 2: a spare set aside under a pop_n of two", spare_set_aside<watched<>>(2),
+        with_an_oracle());
 }
 
 TEST("elastic, parking: a spare that was taken and put back unused") {

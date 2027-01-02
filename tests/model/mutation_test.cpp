@@ -13,6 +13,7 @@
 #include <string_view>
 #include <utility>
 
+#include "model/batch_programs.hpp"
 #include "model/checker/checker.hpp"
 #include "model/mutants.hpp"
 #include "model/queue_programs.hpp"
@@ -40,6 +41,14 @@ class hunt {
     caught_by_ = std::string(mc::to_string(r.why)) + " in \"" + program + "\"";
     // Anything else is a broken harness, not a caught mutant.
     MPMC_CHECK(r.why != mc::failure::misuse && r.why != mc::failure::nondeterministic);
+  }
+  // For a program too large to visit in full: `runs` random executions.
+  template <class Body>
+  void sampled(const char* program, std::uint64_t runs, const Body& body) {
+    if (caught()) return;
+    const mc::result r = mc::sample(mpmc_test::seed(), runs, body);
+    executions_ += r.executions;
+    if (!r.ok()) caught_by_ = std::string(mc::to_string(r.why)) + " in \"" + program + "\"";
   }
   [[nodiscard]] bool caught() const { return !caught_by_.empty(); }
   // For a mutant: false, and a failed test, when it survived.
@@ -87,6 +96,7 @@ void run_waiting_programs(hunt& h) {
   if constexpr (!Cfg::single_producer) {
     h.with("close wakes a producer", close_wakes_producers<Cfg>(1));
     h.with("close with a push in flight", close_with_push_in_flight<Cfg>());
+    h.sampled("woken by an older bump", 40'000, woken_by_an_older_bump<Cfg>());
   }
 }
 template <class Cfg>
@@ -183,6 +193,14 @@ TEST("eventcount: each ordering, one step weaker") {
   }(std::make_index_sequence<eventcount_member_names.size()>{});
 }
 
+// eventcount_orders::leave, on the producers' side: the count of not_full.
+TEST("eventcount: leave without its acquire, with producers asleep") {
+  using relaxed_leave =
+      broken_eventcount<weakened_epoch<eventcount_member::leave>::template eventcount>;
+  hunt h;
+  h.sampled("room by an older bump", 40'000, room_by_an_older_bump<relaxed_leave>());
+  h.must_be_caught("leave, producers");
+}
 // push_n or pop_n followed by the wake of a single operation. The library cannot write it:
 // waiting::wake takes the run. This is what it would do.
 TEST("waiting: a plain run followed by the look of a handshake") {

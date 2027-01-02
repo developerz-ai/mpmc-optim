@@ -64,7 +64,7 @@ namespace mpmc::inline MPMC_ABI_TAG::detail {
 // What gave a producer room, other than a pop.
 enum class room : std::uint8_t {
   linked,    // a segment was linked: the tail has free slots
-  returned,  // a spare that was taken went back on the stack: unused, or set aside and now ready
+  returned,  // a spare that was taken went back on the stack: unused, or set aside, not ready
   retired,   // a segment left the chain and is a spare
   reserved,  // spares were allocated
 };
