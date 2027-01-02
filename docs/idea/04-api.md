@@ -78,7 +78,7 @@ Large `T` belongs behind a pointer: `memory::pool<T>` and `pool_ptr<T>` move a o
 | `try_push_for` / `try_push_until` | bounded | `ok`, `full` (timeout), `closed` | absent with `no_wait` |
 | `try_pop_for` / `try_pop_until` | bounded | value, `empty` (timeout), `closed` | absent with `no_wait` |
 | `close()` | no | nothing | [Close semantics](#close-semantics) |
-| `is_closed()`, `capacity()`, `size_approx()` | no | | `size_approx` is a hint in `[0, capacity()]` (I7) |
+| `is_closed()`, `capacity()`, `size_approx()` | no | | `size_approx` is a hint in `[0, capacity()]` (I7). It counts a push that is under way, and with `lock_free` `close()` can still refuse that one |
 
 `full` and `empty` mean "not ready", not a proof that the queue is full or empty; what each queue means by them: [Which queue](#which-queue).
 
