@@ -24,7 +24,7 @@ One cell = one value per axis. A result names its cell.
 | Payload | 8 bytes, one cache line, several lines, `unique_ptr` | Copy cost against coherence cost; non-trivial move |
 | Capacity | ring fits L1d, fits L2, exceeds L3 (computed from the machine, not hard-coded) | Slot misses dominate once the ring leaves the cache |
 | Occupancy | near empty, near full, balanced, bursty | Empty and full are the paths where producers and consumers collide on the same lines |
-| Batch | 1, 8, 64 | One contended RMW per batch ([04-api.md](04-api.md)) |
+| Batch | 1, 8, 64, polled and blocking | One contended RMW per batch ([04-api.md](04-api.md)). Polled cells run `no_wait`: what a batch saves in looking for sleepers shows in the blocking ones only |
 | Placement | SMT siblings, same L3, different L3, different socket | Line transfer cost changes by an order of magnitude across these ([13-numa-and-topology.md](13-numa-and-topology.md)) |
 | Wait policy | busy poll, spin then park | Parking adds wake latency; spinning adds power ([07-waiting.md](07-waiting.md)) |
 | Memory | prefaulted, lazy first touch; 4 KiB, huge pages | Vision goal 5 is lazy commit, so the cold cost is part of the product ([08-arenas-and-allocators.md](08-arenas-and-allocators.md)) |

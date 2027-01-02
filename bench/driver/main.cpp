@@ -138,9 +138,8 @@ run_function select(const subject& s, const cell& c) {
   require(c.consumers == 1 || !s.single_consumer, "this subject allows one consumer");
   require(c.capacity >= 2 && c.batch >= 1, "capacity starts at 2 and batch at 1");
   require(c.batch <= c.capacity, "a batch has to fit the queue");
-  require(
-      c.batch == 1 || (c.wait == wait_mode::poll && !open_loop && c.load != workload::ping_pong),
-      "batches exist for closed loops with --wait=poll");
+  require(c.batch == 1 || (!open_loop && c.load != workload::ping_pong),
+          "batches exist for closed loops");
   require(!open_loop || (c.rate > 0 && c.burst > 0), "an open loop needs --rate and --burst");
   require(c.memory == memory_mode::heap || s.takes_allocator, "this subject takes no allocator");
   require(c.duration.count() > 0, "the window needs a duration");

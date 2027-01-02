@@ -42,8 +42,17 @@ function conservationCells(): Cell[] {
     ),
   );
   const single = SINGLES.map((workload): Cell => ({ ...base, ...one, workload }));
-  const batches = [8, 64].map(
-    (batch): Cell => ({ ...base, workload: 'throughput', producers: 2, consumers: 2, batch }),
+  const batches = [8, 64].flatMap((batch) =>
+    waits.map(
+      (wait): Cell => ({
+        ...base,
+        workload: 'throughput',
+        producers: 2,
+        consumers: 2,
+        batch,
+        wait,
+      }),
+    ),
   );
   const large = ([64, 256] as const).map(
     (payload): Cell => ({ ...base, ...one, workload: 'throughput', payload }),

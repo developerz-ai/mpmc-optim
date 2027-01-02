@@ -71,6 +71,11 @@ class moodycamel_queue {
     void push(const T& item) {
       while (!try_push(item)) relax();  // a full queue has no blocking push
     }
+    void push_n(std::span<T> items)
+      requires(W == wait_mode::block)
+    {
+      while (try_push_n(items) == 0) relax();
+    }
   };
   struct token_consumer {
     queue* q;
@@ -80,6 +85,11 @@ class moodycamel_queue {
       return q->try_dequeue_bulk(token, items.data(), items.size());
     }
     void pop(T& item) { q->wait_dequeue(token, item); }
+    std::size_t pop_n(std::span<T> items)
+      requires(W == wait_mode::block)
+    {
+      return q->wait_dequeue_bulk(token, items.data(), items.size());
+    }
   };
   struct plain_port {
     queue* q;

@@ -50,6 +50,12 @@ class mpmc_adapter {
     {
       static_cast<void>(handle.push(item));  // never `closed`: nobody closes
     }
+    // Since v1.0.0. An older baseline pushes and pops its blocking batches one by one.
+    void push_n(std::span<T> items) noexcept
+      requires requires(producer_handle& h) { h.push_bulk(items); }
+    {
+      static_cast<void>(handle.push_bulk(items));
+    }
   };
   struct consumer_port {
     consumer_handle handle;
@@ -63,6 +69,11 @@ class mpmc_adapter {
       requires requires(consumer_handle& h) { h.pop(); }
     {
       item = *handle.pop();
+    }
+    std::size_t pop_n(std::span<T> items) noexcept
+      requires requires(consumer_handle& h) { h.pop_bulk(items.data(), items.size()); }
+    {
+      return handle.pop_bulk(items.data(), items.size()).count;
     }
   };
   [[nodiscard]] producer_port producer() { return {queue_.producer()}; }

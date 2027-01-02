@@ -58,6 +58,7 @@ export function quickPlan(cpus: number): Plan {
     cell({ ...shape(pair, pair), batch: 64 }),
     cell({ ...shape(pair, pair), payload: 64 }),
     cell({ ...shape(pair, pair), wait: 'block' }),
+    cell({ ...shape(pair, pair), wait: 'block', batch: 64 }),
     cell({ ...shape(cpus, cpus), wait: 'block' }), // twice as many threads as CPUs
     cell({ workload: 'latency', load: 0.5 }),
     cell({ workload: 'latency', load: 0.5, ...shape(pair, pair) }),
@@ -89,6 +90,7 @@ export function fullPlan(cpus: number, caches: CacheSizes): Plan {
       [shape(1, 1), middle, shape(half, half)].map((s) => cell({ ...s, wait })),
     ),
     cell({ ...shape(cpus, cpus), wait: 'block' }),
+    ...[2, 8, 64].map((batch) => cell({ ...middle, wait: 'block', batch })),
     ...[0.5, 0.8].flatMap((load) =>
       [shape(1, 1), middle, shape(half, half)].map((s) =>
         cell({ workload: 'latency', load, ...s }),
@@ -104,6 +106,7 @@ export function fullPlan(cpus: number, caches: CacheSizes): Plan {
     cell({ workload: 'full-push', ...shape(half, 1) }),
     cell({ workload: 'uncontended' }),
     cell({ workload: 'uncontended', batch: 64 }),
+    cell({ workload: 'uncontended', batch: 64, wait: 'block' }),
     ...(['heap', 'lazy', 'prefault', 'huge'] as const).map((memory) =>
       cell({ workload: 'cold', memory, capacity: 2 ** 20 }),
     ),
