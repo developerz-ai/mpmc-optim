@@ -30,18 +30,14 @@ namespace mpmc::inline MPMC_ABI_TAG::detail {
 // A backend's `plain_from` that stands for "no run is handed over plainly".
 inline constexpr std::size_t never_plain = ~std::size_t{0};
 
-// A run of this many slots or more is handed over plainly, in a queue that parks. Measured on six
-// machines, 2027-01-02, v1.0.0 against this hand-off from 2 slots on, blocking batches, 2x2 (run
-// 53271107444 of the repository's benchmark; GCC 15.2 -O3; ratios of medians):
-//   x86-64 (EPYC 9V45, EPYC 7763, Xeon 8573C). 64 slots: ring 2.01, 1.29, 1.53; sharded 2.65,
-//   1.42, 1.40. 8 slots: ring 1.01, 1.15, 1.03; sharded 1.90, 1.10, 2.27; elastic 1.52, 1.89,
-//   1.44. 2 slots: ring 0.75, 1.10, 0.99; sharded 0.79, 0.53, 0.54; elastic 1.34, 1.30, 1.40. A
-//   sharded queue has one count for all its consumers, and with short runs every producer writes
-//   its line for each of them. So 8, where nothing loses. 4 is not measured: 23-open-questions.md.
-//   AArch64 (Neoverse V3, N2, N2): 0.81 to 1.09, mostly ties, sharded with 2 slots 0.92, 0.82,
-//   0.81. A seq_cst store is the release store's instruction there (stlr), so a plain run saves
+// A run of this many slots or more is handed over plainly, in a queue that parks.
+//   Without it every slot pays a full barrier on x86-64. Runs of 8 win on every kind of queue that
+//   spins before it parks. Runs of 4 win on an elastic queue and lose where threads always sleep;
+//   runs of 2 lose on a sharded queue, whose producers all write the one count of its consumers.
+//   On AArch64 a seq_cst store is the release store's instruction (stlr), so a plain run saves
 //   nothing and pays the RMW for the load: never.
-// Every other architecture pays a fence for a seq_cst store and goes with x86-64. Not measured.
+//   Every other architecture pays a fence for a seq_cst store and goes with x86-64. Not measured.
+// The numbers of all three thresholds: docs/idea/07-waiting.md, after a run of slots.
 inline constexpr std::size_t plain_run_from = seq_cst_store_is_release ? never_plain : 8;
 
 template <class Backend>
@@ -101,7 +97,9 @@ struct handoff {
  private:
   // Out of line, as eventcount::notify_after_batch is: inlined beside the loop above, they took a
   // quarter to a third from batches of 1 and 2 (docs/idea/07-waiting.md, after a run of slots).
+  // The view by value: a reference would keep the caller's copy in memory, out of its registers.
   template <class View, class Build>
+  // NOLINTNEXTLINE(performance-unnecessary-value-param): see above
   MPMC_NOINLINE static run fill_plainly(const View at, word first, std::size_t n,
                                         Build& build) noexcept {
     for (std::size_t i = 0; i < n; ++i) {
@@ -112,6 +110,7 @@ struct handoff {
     return run::plainly(n);
   }
   template <class View, class Take>
+  // NOLINTNEXTLINE(performance-unnecessary-value-param): see above
   MPMC_NOINLINE static run drain_plainly(const View at, word first, std::size_t n,
                                          Take& take) noexcept {
     for (std::size_t i = 0; i < n; ++i) {

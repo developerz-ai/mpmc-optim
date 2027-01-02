@@ -29,7 +29,7 @@ body:
     attributes:
       label: Version
       description: Release or commit, and how it was installed.
-      placeholder: v1.0.0, FetchContent
+      placeholder: v1.1.0, FetchContent
     validations: { required: true }
   - type: dropdown
     id: architecture
