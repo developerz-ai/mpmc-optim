@@ -204,6 +204,26 @@ jobs:
       - run: ctest --test-dir build -C Release -L "^(unit|stress|fuzz)$" --output-on-failure --no-tests=error
       - run: bun scripts/release/rehearse.ts
 
+  # musl and 32 bits in one native build. No other job has a system without the kernel's headers, a
+  # 32-bit size_t or futex_time64. By `docker run`: actions do not start in a 32-bit container.
+  ports:
+    needs: changes
+    if: >-
+      !cancelled() && (
+        github.event_name != 'pull_request' ||
+        needs.changes.result != 'success' ||
+        needs.changes.outputs.platforms != 'false'
+      )
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    env:
+      IMAGE: alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker run --rm --platform linux/386 --volume "$PWD:/src:ro" "$IMAGE" sh /src/tests/ports/alpine.sh
+
   # Not on pull requests: minutes per run, and rarely red when the gate is green.
   long:
     name: ${{ matrix.name }}
@@ -252,7 +272,7 @@ jobs:
   # be skipped only for the reason written here.
   ci-ok:
     if: always()
-    needs: [changes, repo, gate, platforms, packages, windows, long, container]
+    needs: [changes, repo, gate, platforms, packages, windows, ports, long, container]
     runs-on: ubuntu-26.04
     timeout-minutes: 2
     steps:
@@ -270,6 +290,7 @@ jobs:
               and (.gate | passed($pr and $changed.code == "false"))
               and (.platforms | passed($pr and $changed.platforms == "false"))
               and (.windows | passed($pr and $changed.platforms == "false"))
+              and (.ports | passed($pr and $changed.platforms == "false"))
               and (.packages | passed($pr and $changed.packages == "false"))
               and (.long | passed($pr))
               and (.container | passed($weekly | not))' <<< "$NEEDS"

@@ -23,7 +23,6 @@
 #include <mutex>
 #elif defined(__linux__)
 #define MPMC_PARK_IMPL 1
-#include <linux/futex.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -101,11 +100,33 @@ struct futex_time {
   std::int64_t sec;
   std::int64_t nsec;
 };
+// From <linux/futex.h>, which a compiler on musl comes without: Alpine has it in linux-headers, and
+// neither g++ nor build-base brings that package. Kernel ABI, the same on every architecture.
+inline constexpr int futex_wait_private = 9 | 128;       // FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG
+inline constexpr int futex_wake_private = 1 | 128;       // FUTEX_WAKE | FUTEX_PRIVATE_FLAG
+inline constexpr std::uint32_t futex_any = 0xffff'ffff;  // FUTEX_BITSET_MATCH_ANY
+
+inline long futex(std::uint32_t* word, int operation, std::uint32_t value,
+                  const futex_time* at) noexcept {
 #if defined(SYS_futex_time64)
-inline constexpr long futex_call = SYS_futex_time64;
-#else
-inline constexpr long futex_call = SYS_futex;
+  long r = ::syscall(SYS_futex_time64, word, operation, value, at, nullptr, futex_any);
+#if defined(SYS_futex)
+  // Linux before 5.1 does not have that call, and a sandbox may refuse it because it does not know
+  // it. Taken for a wake, that answer would come back for ever, past every deadline.
+  if (r == -1 && (errno == ENOSYS || errno == EPERM)) {
+    constexpr std::int64_t most = 0x7fff'ffff;  // 68 years after the boot
+    const futex_time wide = at != nullptr ? *at : futex_time{};
+    const std::int32_t narrow[2] = {static_cast<std::int32_t>(wide.sec < most ? wide.sec : most),
+                                    static_cast<std::int32_t>(wide.nsec)};
+    r = ::syscall(SYS_futex, word, operation, value, at != nullptr ? narrow : nullptr, nullptr,
+                  futex_any);
+  }
 #endif
+  return r;
+#else
+  return ::syscall(SYS_futex, word, operation, value, at, nullptr, futex_any);
+#endif
+}
 
 inline bool park_on(std::uint32_t* word, std::uint32_t expected,
                     const park_deadline* deadline) noexcept {
@@ -119,8 +140,7 @@ inline bool park_on(std::uint32_t* word, std::uint32_t expected,
       at = {ns / 1'000'000'000, ns % 1'000'000'000};  // the kernel rejects a negative time
   }
   const int saved = errno;
-  const long r = ::syscall(futex_call, word, FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG, expected,
-                           deadline != nullptr ? &at : nullptr, nullptr, FUTEX_BITSET_MATCH_ANY);
+  const long r = futex(word, futex_wait_private, expected, deadline != nullptr ? &at : nullptr);
   const bool timed_out = r == -1 && errno == ETIMEDOUT;
   errno = saved;
   return !timed_out;  // 0, EAGAIN (the word moved) and EINTR are all wakes
@@ -129,8 +149,7 @@ inline bool park_on(std::uint32_t* word, std::uint32_t expected,
 inline void unpark_on(std::uint32_t* word, std::uint32_t count) noexcept {
   constexpr std::uint32_t most = 0x7fff'ffff;  // the kernel reads the count as an int
   const int saved = errno;
-  ::syscall(futex_call, word, FUTEX_WAKE | FUTEX_PRIVATE_FLAG, count < most ? count : most, nullptr,
-            nullptr, 0);
+  futex(word, futex_wake_private, count < most ? count : most, nullptr);
   errno = saved;
 }
 

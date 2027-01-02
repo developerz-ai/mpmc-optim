@@ -43,15 +43,10 @@ struct calls {
 
   static std::int64_t try_push_n(mpmc_queue* q, const std::byte* items,
                                  std::size_t count) noexcept {
-    return to_c(impl_of(q).try_push_bulk(source_iterator(source{items, q->element_size}), count));
+    return to_c(impl_of(q).try_push_bulk(place_iterator(source{items, q->element_size}), count));
   }
   static std::int64_t try_pop_n(mpmc_queue* q, std::byte* items, std::size_t count) noexcept {
-    return to_c(impl_of(q).try_consume_bulk(
-        [&items, size = q->element_size](element&& e) noexcept {
-          e.copy_to(items, size);
-          items += size;
-        },
-        count));
+    return to_c(impl_of(q).try_pop_bulk(place_iterator(target{items, q->element_size}), count));
   }
 
   // For mpmc_push_for and mpmc_pop_for, after a try that found no room or no element.

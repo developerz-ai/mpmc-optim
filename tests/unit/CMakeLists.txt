@@ -1,6 +1,12 @@
 # The queue types of the policy matrix, compiled once for every scenario that runs over them.
 add_library(mpmc_unit_matrix STATIC matrix_mm.cpp matrix_ms.cpp matrix_sm.cpp matrix_ss.cpp matrix_lf.cpp)
 target_link_libraries(mpmc_unit_matrix PUBLIC mpmc::mpmc mpmc_test_support PRIVATE mpmc_warnings)
+# On RISC-V and 32-bit Arm a misaligned load may trap, and there -Wcast-align warns about a cast in the
+# headers in every user's build. On x86 and AArch64 GCC needs the strict form to say the same. A source
+# property: it has to come after the plain flag of mpmc_warnings.
+set_source_files_properties(matrix_mm.cpp matrix_ms.cpp matrix_sm.cpp matrix_ss.cpp matrix_lf.cpp
+                            PROPERTIES COMPILE_OPTIONS
+                                       "$<$<CXX_COMPILER_ID:GNU>:-Wcast-align=strict>")
 
 mpmc_add_test(mpmc_unit
   SOURCES matrix_test.cpp api_test.cpp queue_test.cpp bulk_test.cpp payload_test.cpp
@@ -27,6 +33,15 @@ if(NOT WIN32) # death.hpp forks
   # Proves something only under the rtsan preset.
   mpmc_add_test(mpmc_unit_nonblocking SOURCES nonblocking_test.cpp LABELS unit stress PROCESSORS 2)
   target_link_libraries(mpmc_unit_nonblocking PRIVATE mpmc_unit_matrix)
+endif()
+
+# futex_time64 exists on 32-bit Linux only. Its own executable: the filter it installs stays.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+  include(CheckIncludeFileCXX)
+  check_include_file_cxx(linux/seccomp.h MPMC_HAS_SECCOMP) # Alpine: the package linux-headers
+  if(MPMC_HAS_SECCOMP)
+    mpmc_add_test(mpmc_unit_futex_time32 SOURCES futex_time32_test.cpp LABELS unit)
+  endif()
 endif()
 
 # Portable parking is what an unknown system gets, and no preset is such a system: the waiting

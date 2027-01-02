@@ -86,7 +86,7 @@ A queue cannot protect itself against its own destruction. The caller must guara
 | Race | Mechanism | Rule |
 |---|---|---|
 | Last-touch | A consumer receives the final item and destroys the queue while the producer's `push` is still running its post-publish steps (wake, stats) on freed memory | Destroy only after join, never on "I got the last message" |
-| Sleeping waiter | Thread parked on a queue that is destroyed | `close()`, join, then destroy |
+| Sleeping waiter | Thread parked on a queue that is destroyed | `close()`, join, then destroy. `policy::checked` counts the operations under way and aborts in the destructor |
 | Handle outlives queue | Handle destructor touches freed memory | `policy::checked` counts live handles and aborts in the queue destructor |
 | Drain skips or double-destroys | Destructor walks by `size_approx()` (I7 forbids this) | `ring` walks the slot sequences from the head; `spsc_ring` walks head to tail, exact when quiescent |
 | `shared_ptr<queue>` as a fix | Solves memory lifetime, hides the protocol error, adds a contended refcount | Use it at the edges only, never per operation |

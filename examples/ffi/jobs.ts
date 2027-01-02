@@ -11,6 +11,7 @@ const OK = 0;
 const library = process.argv[2] ?? 'libmpmc.so';
 const mpmc = dlopen(library, {
   mpmc_create: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+  mpmc_options_problem: { args: [FFIType.ptr], returns: FFIType.cstring },
   mpmc_push_n: { args: [FFIType.ptr, FFIType.ptr, FFIType.u64], returns: FFIType.i64_fast },
   mpmc_pop_n: { args: [FFIType.ptr, FFIType.ptr, FFIType.u64], returns: FFIType.i64_fast },
   mpmc_close: { args: [FFIType.ptr], returns: FFIType.i32 },
@@ -25,8 +26,9 @@ function createQueue(capacity: number, elementSize: number): Pointer {
   fields.setBigUint64(8, BigInt(capacity), true);
   fields.setUint32(16, elementSize, true);
   const queue = new BigUint64Array(1);
-  const status = mpmc.mpmc_create(options, queue);
-  if (status !== OK) throw new Error(`mpmc_create: status ${status}`);
+  if (mpmc.mpmc_create(options, queue) !== OK) {
+    throw new Error(`mpmc_create: ${mpmc.mpmc_options_problem(options) ?? 'no memory'}`);
+  }
   return Number(queue[0]) as Pointer;
 }
 

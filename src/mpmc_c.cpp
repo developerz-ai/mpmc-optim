@@ -4,6 +4,8 @@
 // runtime library on Linux: a C linker driver is enough.
 #include <mpmc/mpmc.h>
 
+#include <mpmc/mpmc.hpp>  // first: it refuses an old compiler before <expected> fails
+
 #include <algorithm>
 #include <bit>
 #include <cerrno>
@@ -12,8 +14,6 @@
 #include <cstdint>
 #include <limits>
 #include <utility>
-
-#include <mpmc/mpmc.hpp>
 
 #include "block.hpp"
 #include "engine.hpp"
@@ -158,7 +158,7 @@ mpmc_status mpmc_create(const mpmc_options* options, mpmc_queue** queue) noexcep
   if (queue == nullptr) return MPMC_INVALID;
   *queue = nullptr;
   mpmc_options o;
-  if (!read_options(options, o) || !valid(o)) return MPMC_INVALID;
+  if (read_options(options, o) != nullptr) return MPMC_INVALID;
 
   const keep_errno guard;
   if (o.kind == MPMC_KIND_SHARDED && o.parts == 0) {
@@ -177,6 +177,11 @@ mpmc_status mpmc_create(const mpmc_options* options, mpmc_queue** queue) noexcep
   if (!memory) return MPMC_NO_MEMORY;
   *queue = engine.create(std::move(memory), bytes, shape);
   return MPMC_OK;
+}
+
+const char* mpmc_options_problem(const mpmc_options* options) noexcept {
+  mpmc_options o;
+  return read_options(options, o);
 }
 
 void mpmc_destroy(mpmc_queue* queue) noexcept {
@@ -296,8 +301,6 @@ const char* mpmc_status_string(mpmc_status status) noexcept {
 #if !defined(MPMC_VERSION)
 #error "mpmc: no <mpmc/version.hpp> in the include path. CMake generates it, and a release has it"
 #endif
-#define MPMC_TEXT_OF(value) #value
-#define MPMC_TEXT(value) MPMC_TEXT_OF(value)
 const char* mpmc_version(void) noexcept {
   return MPMC_TEXT(MPMC_VERSION_MAJOR) "." MPMC_TEXT(MPMC_VERSION_MINOR) "." MPMC_TEXT(
       MPMC_VERSION_PATCH);

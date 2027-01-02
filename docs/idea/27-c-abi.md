@@ -10,6 +10,7 @@
 | `mpmc_options` starts with `struct_size`; later fields are appended and 0 means the old behaviour | Grows without breaking callers. Unknown flags, values or nonzero unknown bytes: `MPMC_INVALID`, never ignored |
 | Fixed-width integers; no C enum in a struct or signature, no bitfields | Enum width is the compiler's choice |
 | Status values are frozen, only appended: ok, full, empty, closed, timeout, invalid, no_memory | Bulk calls return a count, or a negated status when nothing moved |
+| `mpmc_options_problem` says which option is wrong, as a sentence. `MPMC_INVALID` stays the only status for it | A status per mistake would be ABI for ever, and a caller can only print it. The text is no ABI: it may change. It and `mpmc_create` decide with one function, `read_options()` in [`options.hpp`](../../src/options.hpp) |
 | Failure is the return value: `errno` preserved, nothing printed or thrown | Built `-fno-exceptions -fno-rtti`; allocation failure is `MPMC_NO_MEMORY` |
 | Timed calls report `MPMC_TIMEOUT`, never full or empty | One meaning per code |
 | `mpmc_push_n` and `mpmc_pop_n` wait. They compose the calls that are there: runs, and one element per wait. Partly done is the count, and the next call says why | No instantiation of their own: 1.2 KB for all kinds together (GCC 16, x86-64). C++ has the same semantics in `push_bulk` and `pop_bulk` |
@@ -71,7 +72,7 @@ The count has the only two orderings of the C library, `holder_orders` in [`obje
 | Bounded | blobs of 8, 16, 32, 64, 128, 256, 512, 1024 bytes; the smallest that holds `element_size` |
 | Other kinds | 8, 32, 128, 1024. A 16-byte element costs 40 bytes instead of 24 |
 | Instantiations | kind x size x wait mode, and one-to-one x size x wait mode |
-| Library size | Stripped `libmpmc.so`, `-O3`, x86-64, as of 2027-01: 658 KB (GCC 16; Clang 22: 641). Of 572 KB in 2026-12 the bounded kind alone was 240; eight sizes for every kind would have been 920 |
+| Library size | Stripped `libmpmc.so`, `-O3`, x86-64, as of 2027-01: 695 KB (GCC 16; Clang 22: 666; the one in the 1.1.0 release, GCC 14: 658). Of 572 KB in 2026-12 the bounded kind alone was 240; eight sizes for every kind would have been 920 |
 | Copy | Exactly `element_size` bytes, straight between caller and slot. A pop that has to wait goes through a blob on the stack |
 | Roles | `spsc_ring` only when **both** single flags are set. One flag alone is accepted and changes nothing: it would double the library to save one uncontended CAS |
 
@@ -80,6 +81,8 @@ The count has the only two orderings of the C library, `holder_orders` in [`obje
 | Rule | Detail |
 |---|---|
 | Targets | `mpmc::c_static`, `mpmc::c_shared`, and `mpmc::c` for whichever is there, the static one if both are. `mpmc-c` for pkg-config ([21](21-build-and-toolchain.md#consumer-packaging)) |
+| In somebody else's CMake project | `MPMC_BUILD_C_API` builds the static and the shared library. `FetchContent_Declare(mpmc EXCLUDE_FROM_ALL ...)`, CMake 3.28, builds only the one that a target links: one long compile instead of two. Not the default: a project that loads the shared library at run time, or installs it, would miss it |
+| ThreadSanitizer, MemorySanitizer | Need the library compiled with the same option. Through a prebuilt one they miss its atomics and its writes: a false race on what a popped pointer points to, a false uninitialised value (Clang 22, Linux x86-64, as of 2027-01). AddressSanitizer does not mind |
 | No C++ runtime | On Linux the shared library links with `-nostdlib++`, so C, Rust, Go, Python or Bun hosts need no libstdc++ or libc++. The futex clock avoids `steady_clock::now()` for this ([07](07-waiting.md#which-clock)). On Windows the DLL contains the Visual C++ runtime (`/MT`); the static library uses `/MD`, as the program it goes into does by default |
 | Two versions in one process | An exported function never calls another exported one: the dynamic linker may bind that call to the version that was loaded first, whose objects are laid out differently. They share internal functions. `symbols.cmake` refuses a relocation against an own export, and [`two_versions_test.c`](../../tests/c_api/two_versions_test.c) loads the library beside a decoy |
 | glibc 2.17 or newer | For the prebuilt Linux libraries; `clock_gettime` is the newest symbol (`objdump -T`, x86-64, as of 2027-01). Run on CentOS 7. A call such as `strtoull` raises it unseen: in C++23 that is `__isoc23_strtoull` of glibc 2.38. [`prebuilt.ts`](../../scripts/lib/release/prebuilt.ts) refuses to pack such a library |
@@ -93,15 +96,16 @@ In all of 1.x nothing declared in `mpmc.h` changes: no value, field or signature
 | What says it | Who reads it |
 |---|---|
 | Soname `libmpmc.so.1`, in all of 1.x | The dynamic linker. A build between 0.2.0 and the tag `v1.0.0` has it too: its ABI is that of 1.0 |
-| Symbol versions: `MPMC_1.0`, later `MPMC_1.1` with what 1.1 adds | The dynamic linker, when a program starts: an older library is refused there, and not at the first call of a missing function |
+| Symbol versions: `MPMC_1.0`, and `MPMC_1.2` with what 1.2 added. 1.1 added nothing | The dynamic linker, when a program starts: an older library is refused there, and not at the first call of a missing function |
 | `MPMC_ABI_VERSION`, raised by every addition and by a higher `_MAX` limit | A host that loads the library by hand, and an older struct |
 
-Adding a function: declare it, a new node at the end of `exports.map`, a line in [`abi_test.c`](../../tests/c_api/abi_test.c). The list in [`two_versions_test.c`](../../tests/c_api/two_versions_test.c) is what 1.0 has: never edit it.
+Adding a function: declare it, a new node at the end of `exports.map`, a line in [`abi_test.c`](../../tests/c_api/abi_test.c) and one in `decoy.c`. The lists in [`two_versions_test.c`](../../tests/c_api/two_versions_test.c) say what each release has: a new one gets its own, and a released one is never edited.
 
 | `MPMC_ABI_VERSION` | Added |
 |---|---|
 | 1 | The bounded queue. `mpmc_options` has 32 bytes |
 | 2, in 1.0.0 | `kind` and `parts` (40 bytes), `mpmc_open_producer`, `mpmc_open_consumer`, `mpmc_parts`, `mpmc_push_n`, `mpmc_pop_n`, `mpmc_push_n_for`, `mpmc_pop_n_for` |
+| 3, in 1.2.0 | `mpmc_options_problem` |
 
 A host checks `mpmc_abi_version() >= MPMC_ABI_VERSION`. Struct sizes, offsets and constants are pinned by [`abi_test.c`](../../tests/c_api/abi_test.c).
 

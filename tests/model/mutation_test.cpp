@@ -83,7 +83,7 @@ void run_ring_programs(hunt& h) {
   if constexpr (!Cfg::single_producer) {
     h.with("is_closed, then pop", closed_then_pop_program<ring>(told_by::is_closed));
     h.with("refused push, then pop", closed_then_pop_program<ring>(told_by::push));
-    h.with("refused push_n, then pop", closed_then_pop_program<ring>(told_by::push_n));
+    h.with("refused push_n, then pop", closed_then_pop_program<ring>(told_by::push_n, 2));
   }
 }
 template <class Cfg>
@@ -293,7 +293,7 @@ TEST("ring: publish before construct, and closed without its edge") {
   bulk.with(
       "refused push_n, then pop",
       closed_then_pop_program<detail::ring<item, on_backend<closed_without_edge, policy::no_wait>>>(
-          told_by::push_n));
+          told_by::push_n, 2));
   bulk.must_be_caught("refused push_n without close_observe");
 }
 

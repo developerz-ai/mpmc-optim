@@ -78,7 +78,7 @@ Memory figures are arithmetic (`2^20 × size`). Shipped: dense in ticket order (
 
 ## Index remapping
 
-Shipped as `policy::interleaved`: swap the low index bits with the next ones, bits = log2(slots per 64-byte line); identity when a line holds only one slot (elements of 25 bytes and more) or capacity is below 2^(2N). `contiguous`, the default, and `spsc_ring` keep ticket order. Only the final array index is remapped.
+Shipped as `policy::interleaved`: swap the low index bits with the next ones. 2^bits is the number of slots that span 64 bytes, rounded up to a power of two: rounded down, two 24-byte slots would be 48 bytes apart, and 40 of 63 consecutive pushes shared a line with the one before (v1.1.0). Identity when a line holds only one slot (elements of 25 bytes and more) or capacity is below 2^(2N). `contiguous`, the default, and `spsc_ring` keep ticket order. Only the final array index is remapped.
 
 Goal: consecutive tickets touch different lines, without padding. Requires power-of-two capacity and a **bijection** on indices.
 

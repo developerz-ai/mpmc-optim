@@ -247,7 +247,9 @@ auto closed_flag_program() {
 }
 
 // The hint of a close never hides it: whoever saw the ring closed gets `closed` from the next pop of
-// the empty ring. A push_n that takes nothing from an empty ring can only have met the closed bit.
+// the empty ring. A push_n that takes nothing from an empty ring can only have met the closed bit. It
+// asks for two: with capacity 1 that is a push, with 2 it is the loop, and each looks at the bit in
+// its own place.
 enum class told_by : std::uint8_t { is_closed, push, push_n };
 template <class Ring>
 auto closed_then_pop_program(told_by how, std::size_t capacity = 1) {
@@ -258,7 +260,7 @@ auto closed_then_pop_program(told_by how, std::size_t capacity = 1) {
       const auto build = [](auto& cell, std::size_t = 0) { cell.construct(0, 0); };
       const bool closed = how == told_by::is_closed ? ring.is_closed()
                           : how == told_by::push    ? ring.push(build) == status::closed
-                                                    : ring.push_n(1, build).count() == 0;
+                                                    : ring.push_n(2, build).count() == 0;
       if (!closed) return;
       mc::require(ring.pop([](item&) {}) == status::closed, "empty after the close was seen");
     });

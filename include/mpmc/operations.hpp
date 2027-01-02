@@ -12,10 +12,15 @@
 // Every call that waits takes a stop token as an optional last argument: std::stop_token, or a type
 // like it (concepts.hpp). A stop ends the wait as a timeout does, with `full` or `empty`. Requested
 // before the call, it ends the call before it tries: a loop around a pop leaves at once, elements or
-// not. close() is the other way to end a consumer, and lets it drain the queue.
+// not. close() is the other way to end a consumer, and lets it drain the queue. A stop ends only the
+// waits that were given its token: to stop without draining, request it and close() too, or a producer
+// that waits for room sleeps on. With single_producer only the producer may close: give it the token and
+// join it first. What is left: pop() until `closed`, with single_consumer after joining the consumer.
 //
 // How they do it: detail/transfer.hpp. Waiting: detail/waiting.hpp.
 #pragma once
+
+#include "detail/compiler.hpp"
 
 #include <chrono>
 #include <concepts>
@@ -52,7 +57,8 @@ concept foreign_rvalue = !std::is_reference_v<U> && (std::is_class_v<U> || std::
                          !std::same_as<std::remove_cv_t<U>, T> && std::convertible_to<U, T>;
 template <class U, class T>
 concept forwarded_in = foreign_rvalue<U, T> && std::is_nothrow_constructible_v<T, U>;
-// Refused rather than converted early: construct the T yourself, then push it.
+// Refused rather than converted early: construct the T yourself, then push it. Compilers print the
+// line that names the deleted function, so that is where each has its hint.
 template <class U, class T>
 concept conversion_may_throw = foreign_rvalue<U, T> && !std::is_nothrow_constructible_v<T, U>;
 
@@ -120,7 +126,7 @@ class producer_ops {
     return insert(self, no_waiting{}, std::forward<U>(v));
   }
   template <conversion_may_throw<T> U>
-  status try_push(this mutable_self auto&& self, U&& v) = delete;
+  status try_push(this mutable_self auto&&, U&&) = delete;  // may throw inside: push(T(...))
 
   /// Constructs the element in its slot. A constructor that may throw is refused: push a T.
   template <class... Args>
@@ -164,7 +170,8 @@ class producer_ops {
     return insert(self, limited(no_limit{}, stop...), std::forward<U>(v));
   }
   template <conversion_may_throw<T> U, class... Stop>
-  status push(this mutable_self auto&& self, U&& v, const Stop&... stop) = delete;
+  status push(this mutable_self auto&&, U&&,  // may throw inside: push(T(...))
+              const Stop&...) = delete;
 
   /// Waits for room up to `timeout`. `full` on timeout, with `v` untouched.
   template <class Rep, class Period, class... Stop>
@@ -186,8 +193,8 @@ class producer_ops {
     return insert(self, limited(timeout, stop...), std::forward<U>(v));
   }
   template <conversion_may_throw<T> U, class Rep, class Period, class... Stop>
-  status try_push_for(this mutable_self auto&& self, U&& v,
-                      std::chrono::duration<Rep, Period> timeout, const Stop&... stop) = delete;
+  status try_push_for(this mutable_self auto&&, U&&,  // may throw inside: push(T(...))
+                      std::chrono::duration<Rep, Period>, const Stop&...) = delete;
 
   /// Waits for room until `deadline`. A deadline on another clock than steady_clock is converted
   /// once, on entry.
@@ -213,9 +220,8 @@ class producer_ops {
     return insert(self, limited(deadline, stop...), std::forward<U>(v));
   }
   template <conversion_may_throw<T> U, class Clock, class Duration, class... Stop>
-  status try_push_until(this mutable_self auto&& self, U&& v,
-                        std::chrono::time_point<Clock, Duration> deadline,
-                        const Stop&... stop) = delete;
+  status try_push_until(this mutable_self auto&&, U&&,  // may throw inside: push(T(...))
+                        std::chrono::time_point<Clock, Duration>, const Stop&...) = delete;
 
   /// Copies all of `items` in, in order, waiting for room as often as it takes. `ok`: all are in.
   /// `closed`, or `full` after a stop: the first `count` are, and consumers will get them. Other

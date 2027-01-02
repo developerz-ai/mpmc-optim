@@ -33,7 +33,7 @@ foreach(route IN LISTS routes)
   set_tests_properties(consumer_${route} PROPERTIES LABELS consumer TIMEOUT 180)
 endforeach()
 
-# The code blocks of README.md, built and run as they are.
+# The code blocks of README.md, built and run as they are, and its install commands.
 if(TARGET mpmc::c)
   add_test(
     NAME consumer_readme
@@ -44,5 +44,14 @@ if(TARGET mpmc::c)
       -D "SOURCE_DIR=${PROJECT_SOURCE_DIR}"
       -D "WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/readme"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/package_readme.cmake")
-  set_tests_properties(consumer_readme PROPERTIES LABELS consumer TIMEOUT 180)
+  add_test(
+    NAME consumer_readme_install
+    COMMAND
+      "${CMAKE_COMMAND}" -E env "CC=${CMAKE_C_COMPILER}" "CXX=${CMAKE_CXX_COMPILER}"
+      "CMAKE_GENERATOR=${CMAKE_GENERATOR}"
+      "${CMAKE_COMMAND}"
+      -D "SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+      -D "WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/readme_install"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/install_readme.cmake")
+  set_tests_properties(consumer_readme consumer_readme_install PROPERTIES LABELS consumer TIMEOUT 180)
 endif()

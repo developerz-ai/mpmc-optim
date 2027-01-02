@@ -1,4 +1,5 @@
-// Platform facts the layout and the spin loops depend on. No other header detects a compiler.
+// Platform facts the layout and the spin loops depend on. No other header detects a compiler, except
+// compiler.hpp, which refuses the old ones.
 #pragma once
 
 #include <cstddef>

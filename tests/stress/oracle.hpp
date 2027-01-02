@@ -82,7 +82,9 @@ class alignas(mpmc::destructive_size) consumer_log {
 
   consumer_log(std::uint32_t producers, std::uint64_t offered_per_producer)
       : streams_(producers), offered_{offered_per_producer} {
-    for (stream& s : streams_) s.seen.resize((offered_per_producer + 63) / 64);
+    for (stream& s : streams_) {
+      s.seen.resize(static_cast<std::size_t>((offered_per_producer + 63) / 64));
+    }
   }
 
   template <class T>
@@ -101,7 +103,7 @@ class alignas(mpmc::destructive_size) consumer_log {
     // catches one consumer taking an element twice.
     if (id.seq < s.next && s.reordered++ == 0) s.first_reordered = id.seq;
     s.next = id.seq + 1;
-    s.seen[id.seq / 64] |= std::uint64_t{1} << (id.seq % 64);
+    s.seen[static_cast<std::size_t>(id.seq / 64)] |= std::uint64_t{1} << (id.seq % 64);
     s.checksum += positioned(id.seq, v.digest());
     ++s.count;
   }
@@ -161,7 +163,7 @@ class alignas(mpmc::destructive_size) consumer_log {
     std::uint64_t first_lost = 0;
     std::uint64_t refused_but_popped = 0;
     for (std::uint64_t seq = 0; seq < seen.size() * 64; ++seq) {
-      const bool popped = ((seen[seq / 64] >> (seq % 64)) & 1U) != 0;
+      const bool popped = ((seen[static_cast<std::size_t>(seq / 64)] >> (seq % 64)) & 1U) != 0;
       if (seq < accepted && !popped && lost++ == 0) first_lost = seq;
       if (seq >= accepted && popped) ++refused_but_popped;
     }

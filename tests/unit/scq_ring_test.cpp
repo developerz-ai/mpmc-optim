@@ -263,11 +263,11 @@ TEST("scq_ring: tickets that a close leaves unfilled do not hide a committed ele
   }
 }
 
-// The cells of indices handed out one after the other are on different lines.
-TEST("scq_ring: interleaved keeps the cells of consecutive pushes on different lines") {
+// How many cells, of indices handed out one after the other, are on the line of the one before.
+template <class T>
+int neighbours_on_one_line() {
   using small =
-      mpmc::detail::scq_ring<std::uint64_t,
-                             mpmc::detail::make_config<policy::no_wait, policy::lock_free>>;
+      mpmc::detail::scq_ring<T, mpmc::detail::make_config<policy::no_wait, policy::lock_free>>;
   small r(64);
   std::uintptr_t last = 0;
   int same_line = 0;
@@ -278,16 +278,23 @@ TEST("scq_ring: interleaved keeps the cells of consecutive pushes on different l
       same_line +=
           at / mpmc::detail::constructive_size == last / mpmc::detail::constructive_size ? 1 : 0;
       last = at;
-      cell.construct(std::uint64_t{1});
+      cell.construct(T{});
     }),
                   status::ok);
   };
   for (int i = 0; i < 64; ++i) push_one();  // never-used indices: 0, 1, 2, ...
   for (int i = 0; i < 640; ++i) {           // then in the order they come back
-    MPMC_CHECK_EQ(r.pop([](std::uint64_t&) noexcept {}), status::ok);
+    MPMC_CHECK_EQ(r.pop([](T&) noexcept {}), status::ok);
     push_one();
   }
-  MPMC_CHECK_EQ(same_line, 0);
+  return same_line;
+}
+TEST("scq_ring: interleaved keeps the cells of consecutive pushes on different lines") {
+  MPMC_CHECK_EQ(neighbours_on_one_line<std::uint64_t>(), 0);
+  // Cells of 12, 20 and 24 bytes: a whole number of them does not fill a line.
+  MPMC_CHECK_EQ((neighbours_on_one_line<std::array<std::byte, 8>>()), 0);
+  MPMC_CHECK_EQ((neighbours_on_one_line<std::array<std::byte, 16>>()), 0);
+  MPMC_CHECK_EQ((neighbours_on_one_line<std::array<std::uint64_t, 2>>()), 0);
 }
 
 TEST("scq_ring: a bulk call moves at most the capacity, whatever happens meanwhile") {

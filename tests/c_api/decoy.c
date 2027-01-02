@@ -13,6 +13,7 @@ uint32_t mpmc_abi_version(void) { return 0; }
     abort();                                        \
   }
 DECOY(mpmc_status, mpmc_create, const mpmc_options* a, mpmc_queue** b)
+DECOY(const char*, mpmc_options_problem, const mpmc_options* a)
 DECOY(void, mpmc_destroy, mpmc_queue* a)
 DECOY(mpmc_status, mpmc_open_producer, mpmc_queue* a, mpmc_queue** b)
 DECOY(mpmc_status, mpmc_open_consumer, mpmc_queue* a, mpmc_queue** b)

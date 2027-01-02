@@ -150,23 +150,23 @@ auto queue_program(const traffic& t) {
     });
     for (int i = 0; i < t.producers; ++i) {
       p.thread([&, t, i] {
-        auto producer = q.producer();
+        const made_in_run producer([&] { return q.producer(); });
         for (int k = 0; k < t.elements; ++k) {
-          mc::require(producer.push(item(i, k)) == status::ok, "push into an open queue");
+          mc::require(producer->push(item(i, k)) == status::ok, "push into an open queue");
         }
         // acq_rel: the last producer closes after everybody's pushes.
-        if (running.fetch_sub(1, std::memory_order_acq_rel) == 1) producer.close();
+        if (running.fetch_sub(1, std::memory_order_acq_rel) == 1) producer->close();
       });
     }
     for (int i = 0; i < t.consumers; ++i) {
       p.thread([&, t, i] {
-        auto consumer = q.consumer();
+        const made_in_run consumer([&] { return q.consumer(); });
         int newest = -1;
         for (;;) {
-          auto r = t.timed ? consumer.try_pop_for(std::chrono::milliseconds(1)) : consumer.pop();
+          auto r = t.timed ? consumer->try_pop_for(std::chrono::milliseconds(1)) : consumer->pop();
           if (!r && r.error() == status::closed) return;
           if (!r) {
-            r = consumer.pop();  // timed out: from now on without a limit
+            r = consumer->pop();  // timed out: from now on without a limit
             if (!r) return;
           }
           mc::require(t.producers > 1 || r->number > newest, "out of order");

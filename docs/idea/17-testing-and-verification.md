@@ -2,7 +2,7 @@
 
 **A correctness claim needs a checker that fails when the code is wrong. Prove that with ordering mutation: weaken each `memory_order`, and some test or checker must fail.** Stress on x86 alone cannot kill those mutants.
 
-As of 2026-12. The suite is in [`tests/`](../../tests), one CTest label per layer. External tools (GenMC, rr, QEMU) have not been run here: their rows cite docs.
+As of 2026-12. The suite is in [`tests/`](../../tests), one CTest label per layer. External tools (GenMC, rr) have not been run here: their rows cite docs.
 
 ## Layers
 
@@ -310,6 +310,9 @@ A surviving mutant means: the order is stronger than needed (weaken it, or argue
 
 - x86 is TSO: a missing `acquire`/`release` usually still works. Run the stress tier on real AArch64 (CI runner or a small board).
 - QEMU user-mode AArch64 on an x86 host does not help: the guest runs on the host's stronger ordering ([QEMU multi-thread TCG notes](https://www.qemu.org/docs/master/devel/multi-thread-tcg.html)). It tests the Arm build, not Arm memory behaviour.
+- The same holds for RISC-V, POWER, s390x and 32-bit Arm, run by hand on 2027-01-02 ([platform table](../stability.md#platforms)). A green run there says: it builds, atomics have the right width, parking works, layout and byte order are right. It says nothing about orderings.
+- To repeat it on Ubuntu 26.04 (`g++-15-riscv64-linux-gnu`, `qemu-user`): `cmake -S . -B build -G Ninja -D CMAKE_SYSTEM_NAME=Linux -D CMAKE_SYSTEM_PROCESSOR=riscv64 -D CMAKE_CXX_COMPILER=riscv64-linux-gnu-g++-15 -D MPMC_TEST_LAUNCHER=qemu-riscv64 -D CMAKE_CROSSCOMPILING_EMULATOR=qemu-riscv64`, build, then `QEMU_LD_PREFIX=/usr/riscv64-linux-gnu MPMC_STRESS_SCALE=0.1 ctest --test-dir build -LE 'compile-fail|consumer'`.
+- Red under `qemu-user` 10.2 and not a bug: `stress_broken_rings` (starts itself again, and the host cannot execute the file), `c_api_memory_test` (no `PR_SET_THP_DISABLE`), and parts of `memory_mapping_test`, `memory_allocator_test`, `memory_alloc_count_test` and `memory_queue_test` (`MADV_POPULATE_WRITE` answers 0 and does nothing, and `/proc/self/statm` counts the emulator's own memory).
 
 ## Coverage
 
@@ -322,7 +325,7 @@ Source: [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml).
 | When | Contents |
 |---|---|
 | Every PR | Repo checks and snippets (x86-64, arm64); `dev` and `release` builds on GCC 14, GCC 15, Clang 20, Clang 22, arm64 included; ASan+UBSan; TSan; model and mutation; clang-tidy; release rehearsal |
-| main, tags, weekly; PRs touching platform code or CI | macOS arm64, libc++, [Windows](#windows) |
+| main, tags, weekly; PRs touching platform code or CI | macOS arm64, libc++, [Windows](#windows); musl and 32 bits in one build ([`tests/ports/alpine.sh`](../../tests/ports/alpine.sh)) |
 | main, tags, weekly; PRs touching packaging, install rules, release code or CI | vcpkg and Conan package routes |
 | Not on PRs | Valgrind, long stress (x86-64, arm64), TSan arm64, long fuzz |
 

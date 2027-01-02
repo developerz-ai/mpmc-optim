@@ -1,5 +1,5 @@
 import { REPO } from '../paths';
-import type { Platform } from './assets';
+import { C_AMALGAMATED, type Platform } from './assets';
 
 type System = Platform extends `${infer Name}-${string}` ? Name : never;
 type Usage = {
@@ -58,6 +58,8 @@ const USAGE: Readonly<Record<System, Usage>> = {
 
 export const usage = (platform: Platform): Usage => USAGE[platform.split('-')[0] as System];
 
+const indented = (lines: readonly string[]) => lines.map((line) => `  ${line}`).join('\n');
+
 /** README.txt of a prebuilt archive: enough for somebody who does not use CMake. */
 export function usageText(platform: Platform): string {
   const { files, prompt, commands } = usage(platform);
@@ -70,12 +72,60 @@ export function usageText(platform: Platform): string {
   const width = Math.max(...rows.map(([path]) => path.length));
   const table = rows.map(([path, what]) => `  ${path.padEnd(width)}  ${what}`);
   const needs = platform.startsWith('linux') ? ` Needs glibc ${GLIBC_FLOOR} or newer.` : '';
+  const sanitizers = platform.startsWith('windows')
+    ? ''
+    : `
+ThreadSanitizer and MemorySanitizer see races and uninitialised values here that are not there. For
+them compile the source, ${C_AMALGAMATED}, with the same -fsanitize option as the program.
+`;
   return `mpmc, the C library for ${platform}.${needs} https://github.com/${REPO}
 
 ${table.join('\n')}
 
 Without CMake, ${prompt}, for a program app.c:
 
-${commands.map((command) => `  ${command}`).join('\n')}
-`;
+${indented(commands)}
+${sanitizers}`;
 }
+
+/**
+ * Build app from app.c in the folder of the amalgamated C library. try-c.ts runs these commands, with
+ * the compilers of the release check and their warnings in place of the names.
+ */
+export const amalgamatedCommands = {
+  unix: (cxx = 'c++', cc = 'cc') => [
+    `${cxx} -std=c++23 -O2 -fno-exceptions -fno-rtti -fvisibility=hidden -U_GLIBCXX_ASSERTIONS -D_GLIBCXX_NO_ASSERTIONS -c mpmc_c.cpp`,
+    `${cc} -I. app.c mpmc_c.o -pthread -o app`,
+  ],
+  windows: (cl = 'cl') => [
+    `${cl} /std:c++latest /EHsc /O2 /c mpmc_c.cpp`,
+    `${cl} /I. app.c mpmc_c.obj /Fe:app.exe`,
+  ],
+};
+
+/** The commands, as they stand in README.txt and on top of mpmc_c.cpp. */
+const AMALGAMATED_STEPS = `In this folder, for a program app.c:
+
+${indented(amalgamatedCommands.unix())}
+
+Windows, in an "x64 Native Tools Command Prompt":
+
+${indented(amalgamatedCommands.windows())}`;
+
+/** The first lines of mpmc_c.cpp, for somebody who has only that file. */
+export const amalgamatedIntro = (version: string) =>
+  `The C library mpmc ${version} as one C++23 file. ${AMALGAMATED_STEPS}`;
+
+/** README.txt of the amalgamated C library. */
+export const amalgamatedText = (version: string) => `mpmc ${version}, the C library as source. \
+https://github.com/${REPO}
+
+  mpmc_c.cpp   the library in one C++23 file, for GCC 14, Clang 20, Visual C++ 19.52 or newer
+  mpmc.h       the C interface. Its comments are the contract
+  mpmc/mpmc.h  the same, for #include <mpmc/mpmc.h>
+
+${AMALGAMATED_STEPS}
+
+With these options a program on Linux needs no C++ runtime library. For a sanitizer, add its -fsanitize
+option to both commands.
+`;

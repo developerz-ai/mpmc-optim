@@ -108,7 +108,8 @@ static void prefault_pays_for_all(void) {
 static void leave_no_memory(void) {
   const struct rlimit none = {0, RLIM_INFINITY};
   CHECK(setrlimit(RLIMIT_AS, &none) == 0);
-  for (size_t size = (size_t)1 << 20; size >= 16; size /= 2) {
+  /* Every small size and not only powers of two: musl keeps free blocks of each size class apart. */
+  for (size_t size = (size_t)1 << 20; size >= 16; size -= size > 4096 ? size / 2 : 16) {
     /* Lost on purpose. volatile: a compiler may drop a malloc that nobody reads. */
     void* volatile lost;
     do lost = malloc(size);

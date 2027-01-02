@@ -8,6 +8,8 @@
 //                                                             // when *f is destroyed
 #pragma once
 
+#include "detail/compiler.hpp"
+
 #include <concepts>
 #include <cstddef>
 #include <cstdint>

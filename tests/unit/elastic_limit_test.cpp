@@ -79,14 +79,13 @@ struct stepped : mpmc::detail::native_backend {
   template <class V>
   using atomic = hooked<V>;
   static inline std::atomic<int> sleeps{0};
+  // `state`: where the native backend parks without the system (the BSDs), the word's sleepers.
+  template <class... Parking>
   static bool park(atomic<std::uint32_t>& word, std::uint32_t expected,
-                   const mpmc::detail::park_deadline* deadline) noexcept {
+                   const mpmc::detail::park_deadline* deadline, Parking&... state) noexcept {
     sleeps.fetch_add(1);
     happened();
-    return mpmc::detail::native_backend::park(word, expected, deadline);
-  }
-  static void unpark(atomic<std::uint32_t>& word, std::uint32_t count) noexcept {
-    mpmc::detail::native_backend::unpark(word, count);
+    return mpmc::detail::native_backend::park(word, expected, deadline, state...);
   }
 };
 
@@ -160,13 +159,14 @@ struct slow_arrays {
 template <class T>
 struct slow_allocator {
   using value_type = T;
-  static constexpr std::size_t slot_array = 1000;  // bytes: 64 slots, and no other block
+  // 64 slots, and no other block: with the 256-byte spacing of s390x a segment takes 1280 bytes.
+  static constexpr std::size_t slot_array = std::size_t{64} * 16;
   slow_arrays* state;
   explicit slow_allocator(slow_arrays& s) noexcept : state(&s) {}
   template <class U>
   slow_allocator(const slow_allocator<U>& o) noexcept : state(o.state) {}
   T* allocate(std::size_t n) {
-    if (n * sizeof(T) >= slot_array && state->arrays.fetch_add(1) + 1 == state->stop_at) {
+    if (n * sizeof(T) == slot_array && state->arrays.fetch_add(1) + 1 == state->stop_at) {
       state->stopped.stop();
       if (state->refuse) throw std::bad_alloc();
     }

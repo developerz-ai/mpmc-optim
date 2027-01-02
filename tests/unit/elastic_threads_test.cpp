@@ -27,11 +27,13 @@ const auto closed = std::unexpected(status::closed);
 // of hoping that a few milliseconds were enough.
 struct watched : mpmc::detail::native_backend {
   static inline std::atomic<int> sleeps{0};
+  // `state`: where the native backend parks without the system (the BSDs), the word's sleepers.
+  template <class... Parking>
   static bool park(atomic<std::uint32_t>& word, std::uint32_t expected,
-                   const mpmc::detail::park_deadline* deadline) noexcept {
+                   const mpmc::detail::park_deadline* deadline, Parking&... state) noexcept {
     sleeps.fetch_add(1);
     sleeps.notify_all();
-    return mpmc::detail::native_backend::park(word, expected, deadline);
+    return mpmc::detail::native_backend::park(word, expected, deadline, state...);
   }
 };
 // The sleeps that begin after it was made: before the threads that are to sleep.

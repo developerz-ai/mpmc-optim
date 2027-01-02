@@ -103,6 +103,7 @@ describe('the gate', () => {
       ['gate', 'code'],
       ['platforms', 'platforms'],
       ['windows', 'platforms'],
+      ['ports', 'platforms'],
       ['packages', 'packages'],
     ]) {
       const condition = ci.jobs[name ?? '']?.if ?? '';
@@ -133,6 +134,7 @@ describe('ci-ok', () => {
     platforms: { result: 'skipped' },
     packages: { result: 'skipped' },
     windows: { result: 'skipped' },
+    ports: { result: 'skipped' },
     long: { result: 'skipped' },
     container: { result: 'skipped' },
   };
@@ -145,6 +147,7 @@ describe('ci-ok', () => {
     platforms: { result: 'success' },
     packages: { result: 'success' },
     windows: { result: 'success' },
+    ports: { result: 'success' },
     long: { result: 'success' },
   };
 
@@ -174,15 +177,20 @@ describe('ci-ok', () => {
     expect(ci.jobs.container?.if).toBe("github.event_name == 'schedule'");
   });
 
-  test('grades Windows like the other platforms', () => {
+  test('grades Windows and the ports like the other platforms', () => {
     const platforms = {
       ...green.changes,
       outputs: { ...green.changes.outputs, platforms: 'true' },
     };
-    const ported = { changes: platforms, platforms: { result: 'success' } };
-    expect(verdict({ ...ported, windows: { result: 'success' } })).toBe(true);
-    expect(verdict({ ...ported, windows: { result: 'skipped' } })).toBe(false);
-    expect(verdict({ ...all, windows: { result: 'skipped' } }, 'push')).toBe(false);
+    const ported = { ...all, changes: platforms };
+    expect(verdict(ported)).toBe(true);
+    for (const job of ['platforms', 'windows', 'ports']) {
+      expect([job, verdict({ ...ported, [job]: { result: 'skipped' } })]).toEqual([job, false]);
+      expect([job, verdict({ ...all, [job]: { result: 'skipped' } }, 'push')]).toEqual([
+        job,
+        false,
+      ]);
+    }
   });
 
   test('sees every failure: no job hides its own', () => {

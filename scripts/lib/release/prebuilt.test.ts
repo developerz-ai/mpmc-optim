@@ -28,6 +28,12 @@ test('README.txt has the commands that the release check runs, and names the sha
   }
 });
 
+test('README.txt says that two sanitizers need the source, where they exist', () => {
+  expect(usageText('linux-x64')).toContain('mpmc-c-amalgamated.tar.gz, with the same -fsanitize');
+  expect(usageText('macos-arm64')).toContain('ThreadSanitizer');
+  expect(usageText('windows-x64')).not.toContain('Sanitizer');
+});
+
 test('a Linux library that needs a newer glibc than README.txt says is not packed', () => {
   expect(usageText('linux-arm64')).toContain(`Needs glibc ${GLIBC_FLOOR} or newer`);
   expect(usageText('macos-arm64')).not.toContain('glibc');

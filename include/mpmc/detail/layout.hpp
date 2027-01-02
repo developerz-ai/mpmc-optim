@@ -51,11 +51,12 @@ struct slot {
   return i ^ x ^ (x << bits);
 }
 
-// log2 of the slots that share a line: the bits `interleaved` swaps. 0 when a slot fills a line.
+// The bits `interleaved` swaps. Consecutive tickets are 2^bits slots apart, and that is a line or
+// more: rounded up, or two slots of 24 bytes would be 48 apart. 0 where a line holds one slot only.
 [[nodiscard]] constexpr unsigned line_bits(std::size_t slot_size) noexcept {
-  return slot_size >= constructive_size ? 0U
-                                        : static_cast<unsigned>(std::countr_zero(
-                                              std::bit_floor(constructive_size / slot_size)));
+  return 2 * slot_size > constructive_size
+             ? 0U
+             : static_cast<unsigned>(std::bit_width((constructive_size - 1) / slot_size));
 }
 // The swap needs both bit fields inside the index: off below 2^(2 * bits) slots.
 [[nodiscard]] constexpr std::size_t swap_mask(std::size_t capacity, unsigned bits) noexcept {
@@ -82,7 +83,9 @@ template <unsigned Bits>
   }
   return true;
 }
-static_assert(line_bits(16) == 2 && line_bits(24) == 1 && line_bits(64) == 0 && line_bits(8) == 3);
+static_assert(line_bits(16) == 2 && line_bits(64) == 0 && line_bits(8) == 3 && line_bits(40) == 0);
+// Sizes that do not divide a line: 2^2 * 24, 2^2 * 20 and 2^3 * 12 bytes are at least 64.
+static_assert(line_bits(24) == 2 && line_bits(20) == 2 && line_bits(12) == 3);
 static_assert(swap_mask(8, 2) == 0 && swap_mask(16, 2) == 3 && swap_mask(1, 0) == 0);
 static_assert(swap_low_bits(1, 3, 2) == 4 && swap_low_bits(4, 3, 2) == 1);
 static_assert(swap_low_bits(1023, 0, 2) == 1023);

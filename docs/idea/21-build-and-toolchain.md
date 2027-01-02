@@ -155,7 +155,7 @@ What NOT to enable: `-ffast-math`, `-march=native` in anything published, `-fno-
 
 ## Supported compilers and CI
 
-GCC 14 and Clang 20 are the oldest supported; GCC 15 and Clang 22 the newest in CI ([`ci.yml`](../../.github/workflows/ci.yml); tiers: [17](17-testing-and-verification.md#ci-tiers)). MSVC 19.52 is graded too, on x64 ([what runs there](17-testing-and-verification.md#windows)); older ones are untested (As of 2026-12).
+GCC 14 and Clang 20 are the oldest supported; GCC 15 and Clang 22 the newest in CI ([`ci.yml`](../../.github/workflows/ci.yml); tiers: [17](17-testing-and-verification.md#ci-tiers)). MSVC 19.52 is graded too, on x64 ([what runs there](17-testing-and-verification.md#windows)); older ones are untested (As of 2026-12). Clang 19, and Clang 18 with libc++, compile the headers and no CI job runs them (by hand, 2027-01). What cannot work gets one `#error`: [`detail/compiler.hpp`](../../include/mpmc/detail/compiler.hpp).
 
 | Rule | Why |
 |---|---|

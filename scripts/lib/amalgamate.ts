@@ -37,8 +37,9 @@ export const banner = (what: string, { version, licence }: Options) =>
 
 /**
  * One file from `entry` and everything it includes. Each project header appears once, where it is
- * first needed. Unconditional system includes move to the top, sorted and unique; an include inside
- * `#if` stays where it is, because it belongs to one platform. Same input, same bytes.
+ * first needed. Unconditional system includes move up, sorted and unique, to where the first of them
+ * is: a header that comes before it, such as detail/compiler.hpp, still does. An include inside `#if`
+ * stays where it is, because it belongs to one platform. Same input, same bytes.
  */
 export function amalgamate(entry: string, read: Read, options: Options): string {
   const keep = options.keep ?? {};
@@ -46,6 +47,7 @@ export function amalgamate(entry: string, read: Read, options: Options): string 
   const system = new Set<string>();
   const done = new Set<string>();
   const open: string[] = [];
+  const head: string[] = []; // what comes before the first system include
   const body: string[] = [];
 
   const resolveProject = (from: string, quote: string, name: string): string | null => {
@@ -92,7 +94,7 @@ export function amalgamate(entry: string, read: Read, options: Options): string 
     });
     open.pop();
     const code = own.join('\n').replace(/\n{3,}/g, '\n\n');
-    body.push(`// ${file}\n\n${code.trim()}\n`);
+    (system.size ? body : head).push(`// ${file}\n\n${code.trim()}\n`);
   };
   for (const file of [...(options.first ?? []), entry]) add(file);
 
@@ -103,6 +105,7 @@ export function amalgamate(entry: string, read: Read, options: Options): string 
   ];
   return [
     `${banner(`generated from ${entry}`, options)}\n${isHeader ? '#pragma once\n' : ''}`,
+    ...head,
     `${includes.join('\n')}\n`,
     body.join('\n'),
   ].join('\n');

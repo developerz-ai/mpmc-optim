@@ -104,20 +104,19 @@ void produce(End& q, const plan& p, std::uint32_t me, farewell& bye, producer_lo
     log.refuse(v.intact());  // NOLINT(bugprone-use-after-move)
   };
 
+  // The producer that closes stops half way, exactly there: a batch that took it past the end of a
+  // short stream would leave nobody to close, and the consumers waiting for it.
+  const bool closes = p.close_early && me == 0;
+  const std::uint64_t end = closes ? p.per_producer / 2 : p.per_producer;
+
   seen.enter(activity::pushing);
-  while (log.next_seq() < p.per_producer) {
+  while (log.next_seq() < end) {
     const std::uint64_t first = log.next_seq();
-    if (p.close_early && me == 0 && first >= p.per_producer / 2) {
-      seen.enter(activity::closing);
-      bye.note = p.seed;
-      q.close();
-      return closed_is_final();
-    }
     const call how = choose(p.mix, random);
     if constexpr (bulk_producer<End, T>) {
       if (is_batch(how)) {
         const std::uint64_t n =
-            std::min<std::uint64_t>(1 + random.below(largest_batch), p.per_producer - first);
+            std::min<std::uint64_t>(1 + random.below(largest_batch), end - first);
         batch.clear();
         digests.clear();
         for (std::uint64_t i = 0; i < n; ++i) {
@@ -160,6 +159,12 @@ void produce(End& q, const plan& p, std::uint32_t me, farewell& bye, producer_lo
       seen.refuse();
       refused.wait();
     }
+  }
+  if (closes) {
+    seen.enter(activity::closing);
+    bye.note = p.seed;
+    q.close();
+    closed_is_final();
   }
 }
 
@@ -240,7 +245,7 @@ template <class Q>
 
   {
     const watchdog dog{describe(subject, p), probes, p.limit};
-    std::latch start{threads};
+    std::latch start{static_cast<std::ptrdiff_t>(threads)};
     const auto worker = [&](std::uint32_t id, auto work) {
       return std::jthread{[&, id, work] {
         const chaos::scope injected{p.seed, id, p.faults, &probes[id]};

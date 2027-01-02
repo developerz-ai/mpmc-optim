@@ -87,9 +87,9 @@ TEST("queue: lazy_memory builds a 1 GiB ring without committing it") {
   const std::size_t before = resident_set_pages();
   const long faults_before = memory_test::minor_faults();
   const auto start = std::chrono::steady_clock::now();
-  mpmc::queue<std::uint64_t, mpmc::policy::lazy_memory> q(std::size_t{1} << 26);  // 16 byte slots
+  mpmc::queue<std::uint64_t, mpmc::policy::lazy_memory> q(memory_test::gib / 16);  // 16 byte slots
   const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - start;
-  MPMC_CHECK_EQ(q.capacity(), std::size_t{1} << 26);
+  MPMC_CHECK_EQ(q.capacity(), memory_test::gib / 16);
   round_trip(q, 100'000);  // 1.6 MB of slots
   const std::size_t grown = resident_set_pages() - before;
   const long faults = memory_test::minor_faults() - faults_before;

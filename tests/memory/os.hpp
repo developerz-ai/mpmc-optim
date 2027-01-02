@@ -38,6 +38,10 @@
 
 namespace memory_test {
 
+// What the tests call 1 GiB: a range far larger than what they touch. A 32-bit process has 4 GiB of
+// addresses for everything and the library gives no range a quarter of that, so there it is 128 MiB.
+inline constexpr std::size_t gib = std::size_t{1} << (sizeof(void*) == 8 ? 30 : 27);
+
 // Valgrind allocates in this process and serves its own /proc/self, so nothing counted for the
 // whole process is ours under it. The residency of a range (mincore) is exact everywhere.
 inline bool under_valgrind() {

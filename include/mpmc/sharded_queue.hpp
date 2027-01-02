@@ -11,6 +11,12 @@
 //   Order     Per producer handle only (I2): what one handle pushed comes out in that order.
 //             Between two handles there is none, also when they share a shard: this is not
 //             a linearizable FIFO queue.
+//   Cover     A consumer looks beyond its home shard only when that is empty. An element in a shard
+//             that is no popping consumer's home can therefore wait for ever, and so can a push once
+//             that shard is full. Have at least shard_count() consumer handles (in turn, they cover
+//             all shards) and keep every one of them popping. One made in place of a destroyed one
+//             takes the next shard in turn, rarely the old one's: move the handle to the thread that
+//             takes over.
 //   `full`    The handle's own shard had no free slot ready. Other shards may be empty.
 //   `empty`   Each shard was looked at once, and none had an element ready when it was.
 //   `closed`  Exact and final, as in the queue: every shard is closed and drained.
@@ -24,6 +30,8 @@
 // Handles have the operations of mpmc::queue (operations.hpp), with the meanings above.
 // How it works: detail/shards.hpp, detail/shard_ends.hpp.
 #pragma once
+
+#include "detail/compiler.hpp"
 
 #include <concepts>
 #include <cstddef>
@@ -130,12 +138,12 @@ class MPMC_EMPTY_BASES shard_handle : public Ops, public shard_ops {
     role_checks<config>::live(hub_ptr_);
     return end_;
   }
-  tally<config::stats>& tally_() noexcept { return tally_obj_; }
+  handle_state<config>& tally_() noexcept { return tally_obj_; }
 
   hub_type* hub_ptr_;
   std::size_t index_;
   End end_;
-  MPMC_NO_UNIQUE_ADDRESS tally<config::stats> tally_obj_;
+  MPMC_NO_UNIQUE_ADDRESS handle_state<config> tally_obj_;
 };
 
 }  // namespace detail
@@ -195,7 +203,8 @@ class basic_sharded_queue : public detail::shard_ops {
   [[nodiscard]] producer_handle producer(std::size_t shard) noexcept {
     return make<producer_handle>(side::producer, true, shard);
   }
-  /// A handle for one consuming thread. It takes from every shard, its home shard first.
+  /// A handle for one consuming thread. It takes from every shard, its home shard first. Fewer of
+  /// them than shards can leave elements waiting for ever: `Cover` at the head of this file.
   [[nodiscard]] consumer_handle consumer() noexcept {
     return make<consumer_handle>(side::consumer, false, 0);
   }

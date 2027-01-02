@@ -1,6 +1,8 @@
 // What the queue requires of elements and callbacks.
 #pragma once
 
+#include "detail/compiler.hpp"
+
 #include <concepts>
 #include <type_traits>
 #include <version>

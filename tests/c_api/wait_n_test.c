@@ -26,9 +26,9 @@ static void destroy(ends q) {
   mpmc_destroy(q.queue);
 }
 /* What one producer can push before it has to wait: a sharded queue gives it one shard. */
-static uint64_t room(const mpmc_options* options) {
-  return options->kind == MPMC_KIND_ELASTIC ? options->capacity * options->parts
-                                            : options->capacity;
+static size_t room(const mpmc_options* options) {
+  return (size_t)(options->kind == MPMC_KIND_ELASTIC ? options->capacity * options->parts
+                                                     : options->capacity);
 }
 
 /* `count` elements in a heap block of exactly their size, at an odd address: a sanitizer sees every
@@ -61,10 +61,10 @@ static void pop_all(mpmc_queue* out, unsigned char* to, uint64_t count, int time
 }
 
 static void arrays_arrive_whole(const mpmc_options* options, ends q) {
-  const uint64_t most = room(options);
+  const size_t most = room(options);
   const array in = array_of(most, options->element_size);
   const array out = array_of(most, options->element_size);
-  for (uint64_t count = 1; count <= most; ++count) {
+  for (size_t count = 1; count <= most; ++count) {
     const int timed = count % 2;
     const array sent = {in.block, in.items, count * options->element_size};
     fill(sent, count);
@@ -85,18 +85,18 @@ static void arrays_arrive_whole(const mpmc_options* options, ends q) {
  * so a sanitizer sees a push that reads an element before it has a slot. */
 static void a_push_stops_at_the_timeout(const mpmc_options* options, ends q, uint64_t timeout,
                                         uint64_t count) {
-  const uint64_t most = room(options);
+  const size_t most = room(options);
   const array in = array_of(most, options->element_size);
   const array out = array_of(most, options->element_size);
   fill(in, timeout);
-  uint64_t sent = 0;
+  size_t sent = 0;
   while (sent < most) {
     const unsigned char* rest = in.items + sent * options->element_size;
     const int64_t n = mpmc_push_n_for(q.in, rest, count - sent, timeout);
     CHECK(n > 0);
     if (n <= 0) break;
     if (timeout == 0) CHECK((uint64_t)n == options->capacity); /* one run, with room left or not */
-    sent += (uint64_t)n;
+    sent += (size_t)n;
   }
   CHECK(sent == most);
   CHECK(mpmc_push_n_for(q.in, in.items, count, timeout) == -MPMC_TIMEOUT); /* never -MPMC_FULL */

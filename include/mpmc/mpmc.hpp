@@ -1,6 +1,8 @@
 // Everything public in one include.
 #pragma once
 
+#include "detail/compiler.hpp"
+
 #include "concepts.hpp"
 #include "elastic_queue.hpp"
 #include "memory.hpp"

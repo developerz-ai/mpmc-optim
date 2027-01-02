@@ -129,8 +129,11 @@ class native_cell {
     static_assert(std::is_nothrow_constructible_v<T, Args...>);
     ::new (static_cast<void*>(raw_)) T(std::forward<Args>(args)...);
   }
-  // launder: raw_ provides storage for a T but is not pointer-interconvertible with it.
-  [[nodiscard]] T& get() noexcept { return *std::launder(reinterpret_cast<T*>(raw_)); }
+  // launder: raw_ provides storage for a T but is not pointer-interconvertible with it. Through void*:
+  // where a misaligned load traps (RISC-V, 32-bit Arm), -Wcast-align warns in every user's build.
+  [[nodiscard]] T& get() noexcept {
+    return *std::launder(static_cast<T*>(static_cast<void*>(raw_)));
+  }
   void destroy() noexcept { std::destroy_at(std::addressof(get())); }
 };
 

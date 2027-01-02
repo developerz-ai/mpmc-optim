@@ -75,7 +75,7 @@ struct ledger_allocator {
     auto* p = static_cast<std::byte*>(::operator new(bytes + book->misalign_by, align));
     ++book->allocations;
     book->bytes_live += bytes;
-    return reinterpret_cast<T*>(p + book->misalign_by);
+    return static_cast<T*>(static_cast<void*>(p + book->misalign_by));
   }
   void deallocate(T* p, std::size_t n) noexcept {
     book->bytes_live -= n * sizeof(T);

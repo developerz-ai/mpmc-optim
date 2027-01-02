@@ -29,7 +29,7 @@ template struct pin<queue<int, policy::spin>, 384, 128>;
 template struct pin<queue<int, policy::interleaved>, 640, 128>;
 template struct pin<queue<int, policy::padded>, 640, 128>;
 template struct pin<queue<int, policy::counters>, 640, 128>;
-template struct pin<queue<int, policy::checked>, 768, 128>;
+template struct pin<queue<int, policy::checked>, 896, 128>;
 template struct pin<queue<int, policy::single_producer>, 640, 128>;
 template struct pin<queue<int, policy::single_producer, policy::single_consumer>, 640, 128>;
 

@@ -11,7 +11,7 @@ Not covered, may change in any release:
 | Not covered | Example |
 |---|---|
 | Anything in `detail` | `mpmc::detail::...`, `include/mpmc/detail/` |
-| The inline namespace | `mpmc::v1_1_0` |
+| The inline namespace | `mpmc::v1_2_0` |
 | `Cfg` | what `basic_queue<T, Cfg>` holds. Deducing it in your own template is fine |
 | Undocumented `MPMC_` macros | documented ones: `MPMC_VERSION`, `MPMC_DESTRUCTIVE_SIZE`, `MPMC_VM_PORTABLE`, `MPMC_PARK_PORTABLE`, and those of `mpmc.h` |
 | Forward declarations | include the header |
@@ -74,8 +74,16 @@ What CI runs, as of 2027-01 ([`ci.yml`](../.github/workflows/ci.yml)).
 | **Supported, fewer checks** | macOS arm64 14.4 or later, Apple Clang (CI runs macOS 26 only) | Build, tests, release rehearsal. No sanitizers, no model checker |
 | | libc++, on Linux x86-64 (libc++ 22 only) | Unit tests |
 | | Windows x64, Visual C++ 19.52 | Unit, stress and fuzz replay, release rehearsal: [what runs there](idea/17-testing-and-verification.md#windows) |
-| **Should work, ungraded** | musl, BSD, macOS before 14.4, Intel Macs, Windows arm64, MinGW, RISC-V, POWER, 32-bit | Nothing: CI does not build them. A target without lock-free 64-bit atomics does not compile |
+| | musl and 32 bits in one build: i686, Alpine 3.25, GCC 15 | Unit, C library, stress and example programs. No sanitizers, no model checker |
+| **Tested by hand**, 2027-01-02 | musl on x86-64 (Alpine edge); GCC 16, Clang 23 | Every test but the one that needs a git checkout, the model checker and the mutants included |
+| | RISC-V (rv64gc), POWER (ppc64le, 4 KiB pages), s390x, 32-bit Arm (armhf); GCC 15 | Unit, C library and short stress tests under QEMU on x86-64: [what that shows](idea/17-testing-and-verification.md#weak-memory-hardware-and-qemu). It builds, atomics have the right width, parking works, layout and byte order are right. Nothing about memory orderings |
+| | Windows x64 with MinGW-w64 (UCRT), GCC 15. Without CMake link `-lsynchronization` | Unit, stress and fuzz replay, C library, under Wine |
+| | Android x86-64, NDK r29, API 30 | Unit, C library and short stress tests, linked statically, on a desktop kernel |
+| **Builds** | FreeBSD 15.1, Clang 22 with its libc++ 19 | Every test program links. None has run |
+| **Should work, ungraded** | Other BSDs, macOS before 14.4, Intel Macs, Windows arm64, 32-bit Windows | Nothing: not built here |
 
-macOS, libc++ and Windows run on `main`, on tags, weekly, and on pull requests that touch platform code. On libc++ before 20, `std::stop_token` needs `-fexperimental-library`.
+"Supported" needs a CI job; "by hand" is true of the day it names. A target without lock-free 64-bit atomics does not compile, and says why.
+
+macOS, libc++, Windows and musl run on `main`, on tags, weekly, and on pull requests that touch platform code. On libc++ before 20, `std::stop_token` needs `-fexperimental-library`.
 
 Security fixes: [SECURITY.md](../SECURITY.md).

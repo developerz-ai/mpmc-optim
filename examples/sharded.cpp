@@ -21,6 +21,7 @@ struct reading {
 
 constexpr std::size_t sensor_count = 4;
 constexpr std::size_t readings_each = 5'000;
+constexpr std::size_t worker_count = 3;
 
 struct worker_log {
   std::size_t received = 0;
@@ -57,9 +58,11 @@ bool later_push_overtakes() {
 int main() {
   // One shard per group of CPUs with a common last-level cache, 256 slots each. Most desktops have one
   // group, and with one shard mpmc::queue is the better choice: the same ring, and it keeps the order.
-  mpmc::sharded_queue<reading> readings(256, mpmc::topology::suggested_shards());
+  // Not more shards than workers: each leaves its home shard only when that is empty, so a shard that
+  // is nobody's home could wait for ever.
+  mpmc::sharded_queue<reading> readings(256, mpmc::topology::suggested_shards(worker_count));
 
-  std::array<worker_log, 3> logs;
+  std::array<worker_log, worker_count> logs;
   {
     std::vector<std::jthread> workers;
     for (worker_log& log : logs) workers.emplace_back([&readings, &log] { log = work(readings); });

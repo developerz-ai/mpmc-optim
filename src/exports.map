@@ -3,11 +3,8 @@
  * when the program starts, not at the first call.
  *
  * A node is for good once it is released: programs name it. Never rename one, never move a function.
- * What 1.1 adds goes into a node of its own at the end, which names the one before it:
- *
- *   MPMC_1.1 {
- *     mpmc_new_function;
- *   } MPMC_1.0;
+ * What a release adds goes into a node of its own at the end, which names the one before it, like
+ * MPMC_1.2 here. 1.1 added nothing.
  *
  * tests/c_api/symbols.cmake compares the names with mpmc.h. */
 MPMC_1.0 {
@@ -40,3 +37,7 @@ MPMC_1.0 {
   local:
     *;
 };
+MPMC_1.2 {
+  global:
+    mpmc_options_problem;
+} MPMC_1.0;

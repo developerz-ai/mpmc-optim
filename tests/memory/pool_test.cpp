@@ -214,13 +214,13 @@ TEST("pool: over lazy memory, only the nodes in use are committed") {
     }  // NOLINT(modernize-use-equals-default): leaves the bytes unwritten, `= default` zeroes
     std::byte bytes[node_bytes - sizeof(void*)];  // the node's header fills the rest
   };
-  pool<big, mapped_allocator<std::byte>> p(1024);  // 1 GiB of nodes
+  pool<big, mapped_allocator<std::byte>> p(gib / node_bytes);
   auto a = p.try_acquire();  // the first node: free nodes are handed out in address order
   auto b = p.try_acquire();
   const std::byte* const nodes = a->bytes - sizeof(void*);
-  MPMC_CHECK_EQ(resident_pages(nodes, 1024 * node_bytes), 2U);  // the two headers
+  MPMC_CHECK_EQ(resident_pages(nodes, gib), 2U);  // the two headers
   b->bytes[sizeof(big) - 1] = std::byte{1};
-  MPMC_CHECK_EQ(resident_pages(nodes, 1024 * node_bytes), 3U);
+  MPMC_CHECK_EQ(resident_pages(nodes, gib), 3U);
 }
 
 // How a child process that runs `body` ends: 0 for a clean exit, else the signal or exit status.

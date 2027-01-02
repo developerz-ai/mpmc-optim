@@ -44,6 +44,9 @@
  *   - Calling from a signal handler.
  * Killing a thread inside a call (pthread_cancel, TerminateThread) can leave the queue stuck.
  *
+ * ThreadSanitizer and MemorySanitizer report races and uninitialised values that are not there unless
+ * the library was compiled with the same -fsanitize option: compile its source, not a prebuilt one.
+ *
  * Compatibility. In all of 1.x nothing that this header declares changes: not a value, not a field,
  * not a signature. Later versions only add, and the library keeps its name, libmpmc.so.1. Three
  * numbers may grow: MPMC_ABI_VERSION, which counts the additions, and the limits
@@ -76,8 +79,9 @@ extern "C" {
 
 /* Counts the additions to this header. A library has everything declared here when
  * mpmc_abi_version() >= MPMC_ABI_VERSION. Version 2, the first one of 1.x, added the kinds
- * other than bounded, the ends, mpmc_parts and the _n functions that wait. */
-#define MPMC_ABI_VERSION 2
+ * other than bounded, the ends, mpmc_parts and the _n functions that wait. Version 3, in 1.2, added
+ * mpmc_options_problem. */
+#define MPMC_ABI_VERSION 3
 
 typedef struct mpmc_queue mpmc_queue;
 
@@ -195,11 +199,17 @@ typedef struct mpmc_options {
 
 #define MPMC_OPTIONS_INIT {sizeof(mpmc_options), 0, 0, 0, 0, 0, 0, 0, 0}
 
-/* Creates a queue in *queue. OK, INVALID or NO_MEMORY; on failure *queue is NULL. An element costs
- * its size rounded up to a power of two, at least 8, plus 8 bytes unless both MPMC_SINGLE_* flags
- * are set: 24 bytes for 12, or 16 with both. The other kinds round up to 8, 32, 128 or 1024, plus 40
- * bytes if lock-free, plus 8 and about 1 KiB per part if elastic or sharded. That is not a promise. */
+/* Creates a queue in *queue. OK, INVALID or NO_MEMORY; on failure *queue is NULL, and
+ * mpmc_options_problem says what is INVALID. An element costs its size rounded up to a power of two,
+ * at least 8, plus 8 bytes unless both MPMC_SINGLE_* flags are set: 24 bytes for 12, or 16 with both.
+ * The other kinds round up to 8, 32, 128 or 1024, plus 40 bytes if lock-free, plus 8 and about 1 KiB
+ * per part if elastic or sharded. That is not a promise. */
 MPMC_API mpmc_status mpmc_create(const mpmc_options* options, mpmc_queue** queue) MPMC_NOEXCEPT;
+
+/* Why mpmc_create says INVALID to these options: one English sentence about the first field that is
+ * wrong, with what it may be. NULL if it does not, and then it can still say NO_MEMORY. The text is for
+ * people and may change in any release. Static storage. Since version 3. */
+MPMC_API const char* mpmc_options_problem(const mpmc_options* options) MPMC_NOEXCEPT;
 
 /* Frees the queue and the bytes still in it, or one end. No other thread may be inside a call on it
  * or make one later: close, join the threads, then destroy. Receiving an element does not mean that
