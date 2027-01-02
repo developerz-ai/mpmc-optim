@@ -124,6 +124,19 @@ TEST_MATRIX("close ends a bulk push that waits, with the count of what is in") {
     q->close();
   });
   auto in = numbers(0, capacity + 2);
-  MPMC_CHECK_EQ(q->push_bulk(in), (bulk_result{capacity, status::closed}));
-  MPMC_CHECK_EQ(in[capacity], static_cast<int>(capacity));
+  const bulk_result r = q->push_bulk(in);
+  closer.join();
+  MPMC_CHECK_EQ(r.why, status::closed);
+  // size_approx() counts a lock-free push from when it has its slot. close() can still refuse it then.
+  MPMC_CHECK(config.lock_free ? r.count <= capacity : r.count == capacity);
+  std::vector<tracked> out;
+  MPMC_CHECK_EQ(q->pop_bulk(out, capacity + 2).count, r.count);
+  MPMC_CHECK_EQ(q->pop_bulk(out, 1), nothing(status::closed));
+  for (std::size_t i = 0; i < in.size(); ++i) {
+    if (i < r.count) {
+      MPMC_CHECK_EQ(out[i], static_cast<int>(i));
+    } else {
+      MPMC_CHECK_EQ(in[i], static_cast<int>(i));  // untouched
+    }
+  }
 }

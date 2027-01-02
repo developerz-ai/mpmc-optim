@@ -120,6 +120,7 @@ struct row {
   std::vector<std::string> policies;  // one per category, every row in the same order
   bool can_block;
   bool single_producer;
+  bool lock_free;
   std::vector<std::size_t> capacities;
   std::unique_ptr<any_queue> (*make)(std::size_t capacity);
 

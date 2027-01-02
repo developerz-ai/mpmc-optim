@@ -243,6 +243,7 @@ row make_row() {
   return {.policies = {short_name<Ps>()...},
           .can_block = config::can_block,
           .single_producer = config::single_producer,
+          .lock_free = config::lock_free,
           .capacities = capacities_of<config>(),
           .make = [](std::size_t capacity) -> std::unique_ptr<any_queue> {
             return std::make_unique<erased_queue<mpmc::queue<tracked, Ps...>>>(capacity);
