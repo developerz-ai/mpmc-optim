@@ -7,6 +7,8 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <new>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -31,6 +33,25 @@ inline std::vector<std::string> queue_names(std::size_t capacity, bool has_hint 
   }
   return names;
 }
+
+// What `make` returns, in the memory of the run and not on the stack of its thread: the handle of a
+// `checked` queue holds an atomic, and the checker wants those there.
+template <class Make>
+class made_in_run {
+  using made = std::invoke_result_t<Make>;
+  using memory = mc::allocator<made>;
+  made* at_;
+
+ public:
+  explicit made_in_run(Make make) : at_(::new (memory{}.allocate(1)) made(make())) {}
+  made_in_run(const made_in_run&) = delete;
+  made_in_run& operator=(const made_in_run&) = delete;
+  ~made_in_run() {
+    std::destroy_at(at_);
+    memory{}.deallocate(at_, 1);
+  }
+  made* operator->() const noexcept { return at_; }
+};
 
 template <class Cfg>
 struct parts {

@@ -123,7 +123,7 @@ template <class Q>
   }  // resumes, publishes, notifies once
   consumers.join();
   for (const std::uint64_t seq : got) {
-    if (seq < crowd) ++times_popped[seq];
+    if (seq < crowd) ++times_popped[static_cast<std::size_t>(seq)];
   }
   return sound && std::ranges::all_of(times_popped, [](int n) { return n == 1; });
 }

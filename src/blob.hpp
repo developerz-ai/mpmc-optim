@@ -46,23 +46,42 @@ struct source {
   const std::byte* bytes;
   std::size_t size;
 };
+struct target {
+  std::byte* bytes;
+  std::size_t size;
 
-// Reads an array of elements whose size is known at run time only.
-class source_iterator {
+  template <class Blob>
+  const target& operator=(Blob&& from) const noexcept {
+    from.copy_to(bytes, size);
+    return *this;
+  }
+};
+
+// Walks an array of elements whose size is known at run time only. `Place` is a source or a target.
+// The queue reads and writes it by index, as it does an array of T: see over_array below.
+template <class Place>
+class place_iterator {
  public:
-  using value_type = source;
+  using value_type = Place;
   using difference_type = std::ptrdiff_t;
 
-  explicit source_iterator(source at) noexcept : at_(at) {}
-  source operator*() const noexcept { return at_; }
-  source_iterator& operator++() noexcept {
+  explicit place_iterator(Place at) noexcept : at_(at) {}
+  Place operator*() const noexcept { return at_; }
+  Place operator[](difference_type i) const noexcept {
+    return {at_.bytes + static_cast<std::size_t>(i) * at_.size, at_.size};
+  }
+  place_iterator& operator++() noexcept {
     at_.bytes += at_.size;
     return *this;
   }
-  void operator++(int) noexcept { ++*this; }
+  place_iterator operator++(int) noexcept {
+    const place_iterator was = *this;
+    ++*this;
+    return was;
+  }
 
  private:
-  source at_;
+  Place at_;
 };
 
 // Holds an element of more than Above and at most Size bytes.
@@ -79,3 +98,6 @@ struct blob {
 };
 
 }  // namespace mpmc_c
+
+template <class Place>
+inline constexpr bool mpmc::detail::over_array<mpmc_c::place_iterator<Place>> = true;

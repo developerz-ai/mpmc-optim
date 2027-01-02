@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <new>
 #include <type_traits>
 
 #include "counting_new.hpp"
@@ -102,7 +103,11 @@ TEST("default: a count that overflows throws bad_alloc") {
 // Reading /proc allocates, so every count of operator new is taken before the next such read.
 TEST("default: a small queue takes one heap block and no mapping") {
 #if defined(__linux__)
+  // What the heap itself maps for a block of 1024 slots: nothing in glibc, some pages in musl.
+  constexpr std::align_val_t line{mpmc::destructive_size};
+  void* const block = ::operator new(std::size_t{1024} * 16, line);
   const std::size_t mapped = memory_test::address_space_pages();
+  ::operator delete(block, line);
 #endif
   const std::size_t before = calls_of_new().count;
   std::size_t built = 0;
@@ -139,24 +144,24 @@ TEST("default: a queue with inline slots allocates nothing") {
 TEST("default: a 1 GiB queue is a mapping, built without committing it, and returns it") {
   using namespace memory_test;
   const auto page = static_cast<std::size_t>(::sysconf(_SC_PAGESIZE));
-  const std::size_t gib_pages = (std::size_t{1} << 30) / page;
-  const std::size_t mapped = address_space_pages();
+  const std::size_t gib_pages = gib / page;
   std::ifstream statm("/proc/self/statm");
   std::size_t total = 0;
   std::size_t resident_before = 0;
   statm >> total >> resident_before;
+  const std::size_t mapped = address_space_pages();  // a stream's buffer counts too, with musl
   const std::size_t news = calls_of_new().count;
   {
-    mpmc::queue<std::uint64_t> q(std::size_t{1} << 26);  // 16 byte slots
+    mpmc::queue<std::uint64_t> q(gib / 16);  // 16 byte slots
     const std::size_t built = calls_of_new().count;
     MPMC_CHECK_EQ(built, news);
+    if (!under_valgrind()) MPMC_CHECK_EQ(address_space_pages() - mapped, gib_pages);
     for (std::uint64_t i = 0; i < 1000; ++i) MPMC_CHECK(q.try_push(i) == mpmc::status::ok);
     for (std::uint64_t i = 0; i < 1000; ++i) MPMC_CHECK_EQ(q.try_pop(), i);
     std::ifstream again("/proc/self/statm");
     std::size_t resident = 0;
     again >> total >> resident;
     std::printf("     resident pages gained: %zu\n", resident - resident_before);
-    if (!under_valgrind()) MPMC_CHECK_EQ(address_space_pages() - mapped, gib_pages);
     if (faults_are_ours()) MPMC_CHECK(resident - resident_before < 64);
   }
   if (!under_valgrind()) MPMC_CHECK_EQ(address_space_pages(), mapped);

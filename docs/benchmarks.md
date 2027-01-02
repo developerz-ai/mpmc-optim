@@ -29,7 +29,7 @@ Slower, on more than one machine and by more than 5% on one of them:
 |---|---|---|---|
 | `empty-poll`, `full-push` | six of ours, on x86-64 | 0.64 to 1.00 | The instructions are those of v1.0.0 (GCC 16.0.1, `-O3`, each loop compared), so the code does not explain it. [Layout](idea/19-benchmarking.md#layout-noise) is the suspect, but 0.64 (`full-push`, `mpmc-spsc`, one EPYC 9V74) is more than it has been shown to cost |
 | One thread alone, 1x1 with 256 B, 2x2 with 2^21 slots | `mpmc-spsc`, `mpmc-interleaved`, `mpmc-default`, `mpmc-sharded` | 0.70 to 1.21 | Single operations: the same instructions again, `mpmc-sharded` not compared |
-| 2x2, batch 2, blocking | `mpmc-park`, `mpmc-interleaved`, `mpmc-elastic-fixed` | 0.46 to 1.12 | Repaired in part after this run. [Ten machines on the final code](idea/07-waiting.md#after-a-run-of-slots): 0.65 to 1.19, the worst with `park`. What repairs the lost wakeup of v1.0.0 costs `park` 7 to 9% on an EPYC 7282; the rest is not explained |
+| 2x2, batch 2, blocking | `mpmc-park`, `mpmc-interleaved`, `mpmc-elastic-fixed` | 0.46 to 1.12 | Repaired in part after this run. [Ten machines on the final code](idea/07-waiting.md#after-a-run-of-slots): 0.65 to 1.19, the worst with `park`. With `park`, and for batches of 1 to 4, how often a side sleeps and how closely it follows the other can decide more than the code: [the evidence](idea/07-waiting.md#after-a-run-of-slots) |
 
 ## What 4 vCPUs cannot show
 

@@ -32,6 +32,14 @@ test('system includes are unique and sorted on top, platform ones stay under the
   expect(text).toContain('#if defined(__linux__)\n#include <linux/futex.h>\n#endif');
 });
 
+test('what an entry includes before any system header stays before them', () => {
+  const text = merge({
+    'mpmc/mpmc.hpp': '#include "detail/check.hpp"\n\n#include <vector>\nint top;\n',
+    'mpmc/detail/check.hpp': '#if OLD\n#error "too old"\n#endif\n',
+  });
+  expect(text).toContain('#error "too old"\n#endif\n\n#include <vector>\n');
+});
+
 test('carries the version and the licence, and is the same every time', () => {
   const text = merge(tree);
   expect(text.split('\n')[0]).toContain('mpmc 1.2.3');

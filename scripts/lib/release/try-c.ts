@@ -1,19 +1,11 @@
-import { copyFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO_ROOT } from '../paths';
 import type { Finding } from '../report';
 import { C_AMALGAMATED, type Platform, prebuilt } from './assets';
-import {
-  built,
-  cmakeBuild,
-  compilerOption,
-  executable,
-  MSVC,
-  MSVC_FLAGS,
-  shell,
-} from './toolchain';
+import { built, cmakeBuild, compilerOption, executable, MSVC, shell } from './toolchain';
 import { inTemporary, type Release, steps, unpack } from './try';
-import { usage } from './usage';
+import { amalgamatedCommands, usage } from './usage';
 
 /** The consumer tests' project: C only, built against the static and the shared library. */
 const PROJECT = join(REPO_ROOT, 'tests', 'consumer', 'c');
@@ -25,32 +17,27 @@ const cCompiler = (compiler: string) =>
   compiler.replace('clang++', 'clang').replace(/\bg\+\+/, 'gcc');
 const STRICT_C = ['-std=c11', '-Wall', '-Wextra', '-Wpedantic', '-Werror'];
 
-/** One C++ file in a C project, linked by the C compiler: no C++ runtime may be needed. */
+/**
+ * One C++ file in a C project, with the commands of its README.txt. The program is linked by the C
+ * compiler: no C++ runtime may be needed.
+ */
 export const tryCAmalgamated = (release: Release, compiler: string): Promise<Finding[]> =>
   inTemporary(async (dir) => {
-    const cc = cCompiler(compiler);
-    const sources = 'mpmc-c-amalgamated';
-    mkdirSync(join(dir, 'mpmc'));
-    await Bun.write(join(dir, 'mpmc', 'mpmc.h'), `#include "../${sources}/mpmc.h"\n`);
-    const compile =
+    const name = 'mpmc-c-amalgamated';
+    const commands =
       compiler === MSVC
-        ? [
-            await shell(dir, [
-              `cl ${MSVC_FLAGS} /c ${sources}\\mpmc_c.cpp`,
-              `cl /nologo /W3 /sdl /I. "${PROGRAM}" mpmc_c.obj /Fe:app.exe`,
-            ]),
-          ]
-        : [
-            [
-              ...[compiler, '-std=c++23', '-O2', '-Wall', '-Wextra', '-Werror'],
-              ...['-fno-exceptions', '-fno-rtti', '-c', `${sources}/mpmc_c.cpp`],
-            ],
-            [cc, ...STRICT_C, '-I.', PROGRAM, 'mpmc_c.o', '-pthread', '-o', 'app'],
-          ];
+        ? amalgamatedCommands.windows('cl /nologo /W3 /sdl')
+        : amalgamatedCommands.unix(
+            `${compiler} -Wall -Wextra -Werror`,
+            [cCompiler(compiler), ...STRICT_C].join(' '),
+          );
+    // Programs written for 1.1 or older include mpmc.h from the top: that was the only place.
+    const program = `#include "mpmc.h"\n${readFileSync(PROGRAM, 'utf8')}`;
+    await Bun.write(join(dir, name, 'app.c'), program);
     return steps(C_AMALGAMATED, dir, [
       unpack(release, C_AMALGAMATED),
-      ...compile,
-      [join(dir, executable('app'))],
+      await shell(dir, [`cd ${name}`, ...commands]),
+      [join(dir, name, executable('app'))],
     ]);
   });
 

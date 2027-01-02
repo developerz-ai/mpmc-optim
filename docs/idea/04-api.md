@@ -48,6 +48,7 @@ The operations, element rules, handles and close semantics below hold for all th
 - `try_push`, `try_emplace`, `try_pop` and the other non-timed `try_` calls never block or throw, and never allocate, with one exception: on an `elastic_queue` a push that grows allocates and may make system calls (the allocator may lock). Blocking and timed calls exist only when the wait policy allows them.
 - A failed `try_push(T&&)` leaves the argument untouched. Callers retry with the same object.
 - `status`, `pop` results and `bulk_result` are `[[nodiscard]]`, and so is `reserve_segments()`.
+- `mpmc::to_string(status)` gives the name as a `std::string_view`, for a log: `"full"`. No `std::formatter`: it would pull `<format>` into every file that includes a queue.
 - `T` is nothrow move constructible and nothrow destructible. No opt-out: [Exception policy](#exception-policy).
 - No function returns a reference or pointer into the ring, except inside a callback that runs within the slot window (I4, [01-vision.md](01-vision.md)).
 - No queue is copyable or movable: handles and parked waiters hold its address.
@@ -100,8 +101,9 @@ A `_for` timeout or `_until` deadline ends a wait: `full` for a push, `empty` fo
 | `try_push`, `try_pop` and other calls that never wait | Take no token |
 
 - `close()` is the other way to end a consumer, and lets it drain.
+- **A stop ends only the waits that were given its token.** When the consumers stop, a producer that waits in `push()` on a full queue sleeps on. Give the producers the token too, or close as well.
+- **To stop without draining: `request_stop()` and `close()`, then `while (auto v = q.pop()) give_back(*v);`.** Nobody is left asleep, and the loop ends on `closed`, after the last accepted push has landed. Not with `try_pop()`, which says `empty` while one is still landing: that element would be lost. It will do once every producer is joined, which is the way with `no_wait`. **With `single_producer`** only the producer may close: give it the token as well, join it, then `close()`. Called from elsewhere, the close or a push is overwritten and somebody hangs. **With `single_consumer`** join the consumer before you drain: two are undefined behaviour. Example: `stop()` in [`thread_pool.cpp`](../../examples/thread_pool.cpp).
 - End a loop on any failed `pop(stop)`, not on `closed` alone: once the stop is requested the answer is `empty`, for ever.
-- What a stopped consumer leaves stays in the queue. With the producers gone: `while (auto v = q.try_pop()) give_back(*v);`.
 - A batch that may fill up for a while is one `pop_bulk`, then `try_pop_bulk_until` with one deadline for the rest: [`logger.cpp`](../../examples/logger.cpp).
 - A stop callback is registered only before a thread sleeps. Registering takes a lock of the stop state, which every call given the same token shares.
 - libc++ before 20 has `std::stop_token` only with `-fexperimental-library`.
@@ -187,7 +189,7 @@ int main() {
 | Rule | Reason |
 |---|---|
 | Movable, not copyable | It owns per-thread state (counters) |
-| One thread at a time | No internal synchronisation |
+| One thread at a time | No internal synchronisation. `checked` aborts when two are in a push or a pop of one handle |
 | Must not outlive the queue | It holds the address. `checked` aborts in `~basic_queue` if a handle is alive |
 
 On `queue` and `elastic_queue` handles are optional: the queue's own calls work from any thread. Handles carry the `counters` policy's `stats()`.
@@ -291,6 +293,7 @@ A policy of `queue` and of `sharded_queue`: the same calls on another ring (SCQ,
 | Order | What one producer handle pushed comes out in that order (I2). Between two handles none, also on one shard |
 | Handles only | The queue has `producer()`, `consumer()`, `close`, `is_closed` and observers, no push or pop: a push needs one shard for the producer's whole stream |
 | Which shard | Handles of a side take the shards in turn; `producer(i)` and `consumer(i)` pick shard `i % shard_count()`. `handle.shard()` tells |
+| Consumers | **At least as many handles as shards, every one of them popping.** A consumer looks beyond its home shard only when that is empty. An element in a shard that is no popping consumer's home can therefore wait for ever, and so can a push once that shard is full. `consumer()` covers all shards in turn. A handle made in place of a destroyed one takes the next shard, rarely the old one: move the handle to the thread that takes over |
 | `full` | The handle's shard had no free slot ready. A producer can have `shard_capacity()` in flight, not `capacity()` |
 | `empty` | Each shard looked at once: the home shard first, then the others. An element pushed meanwhile to a shard already passed is missed |
 | `closed`, `close()` | `close()` closes every shard; a racing push lands or is refused, never lost. `closed` is exact and final |
@@ -298,7 +301,7 @@ A policy of `queue` and of `sharded_queue`: the same calls on another ring (SCQ,
 | Errors | 0 shards or slots: `invalid_argument`; too many shards (32-bit count) or slots: `length_error` |
 | Refused | `single_producer`, `single_consumer` |
 
-How many shards: `mpmc::topology::suggested_shards()`, one per last-level-cache group, a starting point and not a measurement. Its rule and limits: [13-numa-and-topology.md](13-numa-and-topology.md#shard-count-from-the-machine). No queue reads the machine by itself.
+How many shards: `mpmc::topology::suggested_shards(consumers)`, one per last-level-cache group and not more than `consumers`, a starting point and not a measurement. Its rule and limits: [13-numa-and-topology.md](13-numa-and-topology.md#shard-count-from-the-machine). No queue reads the machine by itself.
 
 ## Policies
 
@@ -316,7 +319,7 @@ How many shards: `mpmc::topology::suggested_shards()`, one per last-level-cache 
 | stats | `no_stats`, `counters` | `no_stats` | this doc |
 | allocator | `allocator<A>`, `lazy_memory`, `prefaulted_memory`, `huge_pages` | adaptive: lazy from 1 MiB on | [08-arenas-and-allocators.md](08-arenas-and-allocators.md) |
 
-- **`checked`** prints one line and aborts on: two threads at once on a `single_*` side, a second handle for one, a queue destroyed with a live handle, a moved-from handle, a `try_consume` callback that uses its own queue. Off, it costs nothing.
+- **`checked`** prints one line and aborts on: two threads at once on a `single_*` side or in one handle, a second handle for such a side, a moved-from handle, a `try_consume` callback that uses its own queue, a queue destroyed with a live handle or with a thread in a push, a pop or `close()` (also a static queue, at exit). Off, it costs nothing. On, each call pays two to four atomic read-modify-writes: for tests, not for production. Not caught: a call after the destructor; a handle moved or destroyed while a call is in it, its own `try_consume` callback included; a queue destroyed during `reserve_segments()`.
 - **`counters`**: `handle.stats()` returns `pushed`, `popped` (elements), `full`, `empty` (refusals, bulk calls included), `parks`. Per handle, never a shared line; queue-level calls are not counted.
 - A queue that never parks and is not `checked` is exactly the size of its ring (asserted).
 - The wait, role, progress and capacity defaults are fixed for 1.x; layout and memory defaults may change in a minor release ([stability.md](../stability.md#meaning)).
@@ -337,7 +340,9 @@ After a ticket claim there is no rollback. For a type that may throw: construct 
 
 ## Compile-time diagnostics
 
-One file per expected error in [`tests/compile-fail/`](../../tests/compile-fail): throwing move, destructor, construction or sink; `const` element; capacity not a power of two; two wait policies; unknown policy; blocking call, bulk included, with `no_wait`; span bulk push of a move-only type; copied queue or handle; ignored results, `bulk_result` included; fancy-pointer allocator; `elastic_queue` without a segment limit or with `static_capacity`; `sharded_queue` with a `single_` role or a push without a handle.
+A compiler, standard library or `-std` that is too old gets one `#error`, and GCC and Clang stop there: [`detail/compiler.hpp`](../../include/mpmc/detail/compiler.hpp).
+
+One file per expected error in [`tests/compile-fail/`](../../tests/compile-fail): throwing move, destructor, construction, conversion or sink; `const` element; capacity not a power of two; two wait policies; unknown policy; blocking call, bulk included, with `no_wait`; span bulk push of a move-only type; copied queue or handle; ignored results, `bulk_result` included; fancy-pointer allocator; `elastic_queue` without a segment limit or with `static_capacity`; `sharded_queue` with a `single_` role or a push without a handle.
 
 ## Other APIs
 

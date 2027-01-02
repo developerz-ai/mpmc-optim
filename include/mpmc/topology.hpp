@@ -1,9 +1,12 @@
 // How many shards a sharded queue should have on this machine. No queue reads the machine by itself.
 //
-//   mpmc::sharded_queue<job> q(1024, mpmc::topology::suggested_shards());
+//   mpmc::sharded_queue<job> q(1024, mpmc::topology::suggested_shards(consumers));
 //
+// Pass the number of consumers: a shard that is nobody's home can starve, see sharded_queue.hpp.
 // What it reads and where: detail/machine.hpp.
 #pragma once
+
+#include "detail/compiler.hpp"
 
 #include <cstddef>
 

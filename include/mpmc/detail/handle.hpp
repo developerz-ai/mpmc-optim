@@ -56,10 +56,10 @@ class MPMC_EMPTY_BASES handle : public Ops... {
     role_checks<config>::live(queue_ptr_);
     return *queue_ptr_;
   }
-  tally<config::stats>& tally_() noexcept { return tally_obj_; }
+  handle_state<config>& tally_() noexcept { return tally_obj_; }
 
   Queue* queue_ptr_;
-  MPMC_NO_UNIQUE_ADDRESS tally<config::stats> tally_obj_;
+  MPMC_NO_UNIQUE_ADDRESS handle_state<config> tally_obj_;
 };
 
 }  // namespace mpmc::inline MPMC_ABI_TAG::detail

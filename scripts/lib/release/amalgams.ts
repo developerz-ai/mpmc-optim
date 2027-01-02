@@ -4,6 +4,7 @@ import { amalgamate, banner, type Read } from '../amalgamate';
 import { REPO_ROOT } from '../paths';
 import { versionHeader } from '../version-header';
 import { C_SOURCE, SINGLE_HEADER } from './assets';
+import { amalgamatedIntro, amalgamatedText } from './usage';
 
 const C_HEADER = 'mpmc.h';
 /**
@@ -33,7 +34,16 @@ export const singleHeader = (version: string, root = REPO_ROOT): Files => ({
   }),
 });
 
-/** The C library as its public header and one C++ source. */
+const comment = (text: string) =>
+  text
+    .split('\n')
+    .map((line) => `// ${line}`.trimEnd())
+    .join('\n');
+
+/**
+ * The C library as its public header and one C++ source. The header stays on top, where programs have
+ * included it from since 0.2, and alone with the source it is enough.
+ */
 export function cLibrary(version: string, root = REPO_ROOT): Files {
   const options = {
     version,
@@ -42,8 +52,11 @@ export function cLibrary(version: string, root = REPO_ROOT): Files {
     keep: { [`mpmc/${C_HEADER}`]: C_HEADER },
   };
   const header = readFileSync(join(root, 'include', 'mpmc', C_HEADER), 'utf8');
+  const source = amalgamate(C_SOURCE.replaceAll('\\', '/'), reader(root, version), options);
   return {
     [C_HEADER]: `${banner('C interface', options)}\n\n${header}`,
-    'mpmc_c.cpp': amalgamate(C_SOURCE.replaceAll('\\', '/'), reader(root, version), options),
+    [`mpmc/${C_HEADER}`]: `/* For #include <mpmc/${C_HEADER}>, as with an installed library. */\n#include "../${C_HEADER}"\n`,
+    'mpmc_c.cpp': `${comment(amalgamatedIntro(version))}\n//\n${source}`,
+    'README.txt': amalgamatedText(version),
   };
 }

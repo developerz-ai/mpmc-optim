@@ -13,6 +13,11 @@ add_library(mpmc_header_check OBJECT ${header_units})
 target_link_libraries(mpmc_header_check PRIVATE mpmc::mpmc mpmc_warnings)
 target_compile_options(mpmc_header_check PRIVATE -fno-exceptions -fno-rtti)
 set_target_properties(mpmc_header_check PROPERTIES CXX_CLANG_TIDY "") # the tests cover the headers
+# A compiler on musl comes without the kernel's headers, and every other Linux hides that.
+set(no_kernel_headers "${CMAKE_CURRENT_BINARY_DIR}/no_kernel_headers")
+file(CONFIGURE OUTPUT "${no_kernel_headers}/linux/futex.h" CONTENT
+     "#error \"mpmc: needs a package that g++ on Alpine does not install\"\n")
+target_include_directories(mpmc_header_check BEFORE PRIVATE "${no_kernel_headers}")
 
 set(test_dirs support unit compile-fail stress model sim memory fuzz consumer)
 if(TARGET mpmc::c)

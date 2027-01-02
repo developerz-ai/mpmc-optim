@@ -8,6 +8,8 @@
 // detail/waiting.hpp.
 #pragma once
 
+#include "detail/compiler.hpp"
+
 #include <concepts>
 #include <cstddef>
 #include <type_traits>

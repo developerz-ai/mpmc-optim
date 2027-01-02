@@ -96,7 +96,6 @@ TEST("mapping: move transfers the range and leaves the source empty") {
 using namespace memory_test;
 
 TEST("mapping: a lazy 1 GiB range commits only the pages that are written") {
-  constexpr std::size_t gib = 1024 * mib;
   const long faults_before = minor_faults();
   mapping m(gib);
   MPMC_CHECK_EQ(resident_pages(m.data(), m.size()), 0U);
@@ -245,10 +244,13 @@ TEST("mapping: interleave is set where the kernel has it and claimed only across
 
 TEST("mapping: a commit the kernel refuses throws bad_alloc and leaves nothing mapped") {
   // More than RAM and swap: heuristic and strict overcommit both refuse the mprotect, after the
-  // reservation succeeded. Under vm.overcommit_memory=1 it is granted and proves nothing.
+  // reservation succeeded. Under vm.overcommit_memory=1 it is granted and proves nothing, and so does
+  // a 32-bit process, whose address space holds no such range.
+  constexpr std::size_t bytes =
+      static_cast<std::size_t>(std::uint64_t{1} << (sizeof(void*) == 8 ? 45 : 29));
   const std::size_t before = address_space_pages();
-  const bool refused = throws_bad_alloc(std::size_t{1} << 45, {.guard = true}, 2 * mib);
-  std::printf("     32 TiB refused: %s\n", refused ? "yes" : "no");
+  const bool refused = throws_bad_alloc(bytes, {.guard = true}, 2 * mib);
+  std::printf("     %zu MiB refused: %s\n", bytes / mib, refused ? "yes" : "no");
   if (!under_valgrind()) MPMC_CHECK_EQ(address_space_pages(), before);
 }
 

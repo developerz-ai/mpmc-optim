@@ -9,7 +9,9 @@
 // first after a release moves it on. scripts/release.ts refuses a release that does not match.
 #pragma once
 
-#define MPMC_ABI_RELEASE v1_1_0
+#include "compiler.hpp"
+
+#define MPMC_ABI_RELEASE v1_2_0
 
 // MPMC_VERSION, so that `#if MPMC_VERSION >= 1002000` works after any public include. CMake generates
 // the file from the git tag, and the single header starts with its text. Only the bare include/ of a

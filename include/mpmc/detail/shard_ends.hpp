@@ -28,7 +28,7 @@ namespace mpmc::inline MPMC_ABI_TAG::detail {
 template <class Cfg>
 struct shard_checks {
   role_checks<Cfg>* of_queue;
-  [[nodiscard]] auto enter(side s) const noexcept { return of_queue->enter(s); }
+  [[nodiscard]] auto enter(side s, auto& tally) const noexcept { return of_queue->enter(s, tally); }
 };
 
 template <element T, class Cfg>

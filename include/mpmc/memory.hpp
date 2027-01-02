@@ -8,6 +8,8 @@
 // std::pmr::monotonic_buffer_resource over mapping::data() and mapping::size().
 #pragma once
 
+#include "detail/compiler.hpp"
+
 #include <cstddef>
 #include <limits>
 #include <type_traits>

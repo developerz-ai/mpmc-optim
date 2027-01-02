@@ -30,6 +30,8 @@ PIN(MPMC_KIND_LOCK_FREE == 1);
 PIN(MPMC_KIND_ELASTIC == 2);
 PIN(MPMC_KIND_SHARDED == 3);
 PIN(MPMC_PARTS_MAX >= 4096);
+/* Version 3. */
+PIN(MPMC_ABI_VERSION >= 3);
 
 PIN(_Generic((mpmc_status)0, int32_t: 1, default: 0));
 PIN(sizeof(mpmc_options) >= 40);
@@ -75,12 +77,21 @@ static const struct {
   int64_t (*pop_n)(mpmc_queue*, void*, uint64_t);
   int64_t (*push_n_for)(mpmc_queue*, const void*, uint64_t, uint64_t);
   int64_t (*pop_n_for)(mpmc_queue*, void*, uint64_t, uint64_t);
+  const char* (*options_problem)(const mpmc_options*);
 } functions = {
-    mpmc_create,        mpmc_destroy,   mpmc_try_push,    mpmc_try_pop,       mpmc_push,
-    mpmc_pop,           mpmc_push_for,  mpmc_pop_for,     mpmc_try_push_n,    mpmc_try_pop_n,
-    mpmc_close,         mpmc_is_closed, mpmc_capacity,    mpmc_size_approx,   mpmc_element_size,
-    mpmc_status_string, mpmc_version,   mpmc_abi_version, mpmc_open_producer, mpmc_open_consumer,
-    mpmc_parts,         mpmc_push_n,    mpmc_pop_n,       mpmc_push_n_for,    mpmc_pop_n_for,
+    mpmc_create,        mpmc_destroy,
+    mpmc_try_push,      mpmc_try_pop,
+    mpmc_push,          mpmc_pop,
+    mpmc_push_for,      mpmc_pop_for,
+    mpmc_try_push_n,    mpmc_try_pop_n,
+    mpmc_close,         mpmc_is_closed,
+    mpmc_capacity,      mpmc_size_approx,
+    mpmc_element_size,  mpmc_status_string,
+    mpmc_version,       mpmc_abi_version,
+    mpmc_open_producer, mpmc_open_consumer,
+    mpmc_parts,         mpmc_push_n,
+    mpmc_pop_n,         mpmc_push_n_for,
+    mpmc_pop_n_for,     mpmc_options_problem,
 };
 
 int main(void) {

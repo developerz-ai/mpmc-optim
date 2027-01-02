@@ -21,7 +21,7 @@ struct transfer {
   template <class Q, class Tally, class Limit, class Build>
   MPMC_ALWAYS_INLINE static status push(Q& q, Tally&& tally, const Limit& limit,
                                         Build&& build) noexcept {
-    [[maybe_unused]] const auto scope = q.checks_.enter(side::producer);
+    [[maybe_unused]] const auto scope = q.checks_.enter(side::producer, tally);
     if (stopped(limit)) {
       tally.refused(status::full);
       return status::full;
@@ -46,7 +46,7 @@ struct transfer {
   MPMC_ALWAYS_INLINE static pop_result<typename Q::value_type> pop(Q& q, Tally&& tally,
                                                                    const Limit& limit) noexcept {
     using T = typename Q::value_type;
-    [[maybe_unused]] const auto scope = q.checks_.enter(side::consumer);
+    [[maybe_unused]] const auto scope = q.checks_.enter(side::consumer, tally);
     if (stopped(limit)) {
       tally.refused(status::empty);
       return pop_result<T>(std::unexpect, status::empty);
@@ -75,7 +75,7 @@ struct transfer {
   template <class Q, class Tally, class F>
   MPMC_ALWAYS_INLINE static status consume(Q& q, Tally&& tally, F& f) noexcept {
     using T = typename Q::value_type;
-    [[maybe_unused]] const auto scope = q.checks_.enter(side::consumer);
+    [[maybe_unused]] const auto scope = q.checks_.enter(side::consumer, tally);
     const status s = q.core_.pop([&](T& v) noexcept { f(std::move(v)); });
     if (s == status::ok) {
       q.waiting_.template wake_one<side::producer>();
@@ -117,7 +117,7 @@ struct transfer {
 
   template <class Q, class Tally, class Build>
   static bulk_result push_n(Q& q, Tally&& tally, std::size_t max, Build&& build) noexcept {
-    [[maybe_unused]] const auto scope = q.checks_.enter(side::producer);
+    [[maybe_unused]] const auto scope = q.checks_.enter(side::producer, tally);
     if (max == 0) return {0, status::ok};
     const bulk_result r = push_run(q, max, build);
     tally.pushed(r.count);
@@ -126,7 +126,7 @@ struct transfer {
   }
   template <class Q, class Tally, class Take>
   static bulk_result pop_n(Q& q, Tally&& tally, std::size_t max, Take&& take) noexcept {
-    [[maybe_unused]] const auto scope = q.checks_.enter(side::consumer);
+    [[maybe_unused]] const auto scope = q.checks_.enter(side::consumer, tally);
     if (max == 0) return {0, status::ok};
     const bulk_result r = pop_run(q, max, take);
     tally.popped(r.count);
@@ -140,7 +140,7 @@ struct transfer {
   template <class Q, class Tally, class Limit, class Build>
   static bulk_result push_all(Q& q, Tally&& tally, const Limit& limit, std::size_t count,
                               Build&& build) noexcept {
-    [[maybe_unused]] const auto scope = q.checks_.enter(side::producer);
+    [[maybe_unused]] const auto scope = q.checks_.enter(side::producer, tally);
     if (count == 0) return {0, status::ok};
     bulk_result all{0, status::full};
     const auto attempt = [&]() noexcept {
@@ -175,7 +175,7 @@ struct transfer {
   template <class Q, class Tally, class Limit, class Take>
   static bulk_result pop_some(Q& q, Tally&& tally, const Limit& limit, std::size_t max,
                               Take&& take) noexcept {
-    [[maybe_unused]] const auto scope = q.checks_.enter(side::consumer);
+    [[maybe_unused]] const auto scope = q.checks_.enter(side::consumer, tally);
     if (max == 0) return {0, status::ok};
     if (stopped(limit)) {
       tally.refused(status::empty);

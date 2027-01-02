@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-/** Write the single-header library to out/mpmc.hpp, or with --c the C library as mpmc.h and mpmc_c.cpp. Takes --out <dir>, --version X.Y.Z, --json. */
+/** Write the single-header library to out/mpmc.hpp, or with --c the C library: mpmc_c.cpp, mpmc.h and a README.txt. Takes --out <dir>, --version X.Y.Z, --json. */
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseFlags } from './lib/args';

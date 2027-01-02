@@ -54,6 +54,8 @@
 // How it works and why it is safe: detail/chain.hpp, docs/idea/03-algorithms.md section D.
 #pragma once
 
+#include "detail/compiler.hpp"
+
 #include <concepts>
 #include <cstddef>
 #include <limits>

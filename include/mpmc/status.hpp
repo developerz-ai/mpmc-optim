@@ -1,6 +1,8 @@
 // What an operation reports. Failure is a value: no hot-path call throws.
 #pragma once
 
+#include "detail/compiler.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <expected>

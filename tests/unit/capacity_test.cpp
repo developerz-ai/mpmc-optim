@@ -39,8 +39,9 @@ void follows_the_rules() {
   refuses<std::length_error, queue>(max / 2 + 2);
   refuses<std::length_error, queue>(max / 2 + 1);
   refuses<std::length_error, queue>(max / sizeof(int) + 1);
-  // 2^61 slots: `slots * sizeof(slot)` is 0 modulo 2^64 for every slot of 8 bytes or more.
-  refuses<std::length_error, queue>(std::size_t{1} << 61);
+  // 2^61 slots: `slots * sizeof(slot)` is 0 modulo 2^64 for every slot of 8 bytes or more. The same
+  // with 2^29 where a size has 32 bits.
+  refuses<std::length_error, queue>(max / 8 + 1);
 }
 
 }  // namespace

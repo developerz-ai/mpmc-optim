@@ -1,6 +1,8 @@
 // Per-handle counters: policy::counters. Nothing here is shared between threads.
 #pragma once
 
+#include "detail/compiler.hpp"
+
 #include <cstddef>
 #include <cstdint>
 

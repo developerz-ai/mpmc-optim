@@ -112,21 +112,21 @@ auto sharded_program(const traffic& t) {
     });
     for (int i = 0; i < t.producers; ++i) {
       p.thread([&, t, i] {
-        auto producer = q.producer(static_cast<std::size_t>(i));
+        const made_in_run producer([&] { return q.producer(static_cast<std::size_t>(i)); });
         for (int k = 0; k < t.elements; ++k) {
-          mc::require(producer.push(item(i, k)) == status::ok, "push into an open queue");
+          mc::require(producer->push(item(i, k)) == status::ok, "push into an open queue");
         }
         // acq_rel: the last producer closes after everybody's pushes.
-        if (running.fetch_sub(1, std::memory_order_acq_rel) == 1) producer.close();
+        if (running.fetch_sub(1, std::memory_order_acq_rel) == 1) producer->close();
       });
     }
     for (int i = 0; i < t.consumers; ++i) {
       p.thread([&, i] {
-        auto consumer = q.consumer(static_cast<std::size_t>(i));
+        const made_in_run consumer([&] { return q.consumer(static_cast<std::size_t>(i)); });
         std::array<int, mc::max_threads> newest;
         newest.fill(-1);
         for (;;) {
-          const auto r = consumer.pop();
+          const auto r = consumer->pop();
           if (!r) return mc::require(r.error() == status::closed, "a blocking pop said `empty`");
           int& last = newest[static_cast<std::size_t>(r->producer)];
           mc::require(r->number > last, "one producer's elements came out of order");  // I2

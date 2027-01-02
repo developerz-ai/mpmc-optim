@@ -31,6 +31,7 @@ Header-only C++23 MPMC queues, bounded, lock-free, sharded and elastic (`include
 | Loss, duplication, order under load | `tests/stress`, also under `tsan` and `asan-ubsan` |
 | Mapped memory, page faults | `tests/memory` |
 | C ABI: layout, symbols, other languages | `tests/c_api` |
+| musl, 32 bits | `tests/ports`, a CI job. Other platforms: the table in `docs/stability.md` |
 | Install, `find_package`, FetchContent | `tests/consumer`. Release assets: `bin/check --only rehearsal` |
 | Speed | `bench`, read with `docs/idea/19-benchmarking.md` |
 

@@ -2,6 +2,8 @@
 // `make_config` canonicalises them, so policy order never creates a second type.
 #pragma once
 
+#include "detail/compiler.hpp"
+
 #include <bit>
 #include <concepts>
 #include <cstddef>
@@ -99,7 +101,7 @@ struct unchecked {
 };
 struct checked {
   using category = detail::checks_tag;
-};  // live handles, roles, re-entry; aborts on misuse
+};  // live handles, roles, re-entry, destruction in use; aborts on misuse
 
 struct no_stats {
   using category = detail::stats_tag;

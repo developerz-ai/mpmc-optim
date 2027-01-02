@@ -4,7 +4,8 @@
 # One OS thread that switches stacks by hand: TSan and RTSan have nothing to watch and do not follow.
 # The switch exists for x86-64 and AArch64, not for Windows (checker/fiber.hpp).
 if(CMAKE_CXX_FLAGS MATCHES "-fsanitize=(thread|realtime)" OR WIN32
-   OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|aarch64|arm64")
+   OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|aarch64|arm64"
+   OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8) # a 32-bit program on such a machine
   return()
 endif()
 

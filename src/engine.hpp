@@ -170,7 +170,7 @@ static_assert(std::end(bounded_engines)[-1].largest == MPMC_ELEMENT_SIZE_MAX &&
               std::end(elastic_engines)[-1].largest == MPMC_ELEMENT_SIZE_MAX &&
               std::end(sharded_engines)[-1].largest == MPMC_ELEMENT_SIZE_MAX);
 
-// Of options that valid() accepts.
+// Of options that read_options() accepts.
 [[nodiscard]] inline const engine& engine_of(const mpmc_options& o) noexcept {
   const entry* sizes = bounded_engines;
   switch (o.kind) {

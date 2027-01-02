@@ -18,6 +18,7 @@ const { ptr, u32, i32, u64, i64_fast, cstring } = FFIType;
 const open = (path: string) =>
   dlopen(path, {
     mpmc_create: { args: [ptr, ptr], returns: i32 },
+    mpmc_options_problem: { args: [ptr], returns: cstring },
     mpmc_destroy: { args: [ptr] },
     mpmc_push: { args: [ptr, ptr], returns: i32 },
     mpmc_pop: { args: [ptr, ptr], returns: i32 },
@@ -92,8 +93,10 @@ function createQueue(
 }
 
 function onOneThread(mpmc: Library) {
-  check(mpmc.mpmc_abi_version() >= 2, 'abi version');
-  check(mpmc.mpmc_create(new Uint8Array(32), new BigUint64Array(1)) === INVALID, 'zeroed options');
+  check(mpmc.mpmc_abi_version() >= 3, 'abi version');
+  const zeroed = new Uint8Array(32);
+  check(mpmc.mpmc_create(zeroed, new BigUint64Array(1)) === INVALID, 'zeroed options');
+  check(`${mpmc.mpmc_options_problem(zeroed)}`.startsWith('struct_size must'), 'what is wrong');
   const queue = createQueue(mpmc, { capacity: 5, elementSize: 3, size: 32 });
   check(mpmc.mpmc_capacity(queue) === 8n, 'capacity');
   const items = new Uint8Array(6 * 3).map((_, i) => i);

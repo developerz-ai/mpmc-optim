@@ -18,15 +18,20 @@
                   X(mpmc_size_approx) X(mpmc_element_size) X(mpmc_status_string)               \
                       X(mpmc_version) X(mpmc_abi_version)
 
+/* What 1.2 added. Frozen too, once 1.2 is released. */
+#define FUNCTIONS_1_2(X) X(mpmc_options_problem)
+
 #define MEMBER(name) __typeof__(&name) name;
 static struct {
   FUNCTIONS(MEMBER)
+  FUNCTIONS_1_2(MEMBER)
 } loaded;
 
-static void* find(void* library, const char* name) {
+static void* find(void* library, const char* name, const char* version) {
 #if defined(__GLIBC__)
-  return dlvsym(library, name, "MPMC_1.0");
+  return dlvsym(library, name, version);
 #else
+  (void)version;
   return dlsym(library, name);
 #endif
 }
@@ -35,13 +40,16 @@ static void load(const char* path) {
   void* const library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
   if (library == NULL) fprintf(stderr, "%s\n", dlerror());
   CHECK(library != NULL);
-#define LOAD(name)                                                   \
+#define LOAD(name, version)                                          \
   do {                                                               \
-    void* const address = find(library, #name);                      \
+    void* const address = find(library, #name, version);             \
     CHECK(address != NULL && address != dlsym(RTLD_DEFAULT, #name)); \
     memcpy(&loaded.name, &address, sizeof address);                  \
   } while (0);
-  FUNCTIONS(LOAD)
+#define LOAD_1_0(name) LOAD(name, "MPMC_1.0")
+#define LOAD_1_2(name) LOAD(name, "MPMC_1.2")
+  FUNCTIONS(LOAD_1_0)
+  FUNCTIONS_1_2(LOAD_1_2)
 }
 
 static void every_function(uint32_t kind) {
@@ -85,6 +93,8 @@ int main(int count, char** arguments) {
   CHECK(loaded.mpmc_abi_version() == MPMC_ABI_VERSION);
   CHECK(strcmp(loaded.mpmc_status_string(MPMC_OK), "ok") == 0);
   CHECK(loaded.mpmc_version()[0] != '\0');
+  const mpmc_options unset = MPMC_OPTIONS_INIT;
+  CHECK(strstr(loaded.mpmc_options_problem(&unset), "capacity") != NULL);
   for (uint32_t kind = 0; kind < kinds; ++kind) every_function(kind);
   return 0;
 }

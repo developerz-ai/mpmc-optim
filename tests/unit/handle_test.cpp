@@ -1,6 +1,7 @@
 // Handles: the queue's operations, movability, statistics, and what `checked` catches.
-#include <mpmc/queue.hpp>
+#include <mpmc/mpmc.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <iterator>
@@ -189,30 +190,123 @@ TEST("checked: a moved-from handle is dead, and an overwritten one is gone") {
   }));
 }
 
+namespace {
+
+// Reading an element of the batch runs `during`, inside the push.
+template <class F>
+struct source {
+  const F* during;
+  int operator*() const noexcept {
+    (*during)();
+    return 0;
+  }
+  source& operator++() noexcept { return *this; }
+  void operator++(int) noexcept {}
+  using iterator_concept = std::input_iterator_tag;
+  using value_type = int;
+  using difference_type = std::ptrdiff_t;
+};
+
+// Each runs `during` on another thread while this one is in a push or in a pop through `end`.
+template <class F>
+void during_push(auto& end, const F& during) {
+  const auto elsewhere = [&] { std::jthread(during).join(); };
+  static_cast<void>(end.try_push_bulk(source<decltype(elsewhere)>{&elsewhere}, 1));
+}
+template <class F>
+void during_pop(auto& end, const F& during) {
+  static_cast<void>(end.try_consume([&](int&&) noexcept { std::jthread(during).join(); }));
+}
+
+}  // namespace
+
 TEST("checked: a single_* side has one thread at a time") {
-  // The callback holds the consumer side open while another thread tries to use it.
   MPMC_CHECK(aborts_with("mpmc: two threads consumed", [] {
     checked_queue<policy::single_consumer> q(8);
     static_cast<void>(q.try_push(1));
-    static_cast<void>(q.try_consume([&](int&&) noexcept {
-      std::jthread([&] { static_cast<void>(q.try_pop().has_value()); }).join();
-    }));
+    during_pop(q, [&] { static_cast<void>(q.try_pop().has_value()); });
   }));
-  MPMC_CHECK(aborts_with("mpmc: two threads produced", [] {
-    // Reading the batch happens inside the push.
-    struct source {
-      checked_queue<policy::single_producer>* q;
-      int operator*() const noexcept {
-        std::jthread([this] { static_cast<void>(q->try_push(1)); }).join();
-        return 0;
-      }
-      source& operator++() noexcept { return *this; }
-      void operator++(int) noexcept {}
-      using iterator_concept = std::input_iterator_tag;
-      using value_type = int;
-      using difference_type = std::ptrdiff_t;
-    };
+  MPMC_CHECK(aborts_with("mpmc: two threads pushed or closed", [] {
     checked_queue<policy::single_producer> q(8);
-    static_cast<void>(q.try_push_bulk(source{&q}, 1));
+    during_push(q, [&] { static_cast<void>(q.try_push(1)); });
   }));
+}
+
+namespace {
+
+void catches_shared_handles(auto make) {
+  constexpr std::string_view message = "mpmc: two threads in one handle at once";
+  MPMC_CHECK(aborts_with(message, [make] {
+    auto q = make();
+    auto out = q.producer();
+    during_push(out, [&] { static_cast<void>(out.try_push(1)); });
+  }));
+  MPMC_CHECK(aborts_with(message, [make] {
+    auto q = make();
+    static_cast<void>(q.producer().try_push(1));
+    auto in = q.consumer();
+    during_pop(in, [&] { static_cast<void>(in.try_pop().has_value()); });
+  }));
+  // Another handle, close() and the questions are for any thread, and a handle may change hands.
+  MPMC_CHECK(exits_cleanly([make] {
+    auto q = make();
+    auto out = q.producer();
+    auto in = q.consumer();
+    during_push(out, [&] { static_cast<void>(q.producer().try_push(1)); });
+    during_pop(in, [&] {
+      static_cast<void>(q.consumer().try_pop().has_value());
+      static_cast<void>(in.size_approx());
+      in.close();
+    });
+    std::jthread([&] { static_cast<void>(in.pop().has_value()); }).join();
+  }));
+}
+
+// A stop token that is never stopped and tells when a call has looked at it, from inside the call.
+struct inside_flag {
+  std::atomic<bool>* raised;
+  [[nodiscard]] bool stop_requested() const noexcept {
+    raised->store(true);
+    return false;
+  }
+  template <class F>
+  struct callback_type {
+    callback_type(const inside_flag&, F) noexcept {}
+  };
+};
+
+// Destroys the queue of `make` while another thread is inside the call that `wait` makes on it.
+template <class Queue>
+bool destruction_aborts(auto make, auto wait) {
+  return aborts_with("mpmc: queue destroyed while a thread is in", [make, wait] {
+    alignas(Queue) static std::byte raw[sizeof(Queue)];
+    static std::atomic<bool> inside{false};
+    auto* const q = make(static_cast<void*>(raw));
+    std::thread([q, wait] { wait(*q, inside_flag{&inside}); }).detach();
+    while (!inside.load()) std::this_thread::yield();
+    q->~Queue();
+  });
+}
+
+}  // namespace
+
+TEST("checked: a handle has one thread at a time") {
+  catches_shared_handles([] { return mpmc::queue<int, policy::checked>(8); });
+  catches_shared_handles([] { return mpmc::elastic_queue<int, policy::checked>(8, 2); });
+  catches_shared_handles([] { return mpmc::sharded_queue<int, policy::checked>(8, 2); });
+}
+
+TEST("checked: nobody is in a queue that is destroyed") {
+  using bounded = mpmc::queue<int, policy::checked>;
+  const auto one_slot = [](void* at) { return ::new (at) bounded(1); };
+  MPMC_CHECK(destruction_aborts<bounded>(
+      one_slot, [](bounded& q, inside_flag flag) { static_cast<void>(q.pop(flag).has_value()); }));
+  MPMC_CHECK(destruction_aborts<bounded>(one_slot, [](bounded& q, inside_flag flag) {
+    static_cast<void>(q.push(1));
+    static_cast<void>(q.push(2, flag));  // full
+  }));
+  using sharded = mpmc::sharded_queue<int, policy::checked>;
+  MPMC_CHECK(destruction_aborts<sharded>(
+      [](void* at) { return ::new (at) sharded(8, 2); },
+      [](sharded& q, inside_flag flag) { static_cast<void>(q.consumer().pop(flag).has_value()); }));
 }

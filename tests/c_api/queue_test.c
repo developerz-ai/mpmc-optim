@@ -55,7 +55,7 @@ static void arrays_arrive_whole(const mpmc_options* options) {
   unsigned char* in = exact_array(slots + 2, size, &in_block);
   unsigned char* out = exact_array(slots, size, &out_block);
   uint64_t first = 0;
-  for (uint64_t batch = 1; batch <= slots; first += batch, ++batch) {
+  for (size_t batch = 1; batch <= slots; first += batch, ++batch) {
     for (size_t at = 0; at < batch * size; ++at) in[at] = byte_of(first + at / size, at % size);
     CHECK(mpmc_try_push_n(queue, in, batch) == (int64_t)batch);
     CHECK(mpmc_try_pop_n(queue, out, batch) == (int64_t)batch);

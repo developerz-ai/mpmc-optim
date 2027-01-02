@@ -1,8 +1,9 @@
-// Untested: no Go toolchain where this was written.
-//
-// Jobs from one goroutine, worked off by two others.
+// Jobs from one goroutine, worked off by two others. With the static library, or with the shared one:
 //
 //	CGO_CFLAGS=-I<prefix>/include CGO_LDFLAGS=<prefix>/lib/libmpmc.a go run jobs.go
+//	CGO_CFLAGS=-I<prefix>/include CGO_LDFLAGS='-L<prefix>/lib -lmpmc -Wl,-rpath,<prefix>/lib' go run jobs.go
+//
+// No test runs this. Both lines were run by hand with Go 1.27.5 on Linux x86-64, as of 2027-01.
 //
 // A goroutine that waits in mpmc_pop keeps an operating system thread. Go channels suit most Go
 // programs better: this is for sharing a queue with C code.

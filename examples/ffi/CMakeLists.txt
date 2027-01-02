@@ -1,5 +1,6 @@
 # The same small program in each language. A toolchain that is missing leaves its test disabled. Go
-# and Zig are not built here: their files say so.
+# and Zig are not built here: their files say what was run. tests/c_api/python_test.py tests the class
+# in jobs.py.
 enable_language(C)
 find_package(Threads REQUIRED)
 

@@ -2,6 +2,7 @@
 // element lifetime, bulk, handles, and what it does when the allocator refuses.
 #include <mpmc/elastic_queue.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <new>
@@ -136,7 +137,9 @@ TEST("elastic: capacity is the largest size_t when the product does not fit") {
   MPMC_CHECK_EQ(q.max_segments(), (std::size_t{1} << 24) - 2);
   MPMC_CHECK_EQ(q.capacity(), q.max_segments() * 8);
   const mpmc::elastic_queue<char> wide(std::size_t{1} << 12, mpmc::unlimited_segments);
-  MPMC_CHECK_EQ(wide.capacity(), (std::size_t{1} << 12) * wide.max_segments());
+  // 2^36 elements, less two segments: it fits a 64-bit size only.
+  const std::uint64_t product = (std::uint64_t{1} << 12) * wide.max_segments();
+  MPMC_CHECK_EQ(wide.capacity(), std::min<std::uint64_t>(product, ~std::size_t{0}));
 }
 
 TEST("elastic: close is exact across segments") {
@@ -292,7 +295,7 @@ struct skewed_allocator {
   T* allocate(std::size_t n) {
     auto* const p = static_cast<std::byte*>(
         ::operator new(n * sizeof(T) + how->by, std::align_val_t{alignof(T)}));
-    return reinterpret_cast<T*>(p + how->by);  // misaligned on purpose
+    return static_cast<T*>(static_cast<void*>(p + how->by));  // misaligned on purpose
   }
   void deallocate(T* p, std::size_t) noexcept {
     ::operator delete(reinterpret_cast<std::byte*>(p) - how->by, std::align_val_t{alignof(T)});

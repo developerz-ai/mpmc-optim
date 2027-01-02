@@ -128,6 +128,12 @@ class ring {
     if (max == 0) return {};
     const geometry at = where();
     max = std::min(max, at.map.capacity());
+    if (max == 1) {
+      // No run to count: the loop below takes up to three times as long for one element
+      // (docs/idea/07-waiting.md, "After a run of slots").
+      const auto one = [&](auto& c) noexcept { build(c, std::size_t{0}); };
+      return push(one) == status::ok ? run::by_handshake(1) : run{};
+    }
     word w = load_tail();
     for (claim_backoff<backend> pause;;) {
       if (saw_closed(w)) return {};
@@ -151,6 +157,10 @@ class ring {
     if (max == 0) return {};
     const geometry at = where();
     max = std::min(max, at.map.capacity());
+    if (max == 1) {  // as in push_n
+      const auto one = [&](auto& v) noexcept { take(v, std::size_t{0}); };
+      return pop(one) == status::ok ? run::by_handshake(1) : run{};
+    }
     word h = load_head();
     for (claim_backoff<backend> pause;;) {
       std::size_t n = 0;

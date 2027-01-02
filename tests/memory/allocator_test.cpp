@@ -104,7 +104,9 @@ TEST("allocator: memory is zeroed and aligned for the type, past a page too") {
 
 TEST("allocator: a count that overflows or cannot be served throws bad_alloc") {
   mapped_allocator<std::uint64_t> a;
-  for (const std::size_t count : {~std::size_t{0}, ~std::size_t{0} / 8, ~std::size_t{0} / 64}) {
+  // The last one fits a size. No 64-bit system has 2^61 bytes, but 2^29 are there on a 32-bit one.
+  constexpr std::size_t unserved = ~std::size_t{0} / (sizeof(void*) == 8 ? 64 : 16);
+  for (const std::size_t count : {~std::size_t{0}, ~std::size_t{0} / 8, unserved}) {
     bool threw = false;
     try {
       a.deallocate(a.allocate(count), count);
@@ -145,7 +147,6 @@ TEST("allocator: every option gives back the address space it took") {
 }
 
 TEST("allocator: a 1 GiB block is built without committing a page, then commits what is used") {
-  constexpr std::size_t gib = std::size_t{1} << 30;
   const auto start = std::chrono::steady_clock::now();
   block<mapped_allocator<std::byte>> b(gib / 16);
   const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - start;

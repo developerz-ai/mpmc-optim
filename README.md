@@ -58,10 +58,12 @@ int main() {
   });
   const std::array<int, 3> jobs{1, 2, 3};
   if (!q.push_bulk(jobs)) return 1;  // waits until all are in
-  q.close();      // the worker drains, then leaves
-  worker.join();  // worker.request_stop() instead: it leaves at once, elements or not
+  q.close();  // the worker drains, then leaves
+  worker.join();
 }
 ```
+
+To stop without draining, do both: `worker.request_stop()` and `q.close()`. The worker leaves at its next pop, and `close()` releases the producers that wait in `push()`: a stop request alone leaves them asleep. What is left is yours, `while (auto job = q.pop())` [until `closed`](docs/idea/04-api.md#waiting-and-stopping).
 
 A loop that takes batches ends on `why`, never on `is_closed()` after an empty answer, [which loses elements](docs/idea/04-api.md#batches).
 
@@ -99,17 +101,35 @@ int main() {
 
 ```cpp sharded
 // check: run
+#include <atomic>
+#include <thread>
+#include <vector>
 #include <mpmc/mpmc.hpp>
 
 int main() {
-  mpmc::sharded_queue<int> q(1024, mpmc::topology::suggested_shards());  // slots a shard, shards
-  auto out = q.producer();  // one handle per thread
-  auto in = q.consumer();
-  if (out.push(42) != mpmc::status::ok) return 1;
-  q.close();
-  return in.pop() == 42 ? 0 : 2;
+  constexpr std::size_t consumers = 3;
+  // 1024 slots a shard. Not more shards than consumers: see below.
+  mpmc::sharded_queue<int> q(1024, mpmc::topology::suggested_shards(consumers));
+  std::atomic<int> sum = 0;
+  {
+    std::vector<std::jthread> threads;
+    for (std::size_t i = 0; i < consumers; ++i) {
+      threads.emplace_back([&] {
+        auto in = q.consumer();  // one handle per thread, at home in the next shard
+        while (const auto v = in.pop()) sum += *v;
+      });
+    }
+    auto out = q.producer();
+    for (int i = 1; i <= 10; ++i) {
+      if (out.push(i) != mpmc::status::ok) return 1;
+    }
+    q.close();
+  }
+  return sum == 55 ? 0 : 2;
 }
 ```
+
+A consumer looks beyond its home shard only when that is empty. So have at least as many consumers as shards, all popping: an element in a shard that is nobody's home [can wait for ever](docs/idea/04-api.md#sharded_queue).
 
 ## ✅ What you get
 
@@ -146,7 +166,16 @@ FetchContent_MakeAvailable(mpmc)
 target_link_libraries(app PRIVATE mpmc::mpmc)
 ```
 
-With [CPM](https://github.com/cpm-cmake/CPM.cmake) the first four lines are `CPMAddPackage("gh:developerz-ai/mpmc-optim@1.1.0")`. `cmake -B build && sudo cmake --install build` in the source tree installs it. Then `find_package(mpmc CONFIG REQUIRED)` works, and for pkg-config and Meson `mpmc`, or `mpmc-c` for a C program.
+With [CPM](https://github.com/cpm-cmake/CPM.cmake) the first four lines are `CPMAddPackage("gh:developerz-ai/mpmc-optim@1.1.0")`. If your own project installs and exports a target that links mpmc, `set(MPMC_INSTALL ON)` first.
+
+**From source**, for the C++ headers, or with the C library beside them
+
+```bash
+cmake -B build -D MPMC_BUILD_C_API=OFF && sudo cmake --install build
+cmake -B build -D MPMC_BUILD_C_API=ON && cmake --build build -t mpmc_c mpmc_c_shared && sudo cmake --install build
+```
+
+Then `find_package(mpmc CONFIG REQUIRED)` works, and for pkg-config and Meson `mpmc`, or `mpmc-c` for a C program.
 
 **vcpkg**, then `find_package(mpmc CONFIG REQUIRED)`
 
@@ -169,7 +198,7 @@ Compile-time choices, in any order: `mpmc::queue<job, mpmc::policy::park, mpmc::
 | You need | Policy |
 |---|---|
 | Waiting threads that spin briefly, then sleep | none, the default |
-| More threads than cores: sleep at once | `park` |
+| More threads than cores, or threads that idle most of the time: sleep at once. Costs speed under load | `park` |
 | Waiting threads that never sleep, each keeping a core busy | `spin` |
 | Only the `try_` calls, and no cost for waking anybody | `no_wait` |
 | Exactly one producing or one consuming thread | `single_producer`, `single_consumer` |
@@ -178,7 +207,7 @@ Compile-time choices, in any order: `mpmc::queue<job, mpmc::policy::park, mpmc::
 | Elements of up to 24 bytes, consecutive ones on different cache lines. Measure it against the default | `interleaved` |
 | Even a small queue to take memory only as it fills. From 1 MiB on, every queue does | `lazy_memory` |
 | Page faults paid at construction, not by push and pop | `prefaulted_memory`, `huge_pages` |
-| Misuse caught at run time: roles, handles, re-entry | `checked` |
+| Misuse caught at run time: roles, handles, re-entry, a queue destroyed in use | `checked` |
 | A stopped thread that costs one slot, not the queue | `lock_free` |
 
 A second thread on a `single_` side is undefined behaviour, and `checked` is how to find it. More programs: [examples](examples).
@@ -206,9 +235,11 @@ int main(void) {
 }
 ```
 
-Take a prebuilt `mpmc-c-<platform>.tar.gz` from the release (Linux x64 and arm64, macOS arm64, Windows x64; its `README.txt` has the compiler commands), or compile the one source file in `mpmc-c-amalgamated.tar.gz`. In CMake, link `mpmc::c` or `mpmc::c_shared`. FetchContent builds them after `set(MPMC_BUILD_C_API ON)`.
+If `mpmc_create` says `MPMC_INVALID`, `mpmc_options_problem(&options)` says which field is wrong, from 1.2 on.
 
-Batches that wait are `mpmc_push_n` and `mpmc_pop_n`, with `_for` forms. The shared library is `libmpmc.so.1` for all of 1.x and needs no C++ runtime installed, so anything that can call C can load it. There are [short programs](examples/ffi) in C, Python, TypeScript (Bun) and Rust, and untested ones in Go and Zig. The contract is in [`mpmc.h`](include/mpmc/mpmc.h).
+Take a prebuilt `mpmc-c-<platform>.tar.gz` from the release (Linux x64 and arm64, macOS arm64, Windows x64), or compile the one source file in `mpmc-c-amalgamated.tar.gz`, which ThreadSanitizer and MemorySanitizer need. Each has a `README.txt` with the compiler commands. In CMake, link `mpmc::c` or `mpmc::c_shared`. With FetchContent, `set(MPMC_BUILD_C_API ON)` first. That compiles both, and with `FetchContent_Declare(mpmc EXCLUDE_FROM_ALL ...)` (CMake 3.28) only the one you link.
+
+Batches that wait are `mpmc_push_n` and `mpmc_pop_n`, with `_for` forms. The shared library is `libmpmc.so.1` for all of 1.x and needs no C++ runtime installed, so anything that can call C can load it. There are [short programs](examples/ffi) in C, Python, TypeScript (Bun), Rust and Go, and an untested one in Zig. The contract is in [`mpmc.h`](include/mpmc/mpmc.h).
 
 ## 🛡️ Why believe it
 

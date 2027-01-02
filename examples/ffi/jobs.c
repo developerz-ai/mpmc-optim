@@ -31,9 +31,9 @@ int main(void) {
   options.element_size = sizeof(job); /* copied in and out: no pointers to keep alive */
 
   mpmc_queue* queue;
-  const mpmc_status created = mpmc_create(&options, &queue);
-  if (created != MPMC_OK) {
-    fprintf(stderr, "mpmc_create: %s\n", mpmc_status_string(created));
+  if (mpmc_create(&options, &queue) != MPMC_OK) {
+    const char* problem = mpmc_options_problem(&options);
+    fprintf(stderr, "mpmc_create: %s\n", problem != NULL ? problem : "no memory");
     return 1;
   }
 

@@ -39,7 +39,7 @@ string(REGEX MATCHALL "MPMC_API [^(\n]*[ *]mpmc_[a-z_]+\\(" declarations "${text
 list(TRANSFORM declarations REPLACE ".*[ *](mpmc_[a-z_]+)\\(" "\\1" OUTPUT_VARIABLE declared)
 list(SORT declared)
 list(LENGTH declared count)
-if(count LESS 25)
+if(count LESS 26)
   message(FATAL_ERROR "found only ${count} functions in ${HEADER}: ${declared}")
 endif()
 
@@ -91,7 +91,8 @@ if(READELF)
   endif()
   read_output(symbols "${READELF}" -sW "${STATIC}")
   foreach(name IN LISTS declared)
-    if(NOT symbols MATCHES "GLOBAL +HIDDEN +[0-9]+ ${name}\n")
+    # On POWER there is a column more: [<localentry>: 8].
+    if(NOT symbols MATCHES "GLOBAL +HIDDEN +(\\[[^]]*\\] +)?[0-9]+ ${name}\n")
       message(FATAL_ERROR "${name} is not a hidden symbol of the static library")
     endif()
   endforeach()
