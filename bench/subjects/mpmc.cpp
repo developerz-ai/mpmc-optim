@@ -8,8 +8,13 @@ namespace policy = mpmc::policy;
 
 template <class T, wait_mode W>
 using by_default = mpmc_queue<T, waiting_t<W>>;
+#if defined(MPMC_ABI_TAG)
+using interleaved_layout = policy::interleaved;
+#else  // --baseline with a release before v1.0.0
+using interleaved_layout = policy::compact;
+#endif
 template <class T, wait_mode W>
-using compact = mpmc_queue<T, waiting_t<W>, policy::compact>;
+using interleaved = mpmc_queue<T, waiting_t<W>, interleaved_layout>;
 template <class T, wait_mode W>
 using padded = mpmc_queue<T, waiting_t<W>, policy::padded>;
 template <class T, wait_mode W>
@@ -44,9 +49,10 @@ constexpr auto block = wait_mode::block;
 constexpr subject family[] = {
     describe<by_default, poll, spin, block>(
         ours("mpmc",
-             "default layout (contiguous; compact up to v0.2.0); no_wait for poll, spin for "
+             "default layout (contiguous; interleaved up to v0.2.0); no_wait for poll, spin for "
              "spin, spin_then_park for block")),
-    describe<compact, poll, spin, block>(ours("mpmc-compact", "as mpmc, with the compact layout")),
+    describe<interleaved, poll, spin, block>(
+        ours("mpmc-interleaved", "as mpmc, with the interleaved layout")),
     describe<padded, poll>(ours("mpmc-padded", "no_wait, padded layout")),
     describe<parking, poll>(ours("mpmc-default", "queue<T>: try_* on a queue that can park")),
     describe<sleeping, block>(ours("mpmc-park", "park: sleeps at once")),

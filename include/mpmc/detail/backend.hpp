@@ -7,6 +7,11 @@
 //   relax()                     spin-wait hint
 //   now()                       the clock deadlines and spin budgets are measured on
 //   park(word, expected, deadline) / unpark(word, count)   futex semantics on atomic<uint32_t>
+// and may provide:
+//   parking                     what the owner of a word that is slept on keeps beside it, one per
+//                               word, and passes as the last argument of park and unpark. For a
+//                               backend whose sleepers are not kept elsewhere: native_backend on a
+//                               system without a wait on an address.
 #pragma once
 
 #include <atomic>
@@ -21,7 +26,7 @@
 #include "config.hpp"
 #include "park.hpp"
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 #if defined(__cpp_lib_atomic_ref)
 template <class V>
@@ -127,11 +132,7 @@ class native_cell {
   void destroy() noexcept { std::destroy_at(std::addressof(get())); }
 };
 
-// `Parking` is park.hpp's park_implementation: it puts the parking implementation into the name
-// of this backend and of every queue over it, so that two translation units built for different
-// ones cannot be linked into sharing a sleeper. See park.hpp.
-template <class Parking>
-struct backend_over {
+struct native_backend {
   template <class V>
   using atomic = native_atomic<V>;
   template <class T>
@@ -145,6 +146,17 @@ struct backend_over {
   // Sleeps while `word == expected`. May wake spuriously. False only when the deadline passed; null
   // means none. Nothing more is promised: a call that returns false may still have consumed a wake,
   // and no return orders memory.
+#if defined(MPMC_PARK_PORTABLE)  // abi.hpp: exactly the builds that park this way
+  using parking = park_state;
+
+  static bool park(atomic<std::uint32_t>& word, std::uint32_t expected,
+                   const park_deadline* deadline, parking& sleepers) noexcept {
+    return park_on(word.address(), expected, deadline, sleepers);
+  }
+  static void unpark(atomic<std::uint32_t>&, std::uint32_t count, parking& sleepers) noexcept {
+    unpark_on(count, sleepers);
+  }
+#else
   static bool park(atomic<std::uint32_t>& word, std::uint32_t expected,
                    const park_deadline* deadline) noexcept {
     return park_on(word.address(), expected, deadline);
@@ -152,7 +164,15 @@ struct backend_over {
   static void unpark(atomic<std::uint32_t>& word, std::uint32_t count) noexcept {
     unpark_on(word.address(), count);
   }
+#endif
 };
-using native_backend = backend_over<park_implementation>;
 
-}  // namespace mpmc::inline v2::detail
+// What an eventcount over Backend keeps beside its word: Backend::parking, or nothing.
+struct no_parking {};
+template <class Backend>
+struct parking_of : std::type_identity<no_parking> {};
+template <class Backend>
+  requires requires { typename Backend::parking; }
+struct parking_of<Backend> : std::type_identity<typename Backend::parking> {};
+
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

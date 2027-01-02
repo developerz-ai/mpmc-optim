@@ -13,15 +13,15 @@ namespace {
 
 using namespace stress;
 
-TEST("lock_free: compact, spin_then_park") { stress_matrix<lock_free<wide>>("scq default"); }
+TEST("lock_free: interleaved, spin_then_park") { stress_matrix<lock_free<wide>>("scq default"); }
 TEST("lock_free: contiguous, park, owning elements") {
   stress_matrix<lock_free<tracked, policy::contiguous, policy::park>>("scq contiguous park");
 }
 TEST("lock_free: padded, no_wait") {
   stress_matrix<lock_free<wide, policy::padded, policy::no_wait>>("scq padded no_wait");
 }
-TEST("lock_free: compact, spin, one-word elements") {
-  stress_matrix<lock_free<word, policy::spin>>("scq compact spin word");
+TEST("lock_free: interleaved, spin, one-word elements") {
+  stress_matrix<lock_free<word, policy::spin>>("scq interleaved spin word");
 }
 TEST("lock_free: checked, counters, park") {
   stress_matrix<lock_free<wide, policy::checked, policy::counters, policy::park>>(

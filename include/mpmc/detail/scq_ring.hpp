@@ -54,7 +54,7 @@
 #include "storage.hpp"
 #include "ticket.hpp"
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 // One element's storage and the word that close() and a push in flight agree through.
 template <class T, class Backend, class Layout>
@@ -92,7 +92,7 @@ class scq_ring {
   static constexpr bool is_dynamic = std::same_as<typename Cfg::capacity, policy::dynamic_capacity>;
   static constexpr bool remaps = !std::same_as<typename Cfg::layout, policy::contiguous>;
   static constexpr unsigned cell_bits =
-      std::same_as<typename Cfg::layout, policy::compact> ? line_bits(sizeof(cell_type)) : 0U;
+      std::same_as<typename Cfg::layout, policy::interleaved> ? line_bits(sizeof(cell_type)) : 0U;
 
  public:
   using cell = typename backend::template cell<T>;
@@ -266,7 +266,7 @@ class scq_ring {
     view used;
   };
   // `free` hands indices out in the order they came back, which at first is 0, 1, 2, ...
-  // policy::compact keeps the cells of neighbours apart, as ring does with its slots.
+  // policy::interleaved keeps the cells of neighbours apart, as ring does with its slots.
   [[nodiscard]] MPMC_ALWAYS_INLINE cell_type& cell_of(const geometry& at,
                                                       std::size_t i) const noexcept {
     if constexpr (cell_bits == 0) {
@@ -377,11 +377,12 @@ class scq_ring {
   }
 
   // Read-mostly, producer-written and consumer-written state never share a block. The modes are
-  // read by every take and written only when a ring goes from near empty to deep or back.
+  // read by every take and written only where that changes them (scq_index.hpp).
   static_assert(alignof(block_of<fixed>) >= destructive_size);
   static_assert(sizeof(block_of<fixed>) % destructive_size == 0);
   static_assert(sizeof(block_of<producer_words>) == destructive_size);
   static_assert(sizeof(block_of<consumer_words>) == destructive_size);
+  static_assert(sizeof(block_of<mode_words>) == destructive_size);
 
   block_of<fixed> fixed_;
   mutable block_of<producer_words> tail_{};
@@ -389,4 +390,4 @@ class scq_ring {
   mutable block_of<mode_words> modes_{};
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

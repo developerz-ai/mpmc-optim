@@ -2,7 +2,7 @@
 
 **The fastest MPMC queue you can prove correct, plus the notes that let anyone rebuild it.** C++23, header-only core, every memory ordering justified, every performance claim reproducible.
 
-Status: [22-roadmap.md](22-roadmap.md). Numbers in this doc are targets; what was measured, on machines with 4 CPUs only, is in [benchmarks.md](../benchmarks.md).
+Status: 1.0.0 is the first stable release; what it keeps is [stability.md](../stability.md), what comes next [22-roadmap.md](22-roadmap.md). Numbers in this doc are targets; what was measured, on machines with 4 CPUs only, is in [benchmarks.md](../benchmarks.md).
 
 ## Problem
 

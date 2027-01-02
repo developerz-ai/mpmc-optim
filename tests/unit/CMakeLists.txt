@@ -8,8 +8,11 @@ mpmc_add_test(mpmc_unit
   LABELS unit)
 # Compares against a std::deque; shares its interpreter with the fuzz target.
 mpmc_add_test(mpmc_unit_model SOURCES model_test.cpp LABELS unit)
+# The time and the sleeps are the test's own.
+mpmc_add_test(mpmc_unit_batch_time SOURCES batch_time_test.cpp LABELS unit)
 # `stress` as well where two threads share a queue: the tsan preset runs only that label.
-mpmc_add_test(mpmc_unit_wait SOURCES wait_test.cpp deadline_test.cpp LABELS unit stress PROCESSORS 2)
+mpmc_add_test(mpmc_unit_wait SOURCES wait_test.cpp deadline_test.cpp wait_bulk_test.cpp stop_test.cpp
+              LABELS unit stress PROCESSORS 2)
 # Its own executable: it replaces the global operator new.
 mpmc_add_test(mpmc_unit_allocator SOURCES allocator_test.cpp LABELS unit)
 foreach(test IN ITEMS mpmc_unit mpmc_unit_model mpmc_unit_wait mpmc_unit_allocator)
@@ -30,8 +33,8 @@ endif()
 add_library(mpmc_unit_matrix_portable STATIC matrix_mm.cpp matrix_ms.cpp matrix_sm.cpp matrix_ss.cpp matrix_lf.cpp)
 target_link_libraries(mpmc_unit_matrix_portable PUBLIC mpmc::mpmc mpmc_test_support
                                                 PRIVATE mpmc_warnings)
-mpmc_add_test(mpmc_unit_wait_portable SOURCES wait_test.cpp deadline_test.cpp LABELS unit stress
-              PROCESSORS 2)
+mpmc_add_test(mpmc_unit_wait_portable SOURCES wait_test.cpp deadline_test.cpp wait_bulk_test.cpp
+              stop_test.cpp LABELS unit stress PROCESSORS 2)
 target_link_libraries(mpmc_unit_wait_portable PRIVATE mpmc_unit_matrix_portable)
 # What is left of the process after main: see the two files.
 mpmc_add_test(mpmc_unit_exit_static_portable SOURCES wait_exit_static.cpp LABELS unit TIMEOUT 20)
@@ -41,6 +44,23 @@ if(NOT "${MPMC_TEST_LAUNCHER}" MATCHES "valgrind")
   mpmc_add_test(mpmc_unit_exit_detached_portable SOURCES wait_exit_detached.cpp LABELS unit
                 TIMEOUT 20)
   list(APPEND portable mpmc_unit_exit_detached_portable)
+endif()
+# One portable queue in two shared libraries that share no symbol of the headers: its parking state
+# is in the queue, not in a table that each library would have a copy of.
+if(UNIX)
+  mpmc_add_test(mpmc_unit_shared_park_portable SOURCES shared_park_test.cpp LABELS unit stress
+                PROCESSORS 2 TIMEOUT 30)
+  set(shared_park mpmc_unit_shared_park_portable)
+  foreach(side IN ITEMS sleeper waker)
+    add_library(mpmc_unit_shared_park_${side} SHARED shared_park_${side}.cpp)
+    target_link_libraries(mpmc_unit_shared_park_${side} PRIVATE mpmc::mpmc mpmc_warnings
+                                                                Threads::Threads)
+    target_link_libraries(mpmc_unit_shared_park_portable PRIVATE mpmc_unit_shared_park_${side})
+    list(APPEND shared_park mpmc_unit_shared_park_${side})
+  endforeach()
+  set_target_properties(${shared_park} PROPERTIES CXX_VISIBILITY_PRESET hidden
+                                                  VISIBILITY_INLINES_HIDDEN ON)
+  list(APPEND portable ${shared_park})
 endif()
 foreach(target IN LISTS portable)
   target_compile_definitions(${target} PRIVATE MPMC_PARK_PORTABLE)

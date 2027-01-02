@@ -7,3 +7,16 @@ indent_style = space
 indent_size = 2
 insert_final_newline = true
 trim_trailing_whitespace = true
+
+[*.go]
+indent_style = tab
+
+[*.{py,rs,zig}]
+indent_size = 4
+
+# Bytes, even when they look like text.
+[tests/fuzz/corpus/**]
+charset = unset
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset

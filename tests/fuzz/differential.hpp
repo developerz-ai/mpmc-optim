@@ -60,10 +60,11 @@ class differential {
     model_.push_back(next_++);
     return true;
   }
-  bool pushed(std::size_t got, std::size_t asked) {
+  bool pushed(mpmc::bulk_result got, std::size_t asked) {
     const std::size_t want = expected_push_count(asked);
+    const status why = want != 0 || asked == 0 ? status::ok : expected_push();
     for (std::size_t i = 0; i < want; ++i) model_.push_back(next_++);
-    return MPMC_CHECK_EQ(got, want);
+    return MPMC_CHECK_EQ(got, (mpmc::bulk_result{want, why}));
   }
   bool popped(const operations::pop_result& got) {
     const status want = expected_pop();
@@ -75,8 +76,8 @@ class differential {
     model_.pop_front();
     return MPMC_CHECK_EQ(got, want);
   }
-  bool took(std::size_t got, std::size_t want, const std::vector<int>& values) {
-    if (!MPMC_CHECK_EQ(got, want) || !MPMC_CHECK_EQ(values.size(), want)) return false;
+  bool took(std::size_t want, const std::vector<int>& values) {
+    if (!MPMC_CHECK_EQ(values.size(), want)) return false;
     return std::ranges::all_of(values, [this](int v) { return take(v); });
   }
 
@@ -107,25 +108,24 @@ class differential {
   bool pop_step(operations& via, std::uint8_t op, std::size_t n) {
     using namespace std::chrono_literals;
     const std::size_t batch = std::min(n, model_.size());
+    const mpmc::bulk_result want{batch, batch != 0 || n == 0 ? status::ok : expected_pop()};
     std::vector<int> values;
     const auto sink = [&](tracked&& t) noexcept { values.push_back(t.value()); };
     switch (op) {
       case 0:
       case 1: return popped(via.try_pop());
       case 2: {
-        const status want = expected_pop();
-        return MPMC_CHECK_EQ(via.try_consume(sink), want) &&
-               took(values.size(), want == status::ok ? 1 : 0, values);
+        const status one = expected_pop();
+        return MPMC_CHECK_EQ(via.try_consume(sink), one) && took(one == status::ok ? 1 : 0, values);
       }
       case 3: {
         std::vector<tracked> out;
-        const std::size_t got = via.try_pop_bulk(out, n);
+        const mpmc::bulk_result got = via.try_pop_bulk(out, n);
         for (const tracked& t : out) values.push_back(t.value());
-        return took(got, batch, values);
+        return MPMC_CHECK_EQ(got, want) && took(batch, values);
       }
       case 4: {
-        const std::size_t got = via.try_consume_bulk(sink, n);
-        return took(got, batch, values);
+        return MPMC_CHECK_EQ(via.try_consume_bulk(sink, n), want) && took(batch, values);
       }
       case 5: return !can_block_ || popped(via.try_pop_for(0ns));
       default: return !can_block_ || expected_pop() == status::empty || popped(via.pop());

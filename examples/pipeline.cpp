@@ -5,6 +5,7 @@
 // is done, close it, and its consumers finish what is left and stop.
 #include <mpmc/queue.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdio>
 #include <sstream>
@@ -36,9 +37,13 @@ int main() {
 
   line_stats total;
   std::jthread adder([&parsed, &total] {
-    while (auto stats = parsed.pop()) {
-      total.words += stats->words;
-      total.bytes += stats->bytes;
+    std::array<line_stats, 64> batch;
+    // Waits for one result, then takes what else is there. Ends on `closed`, with nothing left.
+    while (const auto got = parsed.pop_bulk(batch.begin(), batch.size())) {
+      for (std::size_t i = 0; i < got.count; ++i) {
+        total.words += batch[i].words;
+        total.bytes += batch[i].bytes;
+      }
     }
   });
 

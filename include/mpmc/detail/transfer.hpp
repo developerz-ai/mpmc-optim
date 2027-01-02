@@ -10,8 +10,9 @@
 #include "../status.hpp"
 #include "config.hpp"
 #include "side.hpp"
+#include "waiting.hpp"
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 struct transfer {
   // `build(cell&)` constructs the element: it runs after the claim, and only then. Whatever the
@@ -20,6 +21,10 @@ struct transfer {
   MPMC_ALWAYS_INLINE static status push(Q& q, Tally&& tally, const Limit& limit,
                                         Build&& build) noexcept {
     [[maybe_unused]] const auto scope = q.checks_.enter(side::producer);
+    if (stopped(limit)) {
+      tally.refused(status::full);
+      return status::full;
+    }
     const status s = q.waiting_.template await<side::producer>(
         limit, tally,
         [&]() noexcept {
@@ -41,6 +46,10 @@ struct transfer {
                                                                    const Limit& limit) noexcept {
     using T = typename Q::value_type;
     [[maybe_unused]] const auto scope = q.checks_.enter(side::consumer);
+    if (stopped(limit)) {
+      tally.refused(status::empty);
+      return pop_result<T>(std::unexpect, status::empty);
+    }
     pop_result<T> result = q.waiting_.template await<side::consumer>(
         limit, tally,
         [&]() noexcept {
@@ -76,25 +85,105 @@ struct transfer {
     return s;
   }
 
-  // `build(cell&, i)`, i ascending.
-  template <class Q, class Tally, class Build>
-  static std::size_t push_n(Q& q, Tally&& tally, std::size_t max, Build&& build) noexcept {
-    [[maybe_unused]] const auto scope = q.checks_.enter(side::producer);
-    const std::size_t n = q.core_.push_n(max, build);
-    if (n != 0) q.waiting_.template wake<side::consumer>(n);
-    tally.pushed(n);
-    return n;
+  // One claim for a run of elements. Nothing moved: a single push says why, or fits after all. Its
+  // loads are what the recheck before a sleep needs. `build(cell&, i)`, i ascending from 0.
+  template <class Q, class Build>
+  static bulk_result push_run(Q& q, std::size_t max, Build&& build) noexcept {
+    std::size_t n = q.core_.push_n(max, build);
+    if (n == 0) {
+      const status s = q.core_.push([&](auto& cell) noexcept { build(cell, std::size_t{0}); });
+      if (s != status::ok) return {0, s};
+      n = 1;
+    }
+    q.waiting_.template wake<side::consumer>(n);
+    return {n, status::ok};
+  }
+  // The mirror. `take(T&)`, oldest first.
+  template <class Q, class Take>
+  static bulk_result pop_run(Q& q, std::size_t max, Take&& take) noexcept {
+    using T = typename Q::value_type;
+    std::size_t n = q.core_.pop_n(max, [&](T& v, std::size_t) noexcept { take(v); });
+    if (n == 0) {
+      const status s = q.core_.pop([&](T& v) noexcept { take(v); });
+      if (s != status::ok) return {0, s};
+      n = 1;
+    }
+    q.waiting_.template wake<side::producer>(n);
+    return {n, status::ok};
   }
 
-  // `take(T&)`, oldest first.
+  template <class Q, class Tally, class Build>
+  static bulk_result push_n(Q& q, Tally&& tally, std::size_t max, Build&& build) noexcept {
+    [[maybe_unused]] const auto scope = q.checks_.enter(side::producer);
+    if (max == 0) return {0, status::ok};
+    const bulk_result r = push_run(q, max, build);
+    tally.pushed(r.count);
+    if (!r) tally.refused(r.why);
+    return r;
+  }
   template <class Q, class Tally, class Take>
-  static std::size_t pop_n(Q& q, Tally&& tally, std::size_t max, Take&& take) noexcept {
-    using T = typename Q::value_type;
+  static bulk_result pop_n(Q& q, Tally&& tally, std::size_t max, Take&& take) noexcept {
     [[maybe_unused]] const auto scope = q.checks_.enter(side::consumer);
-    const std::size_t n = q.core_.pop_n(max, [&](T& v, std::size_t) noexcept { take(v); });
-    if (n != 0) q.waiting_.template wake<side::producer>(n);
-    tally.popped(n);
-    return n;
+    if (max == 0) return {0, status::ok};
+    const bulk_result r = pop_run(q, max, take);
+    tally.popped(r.count);
+    if (!r) tally.refused(r.why);
+    return r;
+  }
+
+  // Until all `count` are in, or the queue is closed, or the limit is reached: also while there is
+  // room, as a long batch takes time of its own. Consumers hear of each run before the next one: they
+  // are who makes the room.
+  template <class Q, class Tally, class Limit, class Build>
+  static bulk_result push_all(Q& q, Tally&& tally, const Limit& limit, std::size_t count,
+                              Build&& build) noexcept {
+    [[maybe_unused]] const auto scope = q.checks_.enter(side::producer);
+    if (count == 0) return {0, status::ok};
+    bulk_result all{0, status::full};
+    const auto attempt = [&]() noexcept {
+      return push_run(q, count - all.count,
+                      [&](auto& cell, std::size_t i) noexcept { build(cell, all.count + i); });
+    };
+    const auto add = [&](const bulk_result& r) noexcept {
+      all.count += r.count;
+      all.why = r.why;
+    };
+    if (!stopped(limit)) add(attempt());
+    if (all.count != count && all.why != status::closed) {
+      using backend = typename Q::config::backend;
+      // One deadline for the rest. A call that its first run ends does not read the clock.
+      const auto until = deadline_of<backend>(limit);
+      const auto rest = until_or_stopped(until, limit);
+      do {
+        if (stopped(limit) || (until && backend::now() >= *until)) {
+          all.why = status::full;
+          break;
+        }
+        add(q.waiting_.template await<side::producer>(
+            rest, tally, attempt, [&q]() noexcept { return q.core_.push_actionable(); }));
+      } while (all && all.count != count);
+    }
+    tally.pushed(all.count);
+    if (!all) tally.refused(all.why);
+    return all;
+  }
+
+  // Waits for one element, then takes what else is there, up to `max`.
+  template <class Q, class Tally, class Limit, class Take>
+  static bulk_result pop_some(Q& q, Tally&& tally, const Limit& limit, std::size_t max,
+                              Take&& take) noexcept {
+    [[maybe_unused]] const auto scope = q.checks_.enter(side::consumer);
+    if (max == 0) return {0, status::ok};
+    if (stopped(limit)) {
+      tally.refused(status::empty);
+      return {0, status::empty};
+    }
+    const bulk_result r = q.waiting_.template await<side::consumer>(
+        limit, tally, [&]() noexcept { return pop_run(q, max, take); },
+        [&q]() noexcept { return q.core_.pop_actionable(); });
+    tally.popped(r.count);
+    if (!r) tally.refused(r.why);
+    return r;
   }
 
   template <class Q>
@@ -104,4 +193,4 @@ struct transfer {
   }
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

@@ -52,7 +52,7 @@ struct recording {
 
 }  // namespace
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 template <class T>
 struct reclaim<recording<T>> {
@@ -68,7 +68,7 @@ struct reclaim<recording<T>> {
   }
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail
 
 namespace {
 
@@ -112,7 +112,7 @@ TEST("elastic: idle segments give their pages back, the next one to be used stay
   pop(q, expect, 4 * slots);
   MPMC_CHECK(q.try_pop().error() == mpmc::status::empty);
   MPMC_CHECK_EQ(next, expect);
-  MPMC_CHECK_EQ(q.segments(), 4);
+  MPMC_CHECK_EQ(q.segment_count(), 4);
 }
 
 // Lazy by default: a spare that nobody has used costs address space, not memory.
@@ -142,7 +142,7 @@ TEST("elastic: a queue that breathes by one segment discards nothing after the w
   const std::size_t warm = discards;
   for (int i = 0; i < 20; ++i) breathe();
   MPMC_CHECK_EQ(discards, warm);
-  MPMC_CHECK_EQ(q.segments(), 3);
+  MPMC_CHECK_EQ(q.segment_count(), 3);
   MPMC_CHECK_EQ(next, expect);
 }
 

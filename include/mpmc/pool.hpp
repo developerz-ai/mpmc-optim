@@ -28,7 +28,7 @@
 #include "policy.hpp"
 #include "status.hpp"
 
-namespace mpmc::inline v2 {
+namespace mpmc::inline MPMC_ABI_TAG {
 namespace memory {
 
 template <class T, class Allocator>
@@ -221,4 +221,4 @@ class pool {
 };
 
 }  // namespace memory
-}  // namespace mpmc::inline v2
+}  // namespace mpmc::inline MPMC_ABI_TAG

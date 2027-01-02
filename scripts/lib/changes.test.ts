@@ -5,8 +5,15 @@ import { dirname, join } from 'node:path';
 import { affectedLabels, affectsPackages, affectsPlatforms, changedFiles } from './changes';
 import { scratchGit } from './scratch-git';
 
-test('docs alone affect no test', () => {
-  expect(affectedLabels(['docs/idea/01-vision.md', '.claude/rules/cpp.md'])).toEqual([]);
+test('docs, forms and the dev container affect no test', () => {
+  const inert = [
+    'docs/idea/01-vision.md',
+    '.claude/rules/cpp.md',
+    '.devcontainer/Dockerfile',
+    '.github/ISSUE_TEMPLATE/bug.yml',
+    '.editorconfig',
+  ];
+  for (const file of inert) expect([file, affectedLabels([file])]).toEqual([file, []]);
 });
 
 test('a test folder affects its own label', () => {

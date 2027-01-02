@@ -3,7 +3,9 @@
 
 #include <cstdint>
 
-namespace mpmc::inline v2::detail {
+#include "abi.hpp"
+
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 // Bounded exponential: 1, 2, 4, ... relax hints, at most max_spins per call.
 template <class Backend>
@@ -18,4 +20,4 @@ class claim_backoff {
   }
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

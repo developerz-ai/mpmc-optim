@@ -39,8 +39,9 @@
 //            All bytes zero is this mode. A look that saw two indices switches to
 //   tickets  a consumer takes a ticket at once, as the paper's does. The first ticket that
 //            finds nothing switches back.
-// The mode is a hint, written only when it changes: never by a ring that stays deep, never by one
-// that stays near empty. `empty` has two proofs and no other:
+// The mode is a hint. Every push and every pop reads its line, so it is written only where it says
+// something else: never by a ring that stays near empty, and by a deep one only when a taker passes
+// a producer that is slow to fill its ticket. `empty` has two proofs and no other:
 //   after a failed ticket h, tail <= h + 1: every ticket ever handed to a producer has its consumer;
 //   in a look, head == h, then tail, then the entries of the tickets from h to the tail, then
 //   head == h again: at the tail load no index sat in an entry without a consumer on its way.
@@ -54,7 +55,7 @@
 #include "layout.hpp"
 #include "ticket.hpp"
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 template <class Cfg>
 struct scq_index {
@@ -198,12 +199,18 @@ struct scq_index {
     }
   }
 
+  // mode_check, mode_set: hints. Who reads the value it was about to store sees every later load of
+  // its own at least as new, as after the store: what take_after_look counts on.
+  static void set_mode(const view& v, word m) noexcept {
+    if (v.mode->load(orders::mode_check) != m) v.mode->store(m, orders::mode_set);
+  }
+
   // Lock-free: in look mode every ticket follows a sighting of an index at or beyond the head,
   // and a sighting is worth no more tickets than bring the head past that index. Then it is its
   // consumer's, a pop that completes, and no later look sees it. The switch to tickets follows
   // an index that this call took, and a ticket that finds nothing switches back: between two
-  // completed pops, the tickets without a sighting are at most one for each taker in flight.
-  // So the tickets taken while no index is put and none is consumed are finite, and so are the
+  // completed pops, the tickets without a sighting are at most one for each taker in flight, and
+  // one for each switch to tickets that a completed take has still to store. So the tickets taken while no index is put and none is consumed are finite, and so are the
   // tickets of producers that they spend.
   MPMC_COLD static std::size_t take_after_look(const view& v) noexcept {
     for (;;) {
@@ -211,15 +218,14 @@ struct scq_index {
       if (seen.tickets == 0) return scq::no_index;
       const std::size_t i = take_tickets(v, seen.tickets);
       if (i == look_again) continue;
-      // mode_set: the ring held two indices a moment ago. Not when it was empty at this ticket.
-      if (seen.deep && i != scq::no_index) v.mode->store(tickets_first, orders::mode_set);
+      // The ring held two indices a moment ago. Not when it was empty at this ticket.
+      if (seen.deep && i != scq::no_index) set_mode(v, tickets_first);
       return i;
     }
   }
   // A ticket without a sighting found nothing: `i` is scq::no_index (exact) or look_again.
   MPMC_COLD static std::size_t take_after_miss(const view& v, std::size_t i) noexcept {
-    // mode_set: the next takers look first.
-    v.mode->store(look_first, orders::mode_set);
+    set_mode(v, look_first);  // the next takers look first
     return i == scq::no_index ? i : take_after_look(v);
   }
 
@@ -236,4 +242,4 @@ struct scq_index {
   }
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

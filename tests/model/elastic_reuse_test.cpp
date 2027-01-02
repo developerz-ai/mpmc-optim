@@ -1,14 +1,17 @@
-// Hole 2 of the segment chain: a producer that holds the ref of an earlier tenure of a segment. And
-// the order of the head and the tail ref. These programs have too many executions for a test to visit them all, so each has a
-// budget; the other programs of the chain are elastic_test.cpp, every execution of each.
+// A thread that holds the ref of an earlier tenure of a segment: holes 1 and 2 of the segment chain.
+// Every execution of its claim, then whole runs, which have too many executions for a test to visit them
+// all: each has a budget. And the order of the head and the tail ref. The other programs of the chain are
+// elastic_test.cpp, every execution of each.
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 #include "model/elastic_programs.hpp"
 #include "model/elastic_tail_look.hpp"
+#include "model/elastic_tenure.hpp"
 #include "model/report.hpp"
 #include "support/check.hpp"
 
@@ -17,6 +20,27 @@ namespace {
 using namespace mc_test;
 
 using plain = model_config<policy::no_wait>;
+
+// Every execution of each, up to the claim (elastic_tenure.hpp).
+template <class... Policies>
+void prove_claims(const std::vector<elastic_shape>& shapes) {
+  for (const elastic_shape& s : shapes) {
+    tenures = {};
+    if (!prove(name_of(s), elastic_program<judged_claims<Policies...>>(s))) return;
+    MPMC_CHECK(tenures.turned_away != 0);  // or the program says nothing
+  }
+}
+TEST("elastic: a late producer claims in the tenure of its ref (hole 2)") {
+  prove_claims<policy::no_wait>(late_producer);
+  prove_claims<policy::park>({late_claim});
+  prove_claims<policy::no_wait, policy::single_consumer>({late_claim});
+}
+TEST("elastic: a late consumer claims in the tenure of its ref (hole 1)") {
+  prove_claims<policy::no_wait>(late_consumer);
+  prove_claims<policy::park>({stale_consumer});
+  prove_claims<policy::no_wait, policy::single_producer>(
+      {{1, 2, "uu", {"o", "oo", "uu"}}, {1, 2, "uu", {"o", "ouou"}}});
+}
 
 // As far as `runs` executions of a depth-first search go. MPMC_MODEL_ALL=1 visits all of them.
 template <class Body>

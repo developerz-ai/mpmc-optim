@@ -1,6 +1,8 @@
-# Reads the symbol tables of the two libraries. Expects HEADER, STATIC, SHARED, NM and, on ELF
+# Reads the symbol tables of the two libraries. Expects HEADER, MAP, STATIC, SHARED, NM and, on ELF
 # systems, READELF.
-#   - The shared library exports the functions mpmc.h declares, and nothing else.
+#   - src/exports.map lists the functions mpmc.h declares, each in one version, and nothing else.
+#   - The shared library exports these functions, on ELF under their versions, and its name is the one
+#     mpmc.h promises. Which function belongs to which version: two_versions_test.c.
 #   - It never calls one of them through the dynamic linker, which in a process with two versions of
 #     the library may bind the call to the other one.
 #   - The static library defines the same functions, all hidden.
@@ -37,12 +39,27 @@ string(REGEX MATCHALL "MPMC_API [^(\n]*[ *]mpmc_[a-z_]+\\(" declarations "${text
 list(TRANSFORM declarations REPLACE ".*[ *](mpmc_[a-z_]+)\\(" "\\1" OUTPUT_VARIABLE declared)
 list(SORT declared)
 list(LENGTH declared count)
-if(count LESS 21)
+if(count LESS 25)
   message(FATAL_ERROR "found only ${count} functions in ${HEADER}: ${declared}")
+endif()
+
+file(READ "${MAP}" text)
+string(REGEX MATCHALL "\n +mpmc_[a-z_]+" listed "${text}") # in the comment there is a * before it
+list(TRANSFORM listed REPLACE "[^a-z_]" "")
+list(SORT listed)
+if(NOT listed STREQUAL declared)
+  message(FATAL_ERROR "exports.map lists: ${listed}\nmpmc.h declares: ${declared}")
 endif()
 
 if(READELF)
   read_output(exports "${NM}" -P -D --defined-only "${SHARED}")
+  # GNU ld makes a symbol of the version itself: "MPMC_1.0 A 0".
+  string(REGEX REPLACE "(^|\n)MPMC_[0-9.]+(@@MPMC_[0-9.]+)? A[^\n]*" "" exports "${exports}")
+  string(REGEX MATCHALL "mpmc_[a-z_]+@@MPMC_[0-9]+\\.[0-9]+ " versioned "${exports}")
+  list(LENGTH versioned with_version)
+  if(NOT with_version EQUAL count)
+    message(FATAL_ERROR "${with_version} of ${count} functions have a version:\n${exports}")
+  endif()
 else()
   read_output(exports "${NM}" -P -gU "${SHARED}")
 endif()
@@ -64,8 +81,8 @@ if(READELF)
   if(dynamic MATCHES "NEEDED[^\n]*(stdc\\+\\+|libc\\+\\+|libgcc)")
     message(FATAL_ERROR "the shared library is linked to a compiler's runtime library:\n${dynamic}")
   endif()
-  if(NOT dynamic MATCHES "SONAME[^\n]*\\[${SONAME}\\]")
-    message(FATAL_ERROR "the soname is not ${SONAME}:\n${dynamic}")
+  if(NOT dynamic MATCHES "SONAME[^\n]*\\[libmpmc\\.so\\.1\\]")
+    message(FATAL_ERROR "the soname is not libmpmc.so.1:\n${dynamic}")
   endif()
   read_output(relocations "${READELF}" -rW "${SHARED}")
   if(relocations MATCHES "[^\n]* mpmc_[a-z_]+[^\n]*")

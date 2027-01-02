@@ -1,0 +1,30 @@
+# find_package(mpmc [version] [COMPONENTS c | c_static | c_shared])
+#
+#   mpmc::mpmc       the C++ headers, always
+#   mpmc::c_static   the C libraries, as far as this installation has them: each comes with its own
+#   mpmc::c_shared   files, mpmcCStaticTargets*.cmake and mpmcCSharedTargets*.cmake
+#   mpmc::c          the static one, or the shared one where there is no static one
+#
+# A distribution may put one library into another package or leave it out, together with its files. Who
+# cannot do without it names the component, and find_package fails where it is missing.
+@PACKAGE_INIT@
+
+include("${CMAKE_CURRENT_LIST_DIR}/mpmcTargets.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/mpmcCStaticTargets.cmake" OPTIONAL)
+include("${CMAKE_CURRENT_LIST_DIR}/mpmcCSharedTargets.cmake" OPTIONAL)
+# This runs among the caller's variables: loop variables only, or names that start with mpmc_.
+foreach(library IN ITEMS mpmc::c_static mpmc::c_shared)
+  if(TARGET ${library} AND NOT TARGET mpmc::c)
+    add_library(mpmc::c ALIAS ${library})
+  endif()
+endforeach()
+
+unset(mpmc_NOT_FOUND_MESSAGE)
+foreach(component IN LISTS mpmc_FIND_COMPONENTS)
+  if(TARGET mpmc::${component})
+    set(mpmc_${component}_FOUND TRUE)
+  else()
+    string(APPEND mpmc_NOT_FOUND_MESSAGE "This installation has no mpmc::${component}. ")
+  endif()
+endforeach()
+check_required_components(mpmc)

@@ -7,11 +7,13 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "model/checker/checker.hpp"
 #include "model/elastic_mutants.hpp"
 #include "model/elastic_programs.hpp"
 #include "model/elastic_tail_look.hpp"
+#include "model/elastic_tenure.hpp"
 #include "model/elastic_wake_programs.hpp"
 #include "support/check.hpp"
 
@@ -156,6 +158,28 @@ TEST("elastic: each ordering of the chain, one step weaker") {
 }
 TEST("elastic in a parking queue: each ordering of the handshake, one step weaker") {
   weaken_each_chain_order<policy::park>();
+}
+
+// What the chain of edges is for, seen where it breaks: a guard that reads an old ref, and then a claim
+// in a tenure that the ref does not name.
+TEST("elastic: a claim in another tenure, for each ordering that keeps it out") {
+  const auto weaken = []<elastic_member M>(std::integral_constant<elastic_member, M>,
+                                           const std::vector<elastic_shape>& programs) {
+    hunt h;
+    for (const elastic_shape& s : programs) {
+      tenures = {};
+      h.with(name_of(s),
+             elastic_program<judged_claims<
+                 policy::no_wait, detail::use_orders<weakened_elastic<M>::template orders>>>(s));
+    }
+    h.must_be_caught(std::string(elastic_member_names[static_cast<std::size_t>(M)]));
+  };
+  using enum elastic_member;
+  weaken(std::integral_constant<elastic_member, tail_observe>{}, late_producer);
+  weaken(std::integral_constant<elastic_member, tail_lost>{}, late_producer);
+  weaken(std::integral_constant<elastic_member, tenure_publish>{}, late_producer);
+  weaken(std::integral_constant<elastic_member, head_observe>{}, late_consumer);
+  weaken(std::integral_constant<elastic_member, head_claim>{}, late_consumer);
 }
 
 // The 0 of a push_n that the close refused carries the edge to the pop that follows.

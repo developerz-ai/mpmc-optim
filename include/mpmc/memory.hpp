@@ -12,12 +12,13 @@
 #include <limits>
 #include <type_traits>
 
+#include "detail/abi.hpp"
 #include "detail/raise.hpp"
 #include "detail/vm.hpp"
 #include "detail/zeroed.hpp"
 #include "policy.hpp"
 
-namespace mpmc::inline v2 {
+namespace mpmc::inline MPMC_ABI_TAG {
 namespace memory {
 
 // One mapping per allocation, so it suits a ring and nothing small. Stateless: deallocate rebuilds
@@ -78,4 +79,4 @@ using huge_pages =
                                                    .prefault = memory::prefault_kind::populate}>>;
 
 }  // namespace policy
-}  // namespace mpmc::inline v2
+}  // namespace mpmc::inline MPMC_ABI_TAG

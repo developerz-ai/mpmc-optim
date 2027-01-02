@@ -8,7 +8,7 @@
 #include "subjects.hpp"
 #include "support/check.hpp"
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 // The chain's notify, silent after the one kind of room that the orders name.
 template <class Cfg>
@@ -23,7 +23,7 @@ struct room_wake<Cfg, true> {
   waiting<Cfg>* sleepers_;
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail
 
 namespace {
 

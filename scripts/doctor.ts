@@ -1,6 +1,13 @@
 #!/usr/bin/env bun
-/** Check the tools and compilers this repo needs, and print how to install what is missing. Supports --json. */
+/**
+ * Check the tools and compilers this repo needs, and print how to install what is missing.
+ *
+ * MPMC_CXX='clang++-22 g++-15' names the compilers to use. Supports --json.
+ */
 import { parseFlags } from './lib/args';
+import { inContainer } from './lib/ci/container';
+import { missingHere } from './lib/ci/toolchains';
+import { ciJobs } from './lib/ci/workflow';
 import { compilerNames, compilerTool } from './lib/compilers';
 import { runScript } from './lib/report';
 import { lookup, TOOL_NAMES, tool } from './lib/tools';
@@ -8,7 +15,9 @@ import { lookup, TOOL_NAMES, tool } from './lib/tools';
 await runScript((argv) => {
   const { values } = parseFlags(argv, { json: { type: 'boolean' } }, 'bun scripts/doctor.ts');
   const platform = process.platform === 'darwin' ? 'brew' : 'apt';
-  const tools = [...TOOL_NAMES.map(tool), ...compilerNames().map(compilerTool)];
+  // In its own container bin/check --ci needs no docker.
+  const names = TOOL_NAMES.filter((name) => name !== 'docker' || !inContainer());
+  const tools = [...names.map(tool), ...compilerNames().map(compilerTool)];
   const checks = tools.map((wanted) => ({
     name: wanted.name,
     required: wanted.required,
@@ -30,7 +39,15 @@ await runScript((argv) => {
   const missing = checks.filter((check) => !check.ok);
   if (missing.length) {
     console.log('\ninstall:');
-    for (const check of missing) console.log(`  ${check.install}`);
+    for (const command of new Set(missing.map((check) => check.install))) {
+      console.log(`  ${command}`);
+    }
+  }
+  const elsewhere = missingHere(ciJobs());
+  if (elsewhere.length) {
+    console.log(
+      `\nCI has compilers this machine lacks: ${elsewhere.join(', ')}. bin/check --ci <job>`,
+    );
   }
   const required = missing.filter((check) => check.required).length;
   console.log(

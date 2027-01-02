@@ -13,7 +13,9 @@
 #include <cstdint>
 #include <limits>
 
-namespace mpmc::inline v2::detail {
+#include "abi.hpp"
+
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 // Test seam: a ring that starts this many laps before the 64-bit wrap.
 struct first_lap {
@@ -178,4 +180,4 @@ static_assert(occupied(last, 15, 1) == 2 && overtaken(0, last) && caught_up(0, l
 }  // namespace scq
 }  // namespace ticket
 namespace scq = ticket::scq;
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

@@ -42,7 +42,7 @@ worker_log work(mpmc::sharded_queue<reading>& readings) {
 
 // One thread and no race, and still the second push comes out first.
 bool later_push_overtakes() {
-  mpmc::sharded_queue<int> q(2, 8);
+  mpmc::sharded_queue<int> q(8, 2);
   auto early = q.producer(0);
   auto late = q.producer(1);
   auto in = q.consumer(1);  // at home in the shard of `late`
@@ -57,7 +57,7 @@ bool later_push_overtakes() {
 int main() {
   // One shard per group of CPUs with a common last-level cache, 256 slots each. Most desktops have one
   // group, and with one shard mpmc::queue is the better choice: the same ring, and it keeps the order.
-  mpmc::sharded_queue<reading> readings(mpmc::topology::suggested_shards(), 256);
+  mpmc::sharded_queue<reading> readings(256, mpmc::topology::suggested_shards());
 
   std::array<worker_log, 3> logs;
   {

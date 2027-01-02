@@ -29,8 +29,8 @@ template <class Backend, class... Ps>
 struct bounded {
   using queue = mpmc::queue<item, on<Backend>, Ps...>;
   static constexpr rules contract{};
-  static constexpr int producers = queue::config::single_producer ? 1 : 3;
-  static constexpr int consumers = queue::config::single_consumer ? 1 : 3;
+  static constexpr int producers = mpmc::detail::make_config<Ps...>::single_producer ? 1 : 3;
+  static constexpr int consumers = mpmc::detail::make_config<Ps...>::single_consumer ? 1 : 3;
   std::size_t most_slots = 4;
 
   std::unique_ptr<queue> make(rng& r) const {
@@ -52,15 +52,16 @@ struct lock_free : bounded<backend, policy::lock_free, Ps...> {
 template <class... Ps>
 struct sharded {
   using queue = mpmc::sharded_queue<item, on<backend>, Ps...>;
-  static constexpr rules contract{
-      .global_order = false, .exact_empty = queue::config::lock_free, .full = full_rule::unchecked};
+  static constexpr rules contract{.global_order = false,
+                                  .exact_empty = mpmc::detail::make_config<Ps...>::lock_free,
+                                  .full = full_rule::unchecked};
   static constexpr int producers = 3;
   static constexpr int consumers = 3;
 
   std::unique_ptr<queue> make(rng& r) const {
     const std::size_t shards = 1 + r.below(4);
     const std::size_t slots = std::size_t{1} << r.below(2);
-    return std::make_unique<queue>(shards, slots, some_lap(r));
+    return std::make_unique<queue>(slots, shards, some_lap(r));
   }
   static room fits(const queue& q) { return {0, 0, q.capacity()}; }
   static std::size_t floor_at_rest(const queue&, bool) { return 0; }
@@ -75,8 +76,8 @@ struct elastic {
   using queue =
       mpmc::elastic_queue<item, on<backend>, policy::allocator<allocator<std::byte>>, Ps...>;
   static constexpr rules contract{.full = full_rule::floor};
-  static constexpr int producers = queue::config::single_producer ? 1 : 3;
-  static constexpr int consumers = queue::config::single_consumer ? 1 : 3;
+  static constexpr int producers = mpmc::detail::make_config<Ps...>::single_producer ? 1 : 3;
+  static constexpr int consumers = mpmc::detail::make_config<Ps...>::single_consumer ? 1 : 3;
   std::size_t least_slots = 1;  // of a segment
   std::size_t most_slots = 2;
   std::size_t most_segments = 4;
@@ -102,7 +103,7 @@ struct elastic {
             q.segment_capacity() * (h.discards ? 2 : 1), q.capacity(), q.segment_capacity()};
   }
   static std::size_t floor_at_rest(const queue& q, bool refused) {
-    return floor(q, refused ? q.segments() : q.max_segments());
+    return floor(q, refused ? q.segment_count() : q.max_segments());
   }
   static void tune(queue& q, rng& r) { static_cast<void>(q.reserve_segments(1 + r.below(4))); }
   static std::string flaw(const queue& q) {

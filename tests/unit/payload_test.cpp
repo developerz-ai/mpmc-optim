@@ -37,9 +37,9 @@ void round_trip() {
     std::vector<T> in;
     std::vector<T> out;
     for (int i = 0; i < capacity + 1; ++i) in.emplace_back(i);
-    MPMC_CHECK_EQ(q.try_push_bulk(std::span<T>(in)), capacity);
+    MPMC_CHECK_EQ(q.try_push_bulk(std::make_move_iterator(in.begin()), in.size()).count, capacity);
     out.reserve(capacity);
-    MPMC_CHECK_EQ(q.try_pop_bulk(std::back_inserter(out), capacity - 1), capacity - 1);
+    MPMC_CHECK_EQ(q.try_pop_bulk(std::back_inserter(out), capacity - 1).count, capacity - 1);
     for (int i = 0; i < capacity - 1; ++i) {
       MPMC_CHECK_EQ(value_of(out[static_cast<std::size_t>(i)]), i);
     }
@@ -56,7 +56,7 @@ void round_trip() {
 
 template <class T>
 void round_trip_on_each_ring() {
-  round_trip<T, policy::compact>();
+  round_trip<T, policy::interleaved>();
   round_trip<T, policy::contiguous, policy::static_capacity<capacity>, policy::no_wait>();
   round_trip<T, policy::padded, policy::single_producer, policy::no_wait>();
   round_trip<T, policy::single_producer, policy::single_consumer, policy::no_wait>();

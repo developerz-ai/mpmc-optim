@@ -27,7 +27,7 @@ Header-only library + two translation units built with different `-mtune` + a la
 
 **Rule.** The library defines its own constant, fixed per architecture, overridable by one macro that the build system sets for every TU. Do not `static_assert` it against the std value: GCC 15 and Clang 22 report 256 on generic AArch64 (seen in this repo's Arm CI, 2026-11), so the assert fails there and would tie the layout check to tuning flags.
 
-Shipped in [`detail/config.hpp`](../../include/mpmc/detail/config.hpp) as `mpmc::destructive_size`, override `MPMC_DESTRUCTIVE_SIZE`; `constructive_size` is 64.
+Shipped in [`detail/config.hpp`](../../include/mpmc/detail/config.hpp) as `mpmc::destructive_size`, override `MPMC_DESTRUCTIVE_SIZE`; `detail::constructive_size` is 64, not public.
 
 | Architecture | `destructive_size` | Why |
 |---|---|---|
@@ -74,11 +74,11 @@ Layout asserts prove the layout. They do not prove absence of false sharing with
 | Padded to constructive size | 1 | None | 64 MiB | Wasteful but contiguous |
 | Padded to destructive size (128) | 1 | None, including line pairs | 128 MiB | Same |
 
-Memory figures are arithmetic (`2^20 × size`). Shipped: dense in ticket order (`contiguous`), and the remap (`compact`) under `policy::lock_free`. Why: [Which layout is the default](#which-layout-is-the-default).
+Memory figures are arithmetic (`2^20 × size`). Shipped: dense in ticket order (`contiguous`), and the remap (`interleaved`) under `policy::lock_free`. Why: [Which layout is the default](#which-layout-is-the-default).
 
 ## Index remapping
 
-Shipped as `policy::compact`: swap the low index bits with the next ones, bits = log2(slots per 64-byte line); identity when a line holds only one slot (elements of 25 bytes and more) or capacity is below 2^(2N). `contiguous`, the default, and `spsc_ring` keep ticket order. Only the final array index is remapped.
+Shipped as `policy::interleaved`: swap the low index bits with the next ones, bits = log2(slots per 64-byte line); identity when a line holds only one slot (elements of 25 bytes and more) or capacity is below 2^(2N). `contiguous`, the default, and `spsc_ring` keep ticket order. Only the final array index is remapped.
 
 Goal: consecutive tickets touch different lines, without padding. Requires power-of-two capacity and a **bijection** on indices.
 
@@ -108,9 +108,9 @@ The shipped function is `swap_low_bits` in [`detail/layout.hpp`](../../include/m
 
 ### Which layout is the default
 
-**`contiguous`, since 2026-12-29. `compact` was the default up to v0.2.0. The lock-free core keeps `compact`: it was not measured. `policy::lock_free` with both single roles is not that core, and gets `contiguous`.**
+**`contiguous`, since 2026-12-29. `interleaved` (named `compact` then) was the default up to v0.2.0. The lock-free core keeps `interleaved`: it was not measured. `policy::lock_free` with both single roles is not that core, and gets `contiguous`.**
 
-Compact to contiguous, median [95% bootstrap interval]; "tie": the intervals overlap.
+Interleaved to contiguous, median [95% bootstrap interval]; "tie": the intervals overlap.
 
 | Cell | EPYC 9V74 (Zen 4) | Xeon 6975P-C (Granite Rapids) | Arm, first machine | Arm, second machine |
 |---|---|---|---|---|
@@ -130,18 +130,18 @@ GitHub runners (virtual machines, 4 CPUs, one L3 group; the two x86-64 ones are 
 - With 64 B and 256 B elements both layouts are the same machine code. Those 20 ratios lie between 0.93 and 1.08: that is the noise of this table.
 - Why it wins: consecutive elements share a line, so while the two sides are a few elements apart one transfer moves up to four. The remap gets that only once they are 16 apart. It also costs instructions: a push and a pop take 60 with it and 45 without (one thread, `no_wait`, valgrind, GCC 16 `-O2`).
 - **Loses, on Arm:** one element at a time at half load, both rows above; at 80% load p50 the same way (1x1: 215 to 228 and 208 to 222; 2x2: 433 to 479 and 411 to 441). Likely cause, not confirmed with counters: a producer writes the line that a consumer still polls or releases. Uncontended single operations: 2%, not explained.
-- `padded` is no candidate: first lap of a fresh lazy mapping at 0.18 to 0.33 of the speed of `compact`, otherwise mixed (geometric means 0.99 to 1.16).
+- `padded` is no candidate: first lap of a fresh lazy mapping at 0.18 to 0.33 of the speed of `interleaved`, otherwise mixed (geometric means 0.99 to 1.16).
 
 Not measured: more than 4 CPUs, more than one L3 group or socket, `spin` and blocking queues, `elastic_queue`, `sharded_queue` and `lock_free` with one layout against the other, `perf c2c` (the runners have no PMU).
 
-**Hypothesis: `compact` wins where several cores write one line at once.** Claims go through one counter, so within one L3 group a claim costs about the transfer that the write of the slot costs, and few slots are open at a time, whatever the number of threads. Two things change that, and 4 CPUs show neither:
+**Hypothesis: `interleaved` wins where several cores write one line at once.** Claims go through one counter, so within one L3 group a claim costs about the transfer that the write of the slot costs, and few slots are open at a time, whatever the number of threads. Two things change that, and 4 CPUs show neither:
 
 | Regime | Why neighbours then collide |
 |---|---|
 | Producers or consumers in different L3 groups or sockets | A far core takes several times longer to write its slot than near cores take to claim the next ones: up to four writers on its line |
 | Many threads polling a ring that is nearly empty (or nearly full) | All of them hold a copy of the line of the next slots. Each write to a neighbour invalidates every copy, and each copy is fetched again. The losses on Arm may be this with one or two pollers |
 
-It cannot win beyond four writers per line (8 B elements; two with 16 and 24 B): then they share lines again. Experiment: at least 16 cores in two L3 groups, `bun scripts/bench.ts --full --filter ' mpmc(-compact)?$'`, then the same pinned inside one group; `perf c2c` for HITM on the slot array. It holds if `compact` wins half-load latency or throughput across groups with intervals apart, and is refuted if `contiguous` still wins there.
+It cannot win beyond four writers per line (8 B elements; two with 16 and 24 B): then they share lines again. Experiment: at least 16 cores in two L3 groups, `bun scripts/bench.ts --full --filter ' mpmc(-interleaved)?$'`, then the same pinned inside one group; `perf c2c` for HITM on the slot array. It holds if `interleaved` wins half-load latency or throughput across groups with intervals apart, and is refuted if `contiguous` still wins there.
 
 ## AoS, SoA, AoSoA for slots
 
@@ -151,7 +151,7 @@ It cannot win beyond four writers per line (8 B elements; two with 16 and 24 B):
 | **SoA** | `sequence[]` and `value[]` separate (atomic_queue's `AtomicQueue2` keeps `states_[]` and `elements_[]` apart) | Dense sequences: SIMD scan, cheap `size`/emptiness probes; values stay cold until claimed | Two lines per op; dense sequence array is a false-sharing magnet without remap |
 | **AoSoA** | Blocks of K sequences followed by K values | One or two lines per op and a scannable group | Complexity; K must match the scan width |
 
-Pick AoS for `sizeof(slot) <= constructive_size`. Reconsider at larger `T`: the sequence check of a full or empty ring then pulls in a line of payload it never uses. Open question with experiment.
+Pick AoS for `sizeof(slot) <= detail::constructive_size`. Reconsider at larger `T`: the sequence check of a full or empty ring then pulls in a line of payload it never uses. Open question with experiment.
 
 ## Hot/cold split
 

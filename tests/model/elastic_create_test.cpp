@@ -59,6 +59,15 @@ TEST("elastic, made by threads: room at every moment is found") {
   prove_room<plain>();
   prove_room<parking>();
 }
+// Too many executions to visit all of them. A `full` that does not look at the tail ref again is found
+// after 62.
+TEST("elastic, made by threads: a tail that is closed, then followed by one with room") {
+  mc::options opts;
+  opts.max_runs = 300'000;
+  const mc::result r = mc::check(create_program<plain>(closed_then_linked), opts);
+  if (!r.ok()) print_failure(name_of(closed_then_linked), r);
+  MPMC_CHECK(r.ok());
+}
 
 // In the last program a push does the walk. It has too many executions to visit all of them (not
 // done after 15 minutes), so it is sampled. With a relaxed link_walk fewer than 5000 runs find the

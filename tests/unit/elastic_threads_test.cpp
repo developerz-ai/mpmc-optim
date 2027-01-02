@@ -186,10 +186,10 @@ TEST("elastic: a producer that waits for a segment takes the emptied head segmen
   const sleepers asleep;
   std::jthread waiting([&] { MPMC_CHECK_EQ(q.push(gated(2)), status::ok); });
   asleep.wait_for(1);
-  MPMC_CHECK_EQ(q.segments(), 2);
+  MPMC_CHECK_EQ(q.segment_count(), 2);
   MPMC_CHECK_EQ(take(q), 0);
   waiting.join();
-  MPMC_CHECK_EQ(q.segments(), 2);
+  MPMC_CHECK_EQ(q.segment_count(), 2);
   MPMC_CHECK_EQ(take(q), -1);  // the element in front is not published yet
 
   stop.release();
@@ -249,7 +249,7 @@ TEST("elastic: one consumer still in its slot does not hide the other spares") {
   int fits = 0;
   while (fits < 100 && q.try_push(fits) == status::ok) ++fits;
   MPMC_CHECK_EQ(fits, 7);  // every segment but the one that is still held
-  MPMC_CHECK_EQ(q.segments(), 8);
+  MPMC_CHECK_EQ(q.segment_count(), 8);
   stop.release();
   slow.join();
   MPMC_CHECK_EQ(q.try_push(7), status::ok);
@@ -301,7 +301,7 @@ TEST("elastic: producers that grow at once never ask for more slot arrays than t
       go.store(true);
       go.notify_all();
     }
-    MPMC_CHECK_EQ(q.segments(), 2);
+    MPMC_CHECK_EQ(q.segment_count(), 2);
   }
   MPMC_CHECK(counted_arrays::most.load() <= 2);
   MPMC_CHECK_EQ(counted_arrays::live.load(), 0);
@@ -318,7 +318,7 @@ TEST("elastic: a producer stalled in a middle segment holds consumers, and nothi
     std::jthread stalled([&] { MPMC_CHECK_EQ(q.try_emplace(stop, 1), status::ok); });
     stop.wait_entered();
     for (int i = 2; i < 6; ++i) MPMC_CHECK_EQ(q.try_emplace(i), status::ok);
-    MPMC_CHECK_EQ(q.segments(), 6);
+    MPMC_CHECK_EQ(q.segment_count(), 6);
 
     MPMC_CHECK_EQ(take(q), 0);
     MPMC_CHECK_EQ(take(q), -1);  // four elements are behind the unpublished one

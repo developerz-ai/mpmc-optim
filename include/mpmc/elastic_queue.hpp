@@ -4,7 +4,7 @@
 //   if (q.push(std::move(j)) == mpmc::status::closed) ...
 //   while (auto j = q.pop()) run(*j);                // ends when q is closed and drained
 //
-// The operations and their names are the bounded queue's (queue.hpp), so code can switch type.
+// The operations and their names are the bounded queue's (operations.hpp), so code can switch type.
 // What differs:
 //   - A push that finds the tail segment full links another one, new or reused, and goes on.
 //     FIFO order holds across that. `full` means that no segment is to be had now: the limit
@@ -63,17 +63,17 @@
 #include "detail/chain.hpp"
 #include "detail/checked.hpp"
 #include "detail/config.hpp"
+#include "detail/handle.hpp"
 #include "detail/side.hpp"
 #include "detail/ticket.hpp"
 #include "detail/transfer.hpp"
 #include "detail/waiting.hpp"
-#include "handle.hpp"
+#include "operations.hpp"
 #include "policy.hpp"
-#include "queue.hpp"
 #include "stats.hpp"
 #include "status.hpp"
 
-namespace mpmc::inline v2 {
+namespace mpmc::inline MPMC_ABI_TAG {
 
 /// As many segments as can be named: 2^24 - 2. The queue then stops growing only when the
 /// allocator refuses.
@@ -90,11 +90,11 @@ class MPMC_EMPTY_BASES basic_elastic_queue : public detail::producer_ops<T, Cfg>
                                              public detail::consumer_ops<T, Cfg>,
                                              public detail::common_ops {
   using core_type = detail::chain<T, Cfg>;
+  using config = Cfg;  // for the handles and detail::transfer
   using side = detail::side;
 
  public:
   using value_type = T;
-  using config = Cfg;
   using allocator_type = typename Cfg::allocator;
   using producer_handle = detail::handle<basic_elastic_queue, side::producer,
                                          detail::producer_ops<T, Cfg>, detail::common_ops>;
@@ -128,9 +128,11 @@ class MPMC_EMPTY_BASES basic_elastic_queue : public detail::producer_ops<T, Cfg>
   /// limit is reached, the allocator refuses, or other calls are creating the last ones at this
   /// moment. Growth then takes a spare instead of allocating: once this has returned
   /// max_segments(), no push ever allocates. Any thread, at any time.
-  std::size_t reserve_segments(std::size_t segments) noexcept { return core_.reserve(segments); }
+  [[nodiscard]] std::size_t reserve_segments(std::size_t segments) noexcept {
+    return core_.reserve(segments);
+  }
   /// Segments that exist, in use or spare. It never goes down before the destructor.
-  [[nodiscard]] std::size_t segments() const noexcept { return core_.pool().size(); }
+  [[nodiscard]] std::size_t segment_count() const noexcept { return core_.pool().size(); }
   [[nodiscard]] std::size_t max_segments() const noexcept { return core_.pool().limit(); }
   /// The real capacity of one segment. capacity() is this times max_segments(), or the largest
   /// size_t when that does not fit.
@@ -160,4 +162,4 @@ class MPMC_EMPTY_BASES basic_elastic_queue : public detail::producer_ops<T, Cfg>
 template <class T, class... Policies>
 using elastic_queue = basic_elastic_queue<T, detail::make_config<Policies...>>;
 
-}  // namespace mpmc::inline v2
+}  // namespace mpmc::inline MPMC_ABI_TAG

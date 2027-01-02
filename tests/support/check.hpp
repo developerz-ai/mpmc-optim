@@ -60,6 +60,8 @@ std::string show(const T& v) {
     return std::string(to_string(v));
   } else if constexpr (requires { v.has_value(), *v, v.error(); }) {
     return v.has_value() ? show(*v) : "unexpected(" + show(v.error()) + ")";
+  } else if constexpr (requires { v.count, to_string(v.why); }) {
+    return std::to_string(v.count) + " and " + std::string(to_string(v.why));
   } else if constexpr (requires { v.error(); }) {
     return "unexpected(" + show(v.error()) + ")";
   } else {

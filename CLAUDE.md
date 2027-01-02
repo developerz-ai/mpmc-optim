@@ -1,6 +1,6 @@
 # mpmc-optim
 
-Header-only C++23 MPMC queues, bounded, lock-free, sharded and elastic (`include/mpmc`, CMake target `mpmc::mpmc`, `namespace mpmc::inline v2`), a C ABI over it, and the notes that justify both. Correct on Arm and x86-64 first, proved by checkers; then fast. No runtime dependency. v0.x: the API may still break, on purpose and named in the PR.
+Header-only C++23 MPMC queues, bounded, lock-free, sharded and elastic (`include/mpmc`, CMake target `mpmc::mpmc`, `namespace mpmc`), a C ABI over it, and the notes that justify both. Correct on Arm and x86-64 first, proved by checkers; then fast. No runtime dependency. Since 1.0 the API and the C ABI only grow: [`docs/stability.md`](docs/stability.md).
 
 ## Response rules
 - Lead with the answer. Terse. Paths and commands exact.
@@ -11,7 +11,7 @@ Header-only C++23 MPMC queues, bounded, lock-free, sharded and elastic (`include
 
 | Path | Holds |
 |---|---|
-| `include/mpmc/` | Public headers. API contract: `docs/idea/04-api.md` |
+| `include/mpmc/` | Public headers. API contract: `docs/idea/04-api.md`. What may change when: `docs/stability.md` |
 | `include/mpmc/detail/` | Rings, segment chain, shards, eventcount, parking, storage. Not public. `core.hpp` picks the ring |
 | `include/mpmc/mpmc.h`, `src/` | The C ABI. A thin wrapper: queue logic never goes here |
 | `tests/support` | The whole test harness: `check.hpp`, `main.cpp` |
@@ -45,7 +45,7 @@ Code questions: ask the `ulsp` MCP server (`explore`) before a grep and read loo
 | Once, before a commit, in the background | `bin/check` | The gate CI runs: all of the above, sanitizers, stress, model checker, mutants, clang-tidy, release rehearsal |
 | Storage, parking or a release | `bin/check --full` | Adds libc++, Valgrind, fuzzing, package installs, tidy on the tests, 10 times longer stress |
 
-One stage failed: `bin/check --only <stage>` reruns it, `bin/check --list` names them. A skipped stage is not a pass: `bun scripts/doctor.ts` says what is missing.
+One stage failed: `bin/check --only <stage>` reruns it, `bin/check --list` names them. CI is red and the gate was green: `bin/check --ci <job>` runs that Linux job in its container, with its compiler. The default gate has neither every compiler nor `tidy-tests`: its last lines say what CI adds. A skipped stage is not a pass: `bun scripts/doctor.ts` says what is missing.
 
 Agents in one checkout: touch only the files in your brief, no git, build in `build/agent-<name>/`, name files instead of `--changed`, `-j2`. The coordinator owns git and the full gate.
 
@@ -61,7 +61,8 @@ Agents in one checkout: touch only the files in your brief, no git, build in `bu
 - **Green on x86 proves nothing about ordering.** x86 hides a missing acquire or release. Only the model checker, TSan and Arm see it.
 - **No `atomic_thread_fence`.** TSan does not model it, and Helgrind and DRD do not understand C++ atomics.
 - **Spacing is `mpmc::destructive_size`**, never 64 and never `std::hardware_destructive_interference_size`: that one changes with `-mtune`, and a layout must not.
-- **The C ABI is append-only.** Changing a struct field, a constant or a status value in `mpmc.h` breaks programs that were never recompiled. An exported function never calls another exported one: another loaded libmpmc may answer.
+- **Each release has its own inline namespace** (`detail/abi.hpp`): `MPMC_ABI_RELEASE` is set to the next tag before the release, or two releases in one process share functions that differ.
+- **The C ABI is append-only.** Changing a struct field, a constant or a status value in `mpmc.h` breaks programs that were never recompiled. A new function gets a node of its own in `src/exports.map`. An exported function never calls another exported one: another loaded libmpmc may answer.
 - **A green gate shows only what its programs reach.** Each queue change gets a fresh `reviewer` who writes attack programs, then a second round on the fixes.
 - **A benchmark number carries machine, pinning, compiler, payload, capacity and spread**, or it is not written down.
 

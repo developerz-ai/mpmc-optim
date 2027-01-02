@@ -2,13 +2,20 @@
 #include <mpmc/elastic_queue.hpp>
 #include <mpmc/queue.hpp>
 
+#if !defined(MPMC_VERSION)
+#error "one public header is enough to know the version"
+#endif
+
 #include <chrono>
 #include <concepts>
+#include <iterator>
 #include <memory>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "support/payload.hpp"
 
@@ -25,16 +32,16 @@ static_assert(std::same_as<queue<int>, queue<int, policy::multi_consumer, policy
                                              policy::unchecked, policy::dynamic_capacity>>);
 // The default layout depends on the core. It is part of the type, so of the ABI.
 static_assert(std::same_as<queue<int>, queue<int, policy::contiguous>>);
-static_assert(
-    std::same_as<queue<int, policy::lock_free>, queue<int, policy::compact, policy::lock_free>>);
-static_assert(!std::same_as<queue<int>, queue<int, policy::compact>>);
+static_assert(std::same_as<queue<int, policy::lock_free>,
+                           queue<int, policy::interleaved, policy::lock_free>>);
+static_assert(!std::same_as<queue<int>, queue<int, policy::interleaved>>);
 // With both single roles policy::lock_free does not select the lock-free core, in no queue.
 template <class... Ps>
 using default_layout_of = mpmc::detail::make_config<Ps...>::layout;
-static_assert(
-    std::same_as<default_layout_of<policy::lock_free, policy::single_producer>, policy::compact>);
-static_assert(
-    std::same_as<default_layout_of<policy::lock_free, policy::single_consumer>, policy::compact>);
+static_assert(std::same_as<default_layout_of<policy::lock_free, policy::single_producer>,
+                           policy::interleaved>);
+static_assert(std::same_as<default_layout_of<policy::lock_free, policy::single_consumer>,
+                           policy::interleaved>);
 static_assert(std::same_as<default_layout_of<policy::lock_free, policy::single_producer,
                                              policy::single_consumer>,
                            policy::contiguous>);
@@ -65,8 +72,6 @@ static_assert(!std::is_constructible_v<queue<int, policy::static_capacity<8>>, s
 static_assert(mpmc::element<std::unique_ptr<int>> && mpmc::element<mpmc_test::large>);
 static_assert(!mpmc::element<mpmc_test::throwing_move>);
 static_assert(!mpmc::element<const int> && !mpmc::element<volatile int> && !mpmc::element<int&>);
-static_assert(mpmc::trivial_element<mpmc_test::large>);
-static_assert(!mpmc::trivial_element<std::unique_ptr<int>>);
 
 // Blocking calls exist exactly when the wait policy can block.
 template <class Q>
@@ -113,23 +118,57 @@ constexpr bool nothrow = requires(P& p, C& c, int v, std::span<int> s, std::chro
   { p.try_push(v) } noexcept -> std::same_as<status>;
   { p.try_push(std::move(v)) } noexcept -> std::same_as<status>;
   { p.try_emplace(1) } noexcept -> std::same_as<status>;
-  { p.try_push_bulk(s) } noexcept -> std::same_as<std::size_t>;
-  { p.try_push_bulk(&v, 1) } noexcept -> std::same_as<std::size_t>;
+  { p.try_push_bulk(s) } noexcept -> std::same_as<mpmc::bulk_result>;
+  { p.try_push_bulk(&v, 1) } noexcept -> std::same_as<mpmc::bulk_result>;
   { p.push(std::move(v)) } noexcept -> std::same_as<status>;
   { p.try_push_for(1, timeout) } noexcept -> std::same_as<status>;
   { p.try_push_until(1, deadline) } noexcept -> std::same_as<status>;
   { c.try_pop() } noexcept -> std::same_as<mpmc::pop_result<int>>;
   { c.pop() } noexcept -> std::same_as<mpmc::pop_result<int>>;
-  { c.try_pop_bulk(&v, 1) } noexcept -> std::same_as<std::size_t>;
+  { c.try_pop_bulk(&v, 1) } noexcept -> std::same_as<mpmc::bulk_result>;
   {
     c.try_consume([](int&&) noexcept {})
   } noexcept -> std::same_as<status>;
   {
     c.try_consume_bulk([](int&&) noexcept {}, 1)
-  } noexcept -> std::same_as<std::size_t>;
+  } noexcept -> std::same_as<mpmc::bulk_result>;
   { c.try_pop_for(timeout) } noexcept -> std::same_as<mpmc::pop_result<int>>;
   { c.try_pop_until(deadline) } noexcept -> std::same_as<mpmc::pop_result<int>>;
+  { p.push_bulk(s) } noexcept -> std::same_as<mpmc::bulk_result>;
+  { p.push_bulk(&v, 1) } noexcept -> std::same_as<mpmc::bulk_result>;
+  { p.try_push_bulk_for(s, timeout) } noexcept -> std::same_as<mpmc::bulk_result>;
+  { p.try_push_bulk_until(s, deadline) } noexcept -> std::same_as<mpmc::bulk_result>;
+  { c.pop_bulk(&v, 1) } noexcept -> std::same_as<mpmc::bulk_result>;
+  { c.try_pop_bulk_for(&v, 1, timeout) } noexcept -> std::same_as<mpmc::bulk_result>;
+  { c.try_pop_bulk_until(&v, 1, deadline) } noexcept -> std::same_as<mpmc::bulk_result>;
 };
+// The same with a stop token.
+template <class P, class C>
+constexpr bool stoppable =
+    requires(P& p, C& c, int v, std::span<int> s, std::chrono::seconds timeout,
+             std::chrono::steady_clock::time_point deadline, std::stop_token stop) {
+      { p.push(v, stop) } noexcept -> std::same_as<status>;
+      { p.push(1, stop) } noexcept -> std::same_as<status>;
+      { p.try_push_for(1, timeout, stop) } noexcept -> std::same_as<status>;
+      { p.try_push_until(1, deadline, stop) } noexcept -> std::same_as<status>;
+      { p.push_bulk(s, stop) } noexcept -> std::same_as<mpmc::bulk_result>;
+      { p.push_bulk(&v, 1, stop) } noexcept -> std::same_as<mpmc::bulk_result>;
+      { p.try_push_bulk_for(s, timeout, stop) } noexcept -> std::same_as<mpmc::bulk_result>;
+      { c.pop(stop) } noexcept -> std::same_as<mpmc::pop_result<int>>;
+      { c.try_pop_for(timeout, stop) } noexcept -> std::same_as<mpmc::pop_result<int>>;
+      { c.try_pop_until(deadline, stop) } noexcept -> std::same_as<mpmc::pop_result<int>>;
+      { c.pop_bulk(&v, 1, stop) } noexcept -> std::same_as<mpmc::bulk_result>;
+      { c.try_pop_bulk_for(&v, 1, timeout, stop) } noexcept -> std::same_as<mpmc::bulk_result>;
+    };
+static_assert(stoppable<queue<int>, queue<int>>);
+// Move-only elements go in bulk through a move iterator: a container of them cannot be copied.
+template <class T>
+concept pushes_a_container = requires(queue<T>& q, std::vector<T>& v) { q.try_push_bulk(v); };
+static_assert(pushes_a_container<int> && !pushes_a_container<std::unique_ptr<int>>);
+static_assert(requires(queue<std::unique_ptr<int>>& q, std::unique_ptr<int>* p) {
+  q.push_bulk(std::make_move_iterator(p), std::size_t{1});
+});
+
 static_assert(nothrow<queue<int>, queue<int>>);
 static_assert(nothrow<decltype(std::declval<queue<int>&>().producer()),
                       decltype(std::declval<queue<int>&>().consumer())>);

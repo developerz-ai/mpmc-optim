@@ -17,8 +17,9 @@
 #include "support/check.hpp"
 
 namespace topology = mpmc::topology;
-using topology::cpu_facts;
-using topology::cpu_set;
+namespace machine = mpmc::detail::machine;
+using machine::cpu_facts;
+using machine::cpu_set;
 
 namespace {
 
@@ -26,7 +27,7 @@ namespace {
 constexpr std::size_t malformed = ~std::size_t{0};
 constexpr std::size_t listed(std::string_view text) {
   cpu_set set;
-  return topology::parse::cpu_list(text, set) ? set.count() : malformed;
+  return machine::parse::cpu_list(text, set) ? set.count() : malformed;
 }
 static_assert(listed("0") == 1 && listed("0-3\n") == 4 && listed(" 0-3,8,10-11 ") == 7);
 static_assert(listed("5,5,4-6") == 3);     // the same CPU twice is one CPU
@@ -41,44 +42,44 @@ static_assert(listed("1 2") == malformed && listed("99999999999999999999") == ma
 
 // Every cut of a parser, at the very end of its text: "1-" and "1," above for cpu_list, a space or a
 // newline that comes last here. A constant expression cannot throw, so none of them goes past it.
-static_assert(topology::parse::cpu_max("1 ") == 0 && topology::parse::cpu_max(" 1") == 0);
-static_assert(topology::parse::cgroup_path("\n").empty() &&
-              topology::parse::cgroup_path("0::/") == "/");
-static_assert(topology::parse::trimmed("a") == "a" && topology::parse::trimmed(" \n").empty());
+static_assert(machine::parse::cpu_max("1 ") == 0 && machine::parse::cpu_max(" 1") == 0);
+static_assert(machine::parse::cgroup_path("\n").empty() &&
+              machine::parse::cgroup_path("0::/") == "/");
+static_assert(machine::parse::trimmed("a") == "a" && machine::parse::trimmed(" \n").empty());
 // And if one did, it would get nothing, where substr throws.
-static_assert(topology::parse::cut("ab", 0) == "ab" && topology::parse::cut("ab", 1, 9) == "b");
-static_assert(topology::parse::cut("ab", 0, 1) == "a" && topology::parse::cut("ab", 2).empty());
-static_assert(topology::parse::cut("ab", 3).empty() && topology::parse::cut({}, 1).empty());
+static_assert(machine::parse::cut("ab", 0) == "ab" && machine::parse::cut("ab", 1, 9) == "b");
+static_assert(machine::parse::cut("ab", 0, 1) == "a" && machine::parse::cut("ab", 2).empty());
+static_assert(machine::parse::cut("ab", 3).empty() && machine::parse::cut({}, 1).empty());
 
-static_assert(topology::parse::cpu_max("max 100000\n") == 0);
-static_assert(topology::parse::cpu_max("200000 100000\n") == 2);
-static_assert(topology::parse::cpu_max("150000 100000") == 2);  // rounded up
-static_assert(topology::parse::cpu_max("1 100000") == 1);
-static_assert(topology::parse::cpu_max("") == 0 && topology::parse::cpu_max("100000") == 0);
-static_assert(topology::parse::cpu_max("-5 100000") == 0);
-static_assert(topology::parse::cpu_max("100000 0") == 0 && topology::parse::cpu_max("0 1") == 0);
-static_assert(topology::parse::cpu_max("1e5 100000") == 0);
-static_assert(topology::parse::cpu_max("100000 100000 7") == 0);
-static_assert(topology::parse::cpu_max("99999999999999999999 1") == 0);
+static_assert(machine::parse::cpu_max("max 100000\n") == 0);
+static_assert(machine::parse::cpu_max("200000 100000\n") == 2);
+static_assert(machine::parse::cpu_max("150000 100000") == 2);  // rounded up
+static_assert(machine::parse::cpu_max("1 100000") == 1);
+static_assert(machine::parse::cpu_max("") == 0 && machine::parse::cpu_max("100000") == 0);
+static_assert(machine::parse::cpu_max("-5 100000") == 0);
+static_assert(machine::parse::cpu_max("100000 0") == 0 && machine::parse::cpu_max("0 1") == 0);
+static_assert(machine::parse::cpu_max("1e5 100000") == 0);
+static_assert(machine::parse::cpu_max("100000 100000 7") == 0);
+static_assert(machine::parse::cpu_max("99999999999999999999 1") == 0);
 
-static_assert(topology::parse::cgroup_path("0::/user.slice/a.scope\n") == "/user.slice/a.scope");
-static_assert(topology::parse::cgroup_path("12:cpu,cpuacct:/x\n0::/\n") == "/");
-static_assert(topology::parse::cgroup_path("12:cpu,cpuacct:/x\n").empty());  // cgroup v1 only
-static_assert(topology::parse::cgroup_path("0::relative\n").empty());
-static_assert(topology::parse::cgroup_path("").empty());
+static_assert(machine::parse::cgroup_path("0::/user.slice/a.scope\n") == "/user.slice/a.scope");
+static_assert(machine::parse::cgroup_path("12:cpu,cpuacct:/x\n0::/\n") == "/");
+static_assert(machine::parse::cgroup_path("12:cpu,cpuacct:/x\n").empty());  // cgroup v1 only
+static_assert(machine::parse::cgroup_path("0::relative\n").empty());
+static_assert(machine::parse::cgroup_path("").empty());
 
 // One shard per cache group, never more than the CPUs there are or the quota pays for.
-static_assert(topology::shard_count({.cpus = 64, .quota_cpus = 0, .cache_groups = 8}) == 8);
-static_assert(topology::shard_count({.cpus = 64, .quota_cpus = 2, .cache_groups = 8}) == 2);
-static_assert(topology::shard_count({.cpus = 2, .quota_cpus = 16, .cache_groups = 8}) == 2);
-static_assert(topology::shard_count({.cpus = 16, .quota_cpus = 0, .cache_groups = 1}) == 1);
-static_assert(topology::shard_count({.cpus = 16, .quota_cpus = 0, .cache_groups = 0}) == 1);
-static_assert(topology::shard_count({.cpus = 0, .quota_cpus = 0, .cache_groups = 4}) == 4);
-static_assert(topology::shard_count({.cpus = 0, .quota_cpus = 3, .cache_groups = 4}) == 3);
-static_assert(topology::shard_count({}) == 1);
-static_assert(topology::shard_count({.cpus = 512, .quota_cpus = 0, .cache_groups = 128}) == 64);
-static_assert(topology::shard_count({.cpus = 512, .quota_cpus = 0, .cache_groups = 128}, 4) == 4);
-static_assert(topology::shard_count({.cpus = 8, .quota_cpus = 0, .cache_groups = 8}, 0) == 1);
+static_assert(machine::shard_count({.cpus = 64, .quota_cpus = 0, .cache_groups = 8}) == 8);
+static_assert(machine::shard_count({.cpus = 64, .quota_cpus = 2, .cache_groups = 8}) == 2);
+static_assert(machine::shard_count({.cpus = 2, .quota_cpus = 16, .cache_groups = 8}) == 2);
+static_assert(machine::shard_count({.cpus = 16, .quota_cpus = 0, .cache_groups = 1}) == 1);
+static_assert(machine::shard_count({.cpus = 16, .quota_cpus = 0, .cache_groups = 0}) == 1);
+static_assert(machine::shard_count({.cpus = 0, .quota_cpus = 0, .cache_groups = 4}) == 4);
+static_assert(machine::shard_count({.cpus = 0, .quota_cpus = 3, .cache_groups = 4}) == 3);
+static_assert(machine::shard_count({}) == 1);
+static_assert(machine::shard_count({.cpus = 512, .quota_cpus = 0, .cache_groups = 128}) == 64);
+static_assert(machine::shard_count({.cpus = 512, .quota_cpus = 0, .cache_groups = 128}, 4) == 4);
+static_assert(machine::shard_count({.cpus = 8, .quota_cpus = 0, .cache_groups = 8}, 0) == 1);
 
 // A directory that stands for "/", removed when the test is over.
 class tree {
@@ -123,7 +124,7 @@ class tree {
     write(dir + "shared_cpu_list", shared);
   }
   [[nodiscard]] cpu_facts read(const cpu_set* allowed = nullptr) const {
-    return topology::read(root_.string(), allowed);
+    return machine::read(root_.string(), allowed);
   }
 };
 
@@ -139,7 +140,7 @@ TEST("topology: cache groups of a machine, and of the CPUs the mask allows") {
   const tree t("groups");
   t.machine(4, 8);
   check_facts(t.read(), {.cpus = 32, .quota_cpus = 0, .cache_groups = 4});
-  MPMC_CHECK_EQ(topology::shard_count(t.read()), 4);
+  MPMC_CHECK_EQ(machine::shard_count(t.read()), 4);
 
   cpu_set two_groups;  // three CPUs in two of the groups
   for (const std::size_t cpu : {1U, 2U, 17U}) two_groups.add(cpu);
@@ -148,7 +149,7 @@ TEST("topology: cache groups of a machine, and of the CPUs the mask allows") {
   one.add(31);
   check_facts(t.read(&one), {.cpus = 1, .quota_cpus = 0, .cache_groups = 1});
   const cpu_set none;
-  MPMC_CHECK_EQ(topology::shard_count(t.read(&none)), 1);
+  MPMC_CHECK_EQ(machine::shard_count(t.read(&none)), 1);
 }
 
 TEST("topology: the last level is the highest data cache, whatever its index") {
@@ -178,9 +179,9 @@ TEST("topology: the cgroup quota is the tightest from the group up to the root")
   nested.write("sys/fs/cgroup/pod/app/cpu.max", "max 100000\n");
   nested.write("sys/fs/cgroup/pod/cpu.max", "250000 100000\n");
   check_facts(nested.read(), {.cpus = 8, .quota_cpus = 3, .cache_groups = 4});
-  MPMC_CHECK_EQ(topology::shard_count(nested.read()), 3);
+  MPMC_CHECK_EQ(machine::shard_count(nested.read()), 3);
   nested.write("sys/fs/cgroup/pod/app/cpu.max", "100000 100000\n");
-  MPMC_CHECK_EQ(topology::shard_count(nested.read()), 1);
+  MPMC_CHECK_EQ(machine::shard_count(nested.read()), 1);
 
   const tree container("container");  // its own group is the root it can see
   container.machine(2, 2);
@@ -200,9 +201,9 @@ TEST("topology: the cgroup quota is the tightest from the group up to the root")
 TEST("topology: missing and malformed files give the fallback") {
   const tree empty("empty");
   check_facts(empty.read(), {});
-  MPMC_CHECK_EQ(topology::shard_count(empty.read()), 1);
-  check_facts(topology::read("/nonexistent/mpmc/root"), {});
-  check_facts(topology::read(std::string(600, 'x')), {});  // a root too long for any path
+  MPMC_CHECK_EQ(machine::shard_count(empty.read()), 1);
+  check_facts(machine::read("/nonexistent/mpmc/root"), {});
+  check_facts(machine::read(std::string(600, 'x')), {});  // a root too long for any path
 
   const std::string binary("\0\xff\x01 0-3\n\0", 9);
   const std::string huge(20000, '1');
@@ -217,7 +218,7 @@ TEST("topology: missing and malformed files give the fallback") {
     const cpu_facts facts = t.read();
     MPMC_CHECK_EQ(facts.cpus, 4);
     MPMC_CHECK_EQ(facts.cache_groups, 0);  // unknown, not a guess
-    MPMC_CHECK_EQ(topology::shard_count(facts), 1);
+    MPMC_CHECK_EQ(machine::shard_count(facts), 1);
 
     t.machine(2, 2);
     t.write("sys/devices/system/cpu/cpu0/cache/index0/level", garbage);
@@ -226,7 +227,7 @@ TEST("topology: missing and malformed files give the fallback") {
     t.machine(2, 2);
     t.write("sys/devices/system/cpu/online", garbage);
     MPMC_CHECK_EQ(t.read().cpus, garbage == "4-7\n" ? 4U : 0U);
-    MPMC_CHECK_EQ(topology::shard_count(t.read()), 1);  // CPUs 4 to 7 have no cache directory
+    MPMC_CHECK_EQ(machine::shard_count(t.read()), 1);  // CPUs 4 to 7 have no cache directory
 
     t.machine(2, 2);
     t.write("proc/self/cgroup", "0::/a\n");
@@ -270,7 +271,7 @@ TEST("topology: a container that hides sysfs, and a machine with one cache group
   bare.write("proc/self/cgroup", "0::/\n");
   bare.write("sys/fs/cgroup/cpu.max", "400000 100000\n");
   check_facts(bare.read(), {.cpus = 8, .quota_cpus = 4, .cache_groups = 0});
-  MPMC_CHECK_EQ(topology::shard_count(bare.read()), 1);  // unknown groups: one ring
+  MPMC_CHECK_EQ(machine::shard_count(bare.read()), 1);  // unknown groups: one ring
 
   const tree no_sys("no-sysfs");  // only the cgroup files are there
   no_sys.write("proc/self/cgroup", "0::/\n");
@@ -279,22 +280,22 @@ TEST("topology: a container that hides sysfs, and a machine with one cache group
   cpu_set allowed;  // the mask still comes from the system call
   for (std::size_t cpu = 0; cpu < 6; ++cpu) allowed.add(cpu);
   check_facts(no_sys.read(&allowed), {.cpus = 6, .quota_cpus = 2, .cache_groups = 0});
-  MPMC_CHECK_EQ(topology::shard_count(no_sys.read(&allowed)), 1);
+  MPMC_CHECK_EQ(machine::shard_count(no_sys.read(&allowed)), 1);
 
   const tree one("one-group");  // one socket, one node, one L3 over every CPU
   one.machine(1, 16);
   check_facts(one.read(), {.cpus = 16, .quota_cpus = 0, .cache_groups = 1});
-  MPMC_CHECK_EQ(topology::shard_count(one.read()), 1);
+  MPMC_CHECK_EQ(machine::shard_count(one.read()), 1);
 }
 
 TEST("topology: this machine gives a count a queue can be built with") {
-  const cpu_facts facts = topology::detect();
+  const cpu_facts facts = machine::detect();
   const std::size_t shards = topology::suggested_shards();
   std::printf("  cpus %zu, quota %zu, cache groups %zu: %zu shard(s)\n", facts.cpus,
               facts.quota_cpus, facts.cache_groups, shards);
   MPMC_CHECK(shards >= 1 && shards <= 64);
   MPMC_CHECK(facts.cpus == 0 || shards <= facts.cpus);
-  MPMC_CHECK_EQ(shards, topology::shard_count(facts));
+  MPMC_CHECK_EQ(shards, machine::shard_count(facts));
   MPMC_CHECK_EQ(topology::suggested_shards(1), 1);
 }
 
@@ -308,7 +309,7 @@ TEST("topology: a thread that may run on one CPU is told one shard") {
     CPU_ZERO(&mask);
     CPU_SET(static_cast<std::size_t>(sched_getcpu()), &mask);
     if (sched_setaffinity(0, sizeof mask, &mask) != 0) return;  // this thread only
-    cpus = topology::detect().cpus;
+    cpus = machine::detect().cpus;
     shards = topology::suggested_shards();
   }).join();
   MPMC_CHECK_EQ(cpus, 1);

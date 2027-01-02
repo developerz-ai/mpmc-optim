@@ -35,3 +35,13 @@ export function verdict(results: readonly Result[], seconds: number, strict: boo
     text: `check: ${ok ? 'ok' : 'FAILED'} in ${seconds.toFixed(0)} s (${parts.join('; ')})`,
   };
 }
+
+/** What a green run leaves open, and first the part that can still turn a pull request red. */
+export function leftOut(left: readonly string[], everyPullRequest: readonly string[]): string {
+  const soon = left.filter((name) => everyPullRequest.includes(name));
+  const later = left.filter((name) => !everyPullRequest.includes(name));
+  return [
+    ...(soon.length ? [`not in this run, but in every pull request: ${soon.join(', ')}`] : []),
+    ...(later.length ? [`not in this run: ${later.join(', ')}`] : []),
+  ].join('\n');
+}

@@ -1,6 +1,6 @@
 // A detached thread still asleep in pop() when main returns: the exit must not wait for it, and
-// must not take the parking state away from under it. Built with MPMC_PARK_PORTABLE; passes by
-// exiting.
+// must not take the parking state away from under it. Built with MPMC_PARK_PORTABLE, whose parking
+// state is part of the queue: nothing at exit destroys it while the queue lives. Passes by exiting.
 #include <mpmc/queue.hpp>
 
 #include <chrono>

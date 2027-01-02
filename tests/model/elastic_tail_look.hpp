@@ -117,7 +117,7 @@ struct elastic_parts<Cfg> {
 
 }  // namespace mc_test
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 // The shipped segment, which says when it is a claim that looks at the tail ref.
 template <element T, class Cfg>
@@ -151,7 +151,7 @@ class segment<T, Cfg> : public segment<T, mc_test::model_config<typename Cfg::wa
   }
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail
 
 namespace mc_test {
 

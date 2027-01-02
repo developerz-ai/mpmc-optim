@@ -5,9 +5,10 @@
 #include <chrono>
 #include <cstdint>
 
+#include "abi.hpp"
 #include "park.hpp"
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 // How long spin_then_park spins before it sleeps. Hypothesis: about one sleep plus wake, the cost
 // spinning can save (Karlin et al., SOSP 1991). Not tuned per machine.
@@ -32,4 +33,4 @@ class spin_budget {
   std::uint32_t burst_ = 1;
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

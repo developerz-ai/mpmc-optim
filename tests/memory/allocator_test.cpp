@@ -71,7 +71,7 @@ static_assert(
 static_assert(std::is_same_v<mpmc::policy::lazy_memory::type, mapped_allocator<std::byte>>);
 static_assert(
     std::is_same_v<mpmc::policy::prefaulted_memory::type, mapped_allocator<std::byte, prefaulted>>);
-static_assert(mpmc::detail::in_category<mpmc::policy::huge_pages, mpmc::policy::allocator_tag>);
+static_assert(mpmc::detail::in_category<mpmc::policy::huge_pages, mpmc::detail::allocator_tag>);
 
 TEST("allocator: meets what a standard container asks of it") {
   std::vector<std::uint32_t, mapped_allocator<std::uint32_t>> v;

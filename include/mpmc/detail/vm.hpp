@@ -8,15 +8,17 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <new>
+#include <string_view>
 
+#include "abi.hpp"
+#include "machine.hpp"
 #include "raise.hpp"
 #include "vm_region.hpp"
 #include "vm_windows.hpp"
 
-// MPMC_VM_PORTABLE selects the heap fallback on any platform. Set it for every translation unit or
-// for none.
+// MPMC_VM_PORTABLE selects the heap fallback on any platform. Units built with it and without it can
+// live in one program, and cannot hand each other a queue: abi.hpp.
 #if !defined(MPMC_VM_PORTABLE) && !defined(_WIN32) && __has_include(<sys/mman.h>)
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -30,7 +32,7 @@
 #include <cstring>
 #endif
 
-namespace mpmc::inline v2 {
+namespace mpmc::inline MPMC_ABI_TAG {
 namespace detail {
 
 namespace vm {
@@ -118,10 +120,16 @@ inline constexpr bool has_hugetlb = false;
 #if defined(__linux__)
   const int fd = ::open("/sys/kernel/mm/transparent_hugepage/hpage_pmd_size", O_RDONLY | O_CLOEXEC);
   if (fd < 0) return 0;
-  char text[32] = {};
-  const auto length = ::read(fd, text, sizeof(text) - 1);
+  char text[32];
+  const auto length = ::read(fd, text, sizeof text);
   (void)::close(fd);
-  return length > 0 ? static_cast<std::size_t>(std::strtoull(text, nullptr, 10)) : 0;
+  if (length <= 0) return 0;
+  // Not strtoull: in C++23 that is a function of glibc 2.38, and the C library (src/) would not load on
+  // an older one.
+  namespace parse = machine::parse;
+  std::uint64_t size = 0;  // stays 0 when the text is not a number
+  (void)parse::number(parse::trimmed({text, static_cast<std::size_t>(length)}), size);
+  return static_cast<std::size_t>(size);
 #else
   return 0;
 #endif
@@ -288,4 +296,4 @@ class mapping {
 };
 
 }  // namespace memory
-}  // namespace mpmc::inline v2
+}  // namespace mpmc::inline MPMC_ABI_TAG

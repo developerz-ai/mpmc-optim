@@ -10,7 +10,9 @@
 
 #include <atomic>
 
-namespace mpmc::inline v2::detail {
+#include "abi.hpp"
+
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 template <bool CanBlock>
 struct ring_orders {
@@ -140,4 +142,4 @@ struct scq_orders {
   static constexpr std::memory_order quiescent = std::memory_order_relaxed;
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

@@ -86,8 +86,8 @@ TEST("elastic: order and conservation across many growths, segments of 1 to 8") 
          {std::size_t{1}, std::size_t{2}, std::size_t{5}, mpmc::unlimited_segments}) {
       mpmc::elastic_queue<tracked, policy::no_wait> q(capacity, limit);
       drift(q, 400);
-      MPMC_CHECK(q.segments() <= q.max_segments());
-      if (limit == 1) MPMC_CHECK_EQ(q.segments(), 1);
+      MPMC_CHECK(q.segment_count() <= q.max_segments());
+      if (limit == 1) MPMC_CHECK_EQ(q.segment_count(), 1);
     }
   }
 }
@@ -111,9 +111,9 @@ TEST("elastic: it takes the limit and no more, and a segment that empties makes 
   MPMC_CHECK_EQ(q.segment_capacity(), 4);
   MPMC_CHECK_EQ(q.max_segments(), 3);
   MPMC_CHECK_EQ(q.capacity(), 12);
-  MPMC_CHECK_EQ(q.segments(), 1);
+  MPMC_CHECK_EQ(q.segment_count(), 1);
   for (int i = 0; i < 12; ++i) MPMC_CHECK_EQ(q.try_push(i), status::ok);
-  MPMC_CHECK_EQ(q.segments(), 3);
+  MPMC_CHECK_EQ(q.segment_count(), 3);
   MPMC_CHECK_EQ(q.size_approx(), 12);
   int kept = 99;
   MPMC_CHECK_EQ(q.try_push(kept), status::full);
@@ -127,7 +127,7 @@ TEST("elastic: it takes the limit and no more, and a segment that empties makes 
   MPMC_CHECK_EQ(q.try_push(kept), status::full);
   for (int i = 5; i < 16; ++i) MPMC_CHECK_EQ(q.try_pop(), i);
   MPMC_CHECK_EQ(q.try_pop(), empty);
-  MPMC_CHECK_EQ(q.segments(), 3);
+  MPMC_CHECK_EQ(q.segment_count(), 3);
   MPMC_CHECK_EQ(q.size_approx(), 0);
 }
 
@@ -149,7 +149,7 @@ TEST("elastic: close is exact across segments") {
   MPMC_CHECK_EQ(q.try_push(7), status::closed);
   MPMC_CHECK_EQ(q.push(7), status::closed);
   int batch[] = {7, 8};
-  MPMC_CHECK_EQ(q.try_push_bulk(batch), 0);
+  MPMC_CHECK_EQ(q.try_push_bulk(batch).count, 0);
   for (int i = 0; i < 7; ++i) MPMC_CHECK_EQ(q.pop(), i);
   MPMC_CHECK_EQ(q.try_pop(), closed);
   MPMC_CHECK_EQ(q.pop(), closed);
@@ -184,21 +184,25 @@ TEST("elastic: a bulk call is one claim and ends with its segment; the next one 
   for (int i = 0; i < 14; ++i) items.emplace_back(i);
   std::size_t in = 0;
   for (const std::size_t expected : {4U, 4U, 4U, 0U}) {
-    const std::size_t n = q.try_push_bulk(std::span(items).subspan(in));
+    const std::size_t n =
+        q.try_push_bulk(std::make_move_iterator(items.begin() + static_cast<std::ptrdiff_t>(in)),
+                        items.size() - in)
+            .count;
     MPMC_CHECK_EQ(n, expected);
     in += n;
   }
   MPMC_CHECK_EQ(items[11].is_moved_out(), true);
   MPMC_CHECK_EQ(items[12].value(), 12);  // what did not fit is untouched
   std::vector<tracked> out;
-  MPMC_CHECK_EQ(q.try_pop_bulk(std::back_inserter(out), 3), 3);
-  MPMC_CHECK_EQ(q.try_pop_bulk(std::back_inserter(out), 3), 1);  // the rest of the first segment
+  MPMC_CHECK_EQ(q.try_pop_bulk(std::back_inserter(out), 3).count, 3);
+  MPMC_CHECK_EQ(q.try_pop_bulk(std::back_inserter(out), 3).count,
+                1);  // the rest of the first segment
   int expect = 0;
   for (const tracked& t : out) MPMC_CHECK_EQ(t.value(), expect++);
   const auto in_order = [&](tracked&& t) noexcept { MPMC_CHECK_EQ(t.value(), expect++); };
-  MPMC_CHECK_EQ(q.try_consume_bulk(in_order, 100), 4);
-  MPMC_CHECK_EQ(q.try_consume_bulk(in_order, 100), 4);
-  MPMC_CHECK_EQ(q.try_consume_bulk(in_order, 100), 0);
+  MPMC_CHECK_EQ(q.try_consume_bulk(in_order, 100).count, 4);
+  MPMC_CHECK_EQ(q.try_consume_bulk(in_order, 100).count, 4);
+  MPMC_CHECK_EQ(q.try_consume_bulk(in_order, 100).count, 0);
   MPMC_CHECK_EQ(q.try_consume(in_order), status::empty);
 }
 
@@ -253,7 +257,7 @@ TEST("elastic: an allocator that refuses makes push report full, and nothing is 
 
     book.fail = false;
     MPMC_CHECK_EQ(q.try_push(3), status::ok);
-    MPMC_CHECK_EQ(q.segments(), 2);
+    MPMC_CHECK_EQ(q.segment_count(), 2);
     for (int i = 1; i < 4; ++i) MPMC_CHECK_EQ(q.try_pop(), i);
     MPMC_CHECK_EQ(q.try_pop(), empty);
   }
@@ -302,7 +306,7 @@ TEST("elastic: a misaligned block from the allocator is a refusal") {
   MPMC_CHECK_EQ(q.try_push(0), status::ok);
   how.by = 1;
   MPMC_CHECK_EQ(q.try_push(1), status::full);
-  MPMC_CHECK_EQ(q.segments(), 1);
+  MPMC_CHECK_EQ(q.segment_count(), 1);
   bool thrown = false;
   try {
     const queue other(1, 4, skewed_allocator<std::byte>(how));
@@ -320,7 +324,7 @@ TEST("elastic: after reserve_segments growth does not allocate") {
   {
     mpmc::elastic_queue<int, ledger_policy> q(2, 4, ledger_allocator<std::byte>(book));
     MPMC_CHECK_EQ(q.reserve_segments(100), 4);
-    MPMC_CHECK_EQ(q.segments(), 4);
+    MPMC_CHECK_EQ(q.segment_count(), 4);
     const std::size_t reserved = book.allocations;
     book.fail = true;
     for (int lap = 0; lap < 5; ++lap) {
@@ -337,10 +341,10 @@ TEST("elastic: more segments than the directory holds inline") {
   const leak_check leaks;
   mpmc::elastic_queue<tracked> q(1, mpmc::unlimited_segments);
   for (int i = 0; i < 300; ++i) MPMC_CHECK_EQ(q.try_emplace(i), status::ok);
-  MPMC_CHECK_EQ(q.segments(), 300);
+  MPMC_CHECK_EQ(q.segment_count(), 300);
   for (int i = 0; i < 150; ++i) MPMC_CHECK_EQ(q.try_pop(), i);
   for (int i = 300; i < 400; ++i) MPMC_CHECK_EQ(q.try_emplace(i), status::ok);
-  MPMC_CHECK_EQ(q.segments(), 300);  // reused, not allocated
+  MPMC_CHECK_EQ(q.segment_count(), 300);  // reused, not allocated
   for (int i = 150; i < 400; ++i) MPMC_CHECK_EQ(q.try_pop(), i);
   MPMC_CHECK_EQ(q.try_pop(), empty);
 }

@@ -26,7 +26,7 @@ const auto closed = std::unexpected(status::closed);
 template <class... Ps>
 void push_elsewhere_wakes_a_pop() {
   constexpr std::size_t shards = 4;
-  mpmc::sharded_queue<int, Ps...> q(shards, 2);
+  mpmc::sharded_queue<int, Ps...> q(2, shards);
   for (int round = 0; round < rounds; ++round) {
     const auto to = static_cast<std::size_t>(round) % shards;
     std::jthread producer([&q, to, round] {
@@ -42,7 +42,7 @@ void push_elsewhere_wakes_a_pop() {
 template <class... Ps>
 void pop_wakes_the_producer_of_that_shard() {
   constexpr std::size_t shards = 3;
-  mpmc::sharded_queue<int, Ps...> q(shards, 1);
+  mpmc::sharded_queue<int, Ps...> q(1, shards);
   for (std::size_t s = 0; s < shards; ++s) MPMC_CHECK_EQ(q.producer(s).try_push(-1), status::ok);
   for (int round = 0; round < rounds; ++round) {
     std::vector<std::jthread> producers;
@@ -63,7 +63,7 @@ void pop_wakes_the_producer_of_that_shard() {
 template <class... Ps>
 void close_wakes_every_sleeper() {
   constexpr std::size_t shards = 3;
-  mpmc::sharded_queue<int, Ps...> q(shards, 1);
+  mpmc::sharded_queue<int, Ps...> q(1, shards);
   for (std::size_t s = 1; s < shards; ++s) MPMC_CHECK_EQ(q.producer(s).try_push(7), status::ok);
   {
     std::vector<std::jthread> sleepers;
@@ -80,7 +80,7 @@ void close_wakes_every_sleeper() {
   for (std::size_t s = 1; s < shards; ++s) MPMC_CHECK_EQ(in.pop(), 7);  // what was in comes out
   MPMC_CHECK_EQ(in.pop(), closed);
 
-  mpmc::sharded_queue<int, Ps...> idle(shards, 1);
+  mpmc::sharded_queue<int, Ps...> idle(1, shards);
   std::vector<std::jthread> consumers;
   for (std::size_t s = 0; s < 2 * shards; ++s) {
     consumers.emplace_back([&idle] {
@@ -114,7 +114,7 @@ TEST("sharded: close wakes producers and consumers on every shard") {
 }
 
 TEST("sharded: timed calls give up, and a handle counts its sleeps") {
-  mpmc::sharded_queue<int, policy::park, policy::counters> q(2, 1);
+  mpmc::sharded_queue<int, policy::park, policy::counters> q(1, 2);
   auto out = q.producer(1);
   auto in = q.consumer(0);
   MPMC_CHECK_EQ(in.try_pop_for(20ms), empty);

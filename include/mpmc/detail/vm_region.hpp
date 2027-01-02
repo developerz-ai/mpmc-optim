@@ -7,7 +7,9 @@
 #include <cstdint>
 #include <limits>
 
-namespace mpmc::inline v2 {
+#include "abi.hpp"
+
+namespace mpmc::inline MPMC_ABI_TAG {
 namespace memory {
 
 enum class page_kind : std::uint8_t {
@@ -85,4 +87,4 @@ inline void touch(std::byte* base, std::size_t size, std::size_t step) noexcept 
 
 }  // namespace vm
 }  // namespace detail
-}  // namespace mpmc::inline v2
+}  // namespace mpmc::inline MPMC_ABI_TAG

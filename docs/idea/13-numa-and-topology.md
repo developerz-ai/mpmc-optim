@@ -203,7 +203,7 @@ Contract change, documented in the header: no global FIFO, per-producer FIFO bec
 
 ## Shard count from the machine
 
-[`topology.hpp`](../../include/mpmc/topology.hpp): `suggested_shards()` is `shard_count(detect())`. Opt-in, standalone, no exception, no allocation of its own (`fopen` allocates inside libc).
+[`topology.hpp`](../../include/mpmc/topology.hpp): `suggested_shards()` is the one public call. The reading and parsing are in [`detail/machine.hpp`](../../include/mpmc/detail/machine.hpp). Opt-in, standalone, no exception, no allocation of its own (`fopen` allocates inside libc).
 
 | Fact | Linux source | Missing or malformed | Elsewhere |
 |---|---|---|---|
@@ -214,7 +214,7 @@ Contract change, documented in the header: no global FIFO, per-producer FIFO bec
 Rule: `shards = min(LLC groups, CPUs allowed, ceil(quota / period), 64)`, at least 1; unknown groups count as one. So a machine with one LLC group, and any system but Linux, gets 1: one ring. Status: hypothesis. The cap of 64 is a guess at where an idle consumer's scan stops being cheap.
 
 - Not read: cgroup v1 (`cpu.cfs_quota_us`), NUMA nodes, hybrid core types. A v1-only system reports no quota.
-- Testable without the machine: `topology::parse::*` take text, `topology::read(root)` takes a directory that stands for `/`. [`tests/unit/topology_test.cpp`](../../tests/unit/topology_test.cpp) builds such trees, garbage included.
+- Testable without the machine: `detail::machine::parse::*` take text, `detail::machine::read(root, ...)` takes a directory that stands for `/`. [`tests/unit/topology_test.cpp`](../../tests/unit/topology_test.cpp) builds such trees, garbage included.
 - Goes wrong: the count is taken once. A cpuset or quota changed later, or a thread that moves to another LLC group, is not seen: handles keep their shard.
 
 ## Stealing between shards

@@ -57,7 +57,7 @@ auto refused_batch_then_pop() {
     p.thread([&] { static_cast<void>(q.close()); });
     p.thread([&] {
       item one(0, 0);
-      if (q.try_push_bulk(std::span(&one, 1)) != 0) return;
+      if (q.try_push_bulk(std::make_move_iterator(&one), 1)) return;
       const auto popped = q.try_pop();
       mc::require(!popped && popped.error() == status::closed, "empty after the close was seen");
     });

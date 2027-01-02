@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <utility>
 
 #include <mpmc/mpmc.h>
@@ -32,10 +33,11 @@ namespace mpmc_c {
 struct operations {
   mpmc_status (*try_push)(mpmc_queue*, const std::byte*) noexcept;
   mpmc_status (*wait_to_push)(mpmc_queue*, const std::byte*, std::chrono::nanoseconds) noexcept;
-  std::size_t (*try_push_n)(mpmc_queue*, const std::byte*, std::size_t) noexcept;
+  // How many, at least 1, or a negated status. `count` is at least 1.
+  std::int64_t (*try_push_n)(mpmc_queue*, const std::byte*, std::size_t) noexcept;
   mpmc_status (*try_pop)(mpmc_queue*, std::byte*) noexcept;
   mpmc_status (*wait_to_pop)(mpmc_queue*, std::byte*, std::chrono::nanoseconds) noexcept;
-  std::size_t (*try_pop_n)(mpmc_queue*, std::byte*, std::size_t) noexcept;
+  std::int64_t (*try_pop_n)(mpmc_queue*, std::byte*, std::size_t) noexcept;
   void (*destroy)(mpmc_queue*) noexcept;
 };
 

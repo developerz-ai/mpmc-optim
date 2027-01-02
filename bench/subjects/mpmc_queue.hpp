@@ -19,6 +19,16 @@ namespace {
 
 using harness_memory = mpmc::policy::allocator<ring_allocator<std::byte>>;
 
+// Up to v0.2.0 a bulk call returned the count itself.
+template <class Result>
+[[nodiscard]] constexpr std::size_t count_of(const Result& r) noexcept {
+  if constexpr (requires { r.count; }) {
+    return r.count;
+  } else {
+    return r;
+  }
+}
+
 template <class T, class Queue>
 class mpmc_adapter {
   using producer_handle = decltype(std::declval<Queue&>().producer());
@@ -32,7 +42,9 @@ class mpmc_adapter {
   struct producer_port {
     producer_handle handle;
     bool try_push(const T& item) noexcept { return handle.try_push(item) == mpmc::status::ok; }
-    std::size_t try_push_n(std::span<T> items) noexcept { return handle.try_push_bulk(items); }
+    std::size_t try_push_n(std::span<T> items) noexcept {
+      return count_of(handle.try_push_bulk(items));
+    }
     void push(const T& item) noexcept
       requires requires(producer_handle& h) { h.push(item); }
     {
@@ -45,7 +57,7 @@ class mpmc_adapter {
       return handle.try_consume([&item](T&& v) noexcept { item = v; }) == mpmc::status::ok;
     }
     std::size_t try_pop_n(std::span<T> items) noexcept {
-      return handle.try_pop_bulk(items.data(), items.size());
+      return count_of(handle.try_pop_bulk(items.data(), items.size()));
     }
     void pop(T& item) noexcept
       requires requires(consumer_handle& h) { h.pop(); }

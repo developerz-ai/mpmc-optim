@@ -8,7 +8,7 @@ project(
   HOMEPAGE_URL "https://github.com/developerz-ai/mpmc-optim"
   LANGUAGES CXX)
 
-option(MPMC_BUILD_C_API "Build the C libraries mpmc::c and mpmc::c_shared" ${PROJECT_IS_TOP_LEVEL})
+option(MPMC_BUILD_C_API "Build the C libraries mpmc::c_static and mpmc::c_shared" ${PROJECT_IS_TOP_LEVEL})
 option(MPMC_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
 option(MPMC_BUILD_BENCHMARKS "Build the benchmarks. Fetches the queues they compare with" OFF)
 option(MPMC_BUILD_EXAMPLES "Build the examples" ${PROJECT_IS_TOP_LEVEL})

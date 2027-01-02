@@ -67,12 +67,12 @@ test('an extra target that does not exist is refused', () => {
 test('reads names and labels from ctest', () => {
   const json = JSON.stringify({
     tests: [
-      { name: 'a', properties: [{ name: 'LABELS', value: ['unit'] }] },
+      { name: 'a', command: ['/b/a', 'x'], properties: [{ name: 'LABELS', value: ['unit'] }] },
       { name: 'b', properties: [{ name: 'TIMEOUT', value: 60 }] },
     ],
   });
   expect(parseTestList(json)).toEqual([
-    { name: 'a', labels: ['unit'] },
+    { name: 'a', labels: ['unit'], program: '/b/a' },
     { name: 'b', labels: [] },
   ]);
 });

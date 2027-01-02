@@ -6,7 +6,7 @@ argument-hint: patch | minor | major
 Bump: $ARGUMENTS
 
 1. `bun scripts/release.ts <bump> --dry-run` lists the assets and says whether `main` is ready. Refused: fix the cause, never bypass a check.
-2. Read `git log <last tag>..HEAD`. Wrong bump for the changes (breaking = major, or minor while 0.x; feature = minor; else patch): say so and stop.
+2. Read `git log <last tag>..HEAD`. Wrong bump for the changes (breaking by `docs/stability.md` = major; feature = minor; else patch): say so and stop. `MPMC_ABI_RELEASE` in `include/mpmc/detail/abi.hpp` has to name the new tag; the script refuses otherwise, and the fix is a pull request.
 3. Same command without `--dry-run`. It pushes the tag.
 4. `gh run list --workflow release.yml --limit 1`, then `gh run watch <id> --exit-status` in the background.
    - Red before `publish`: nothing is public.

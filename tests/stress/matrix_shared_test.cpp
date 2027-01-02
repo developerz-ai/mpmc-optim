@@ -16,8 +16,8 @@ TEST("contiguous, park, owning elements") {
 TEST("padded, no_wait") {
   stress_matrix<chaotic<wide, policy::padded, policy::no_wait>>("padded no_wait");
 }
-TEST("compact, spin, one-word elements") {
-  stress_matrix<chaotic<word, policy::compact, policy::spin>>("compact spin word");
+TEST("interleaved, spin, one-word elements") {
+  stress_matrix<chaotic<word, policy::interleaved, policy::spin>>("interleaved spin word");
 }
 TEST("checked, counters, park") {
   stress_matrix<chaotic<wide, policy::checked, policy::counters, policy::park>>("checked counters");
@@ -29,7 +29,7 @@ TEST("static capacity 1 and 8") {
 }
 TEST("tickets across the wrap") {
   stress_matrix<ring_near_wrap<wide>>("ring near wrap");
-  stress_matrix<ring_near_wrap<word, policy::compact>>("compact ring near wrap");
+  stress_matrix<ring_near_wrap<word, policy::interleaved>>("interleaved ring near wrap");
   stress_matrix<ring_near_wrap<tracked, policy::padded>>("padded ring near wrap", {}, chaos::wild);
 }
 

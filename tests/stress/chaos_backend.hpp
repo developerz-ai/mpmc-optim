@@ -240,21 +240,30 @@ struct backend {
     const auto real = mpmc::detail::native_backend::now();
     return current == nullptr ? real : current->clock(real);
   }
+#if defined( \
+    MPMC_PARK_PORTABLE)  // native_backend keeps its sleepers with the word: so does this one
+  using parking = mpmc::detail::native_backend::parking;
+#endif
+  // `sleepers`: the parking of the word, where native_backend has one.
+  template <class... Parking>
   static bool park(atomic<std::uint32_t>& word, std::uint32_t expected,
-                   const mpmc::detail::park_deadline* deadline) noexcept {
+                   const mpmc::detail::park_deadline* deadline, Parking&... sleepers) noexcept {
     step(site::atomic);
-    if (current == nullptr) {
-      return mpmc::detail::native_backend::park(word.native(), expected, deadline);
-    }
+    const auto sleep = [&] {
+      return mpmc::detail::native_backend::park(word.native(), expected, deadline, sleepers...);
+    };
+    if (current == nullptr) return sleep();
     if (current->wake_spuriously()) return true;  // allowed at any time, deadline or not
     current->parked(true);
-    const bool in_time = mpmc::detail::native_backend::park(word.native(), expected, deadline);
+    const bool in_time = sleep();
     current->parked(false);
     return in_time;
   }
-  static void unpark(atomic<std::uint32_t>& word, std::uint32_t count) noexcept {
+  template <class... Parking>
+  static void unpark(atomic<std::uint32_t>& word, std::uint32_t count,
+                     Parking&... sleepers) noexcept {
     step(site::atomic);
-    mpmc::detail::native_backend::unpark(word.native(), count);
+    mpmc::detail::native_backend::unpark(word.native(), count, sleepers...);
   }
 };
 

@@ -9,7 +9,7 @@ import { type Results, writeResults } from './output';
 import { CELL, contender, latencies, MACHINE, runs } from './testing';
 
 const OURS = contender('mpmc', { source: 'include/mpmc' });
-const COMPACT = contender('mpmc-compact', { source: 'include/mpmc' });
+const COMPACT = contender('mpmc-interleaved', { source: 'include/mpmc' });
 const RIVAL = contender('rival');
 const PAIR = { ...CELL, producers: 2, consumers: 2 };
 const FAST = [20, 21, 22, 23, 24];

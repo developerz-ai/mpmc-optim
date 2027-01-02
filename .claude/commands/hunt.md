@@ -15,7 +15,7 @@ Suspect: $ARGUMENTS
 | Use after free, double destroy, leak | `bun scripts/test.ts asan-ubsan stress` |
 | Rare schedule, or a seed that failed | `MPMC_SEED=<n> bun scripts/test.ts release stress` |
 | Sequential logic, wrap, bulk counts | `bun scripts/test.ts asan-ubsan fuzz` |
-| Allocation on the hot path | the counting `operator new` in `tests/unit/allocator_test.cpp` |
+| Allocation on the hot path | the counting `operator new` in `tests/unit/allocator_test.cpp`; `bun scripts/test.ts rtsan mpmc_unit_nonblocking` for any system call |
 
 A failure is reduced to the fewest threads and slots, kept as a regression test that fails first, then fixed at its cause: `lockfree-engineer` for the protocol, `memory-engineer` for lifetime.
 

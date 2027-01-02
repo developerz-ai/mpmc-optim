@@ -6,8 +6,11 @@ import { versionHeader } from '../version-header';
 import { C_SOURCE, SINGLE_HEADER } from './assets';
 
 const C_HEADER = 'mpmc.h';
-/** Generated, so the umbrella header cannot include it. One file has to say what it is. */
-const VERSION_HEADER = 'mpmc/version.hpp';
+/**
+ * Each file starts with the version, which turns off the include of `mpmc/version.hpp` in detail/abi.hpp.
+ * Not by that path: include/ has no such file, and a program that has one installed must not get it.
+ */
+const VERSION_HEADER = 'cmake/version.hpp.in';
 
 const reader =
   (root: string, version: string): Read =>
@@ -35,6 +38,7 @@ export function cLibrary(version: string, root = REPO_ROOT): Files {
   const options = {
     version,
     licence: licence(root),
+    first: [VERSION_HEADER],
     keep: { [`mpmc/${C_HEADER}`]: C_HEADER },
   };
   const header = readFileSync(join(root, 'include', 'mpmc', C_HEADER), 'utf8');

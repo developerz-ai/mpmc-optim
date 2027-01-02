@@ -46,7 +46,7 @@ void follows_the_rules() {
 }  // namespace
 
 TEST("dynamic capacity rounds up; zero and absurd sizes throw") {
-  follows_the_rules<policy::compact>();
+  follows_the_rules<policy::interleaved>();
   follows_the_rules<policy::contiguous>();
   follows_the_rules<policy::padded>();
   follows_the_rules<policy::single_producer>();

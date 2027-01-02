@@ -52,7 +52,7 @@ TEST("the default queue") {
   linearizable<chaotic<wide>>("five threads", {.threads = 5, .operations = 5});
 }
 TEST("a queue that remaps its slots") {
-  linearizable<chaotic<word, policy::compact>>("compact, spin_then_park", {.capacity = 16});
+  linearizable<chaotic<word, policy::interleaved>>("interleaved, spin_then_park", {.capacity = 16});
 }
 TEST("a queue that only parks") {
   for (const std::size_t capacity : {1U, 2U}) {

@@ -1,4 +1,4 @@
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { REPO_ROOT } from '../paths';
 import { type Captured, capture } from '../run';
@@ -10,6 +10,8 @@ export type Tree = {
   readonly compiler?: string;
   readonly cache?: Readonly<Record<string, string>>;
 };
+
+export const COMMANDS = 'compile_commands.json';
 
 /** Agents that share a checkout set MPMC_BUILD_ROOT, so nobody builds in another's directory. */
 export const buildRoot = () => resolve(REPO_ROOT, process.env.MPMC_BUILD_ROOT || 'build');
@@ -24,6 +26,7 @@ export const treeDir = ({ preset, compiler }: Tree) =>
  */
 export async function configure(tree: Tree): Promise<Captured> {
   const dir = treeDir(tree);
+  if (tree.preset === 'dev') linkForClangd(dir);
   const ninja = join(dir, 'build.ninja');
   const presets = join(REPO_ROOT, 'CMakePresets.json');
   if (existsSync(ninja) && statSync(ninja).mtimeMs > statSync(presets).mtimeMs) {
@@ -42,6 +45,14 @@ export async function configure(tree: Tree): Promise<Captured> {
     ],
     { cwd: REPO_ROOT },
   );
+}
+
+/** clangd looks in build/ and no deeper. Without this it knows no include path and no C++23. */
+function linkForClangd(dir: string): void {
+  const link = join(buildRoot(), COMMANDS);
+  mkdirSync(buildRoot(), { recursive: true });
+  rmSync(link, { force: true });
+  symlinkSync(join(basename(dir), COMMANDS), link);
 }
 
 export const build = (

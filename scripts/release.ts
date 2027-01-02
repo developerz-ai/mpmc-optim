@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
-/** Cut a release: check main is clean, synced and green, then push the next vX.Y.Z tag. Takes patch, minor or major. --dry-run lists the assets instead. */
+/** Cut a release: check main is clean, synced and green and that the headers name this release, then push the next vX.Y.Z tag. Takes patch, minor or major. --dry-run lists the assets instead. */
 import { parseFlags } from './lib/args';
 import { REPO_ROOT } from './lib/paths';
 import { CHECKSUMS, releaseAssets } from './lib/release/assets';
 import { runScript } from './lib/report';
 import { run } from './lib/run';
 import { ScriptError } from './lib/script-error';
-import { nextTag, parseBump } from './lib/version';
+import { nextTag, parseBump, requireAbiRelease } from './lib/version';
 
 const USAGE = 'bun scripts/release.ts patch --dry-run';
 const exec = (...command: string[]) => run(command, { cwd: REPO_ROOT }).trim();
@@ -48,9 +48,14 @@ await runScript((argv) => {
   const { values, positionals } = parseFlags(argv, { 'dry-run': { type: 'boolean' } }, USAGE);
   const bump = parseBump(positionals[0]);
   const next = () => nextTag(exec('git', 'tag', '--list').split('\n'), bump);
-  if (values['dry-run']) describe(next());
+  if (values['dry-run']) {
+    describe(next());
+    requireAbiRelease(next(), REPO_ROOT);
+  }
   const head = requireReady();
+  // Again: requireReady fetched the tags, so this may be another one.
   const tag = next();
+  requireAbiRelease(tag, REPO_ROOT);
   if (values['dry-run']) {
     console.log(`ready: would tag ${head.slice(0, 9)} as ${tag}`);
     return 0;

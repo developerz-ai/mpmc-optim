@@ -27,6 +27,7 @@ c_api_test(c_api_options_test SOURCE options_test.c LABEL unit)
 c_api_test(c_api_queue_test SOURCE queue_test.c LABEL unit)
 c_api_test(c_api_kinds_test SOURCE kinds_test.c LABEL unit)
 c_api_test(c_api_ends_test SOURCE ends_test.c LABEL unit)
+c_api_test(c_api_wait_n_test SOURCE wait_n_test.c LABEL unit)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
   # Counts pages and takes the address space away. A sanitizer needs both for itself, and so does
   # Valgrind, which runs the unit label.
@@ -34,6 +35,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitiz
 endif()
 if(CMAKE_USE_PTHREADS_INIT)
   c_api_test(c_api_threads_test SOURCE threads_test.c LABEL stress PROCESSORS 4)
+  c_api_test(c_api_wait_n_threads_test SOURCE wait_n_threads_test.c LABEL stress PROCESSORS 4)
   if(NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize=thread") # it holds a signal back until the next call
     c_api_test(c_api_progress_test SOURCE progress_test.c LABEL stress PROCESSORS 2)
   endif()
@@ -105,8 +107,8 @@ c_api_host_test(c_api_python PROGRAM "${MPMC_PYTHON}"
 if(UNIX)
   c_api_host_test(c_api_symbols PROGRAM "${CMAKE_COMMAND}"
                   ARGS -D "HEADER=${PROJECT_SOURCE_DIR}/include/mpmc/mpmc.h"
+                       -D "MAP=${PROJECT_SOURCE_DIR}/src/exports.map"
                        -D "STATIC=$<TARGET_FILE:mpmc_c>" -D "SHARED=$<TARGET_FILE:mpmc_c_shared>"
-                       -D "SONAME=$<TARGET_SONAME_FILE_NAME:mpmc_c_shared>"
                        -D "NM=${CMAKE_NM}" -D "READELF=$<$<NOT:$<PLATFORM_ID:Darwin>>:${CMAKE_READELF}>"
                        -P "${CMAKE_CURRENT_SOURCE_DIR}/symbols.cmake")
 endif()

@@ -1,6 +1,9 @@
 # Security
 
-Fixes land on the latest release only. While the version is 0.x there are no backports.
+| Version | Security fixes |
+|---|---|
+| 1.x | Yes, on the latest 1.x release. Updating within 1.x keeps your source ([stability](docs/stability.md)) |
+| 0.x | No. [Move to 1.0](docs/migration.md) |
 
 Report privately through [GitHub security advisories](https://github.com/developerz-ai/mpmc-optim/security/advisories/new) when a bug in `include/` or `src/` can corrupt memory, expose another element's data or hang a caller that follows the documented contract. Include:
 

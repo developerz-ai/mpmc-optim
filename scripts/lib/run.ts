@@ -100,3 +100,16 @@ export async function capture(
   const how = child.signalCode ? `killed by ${child.signalCode}` : `exit ${code}`;
   return { ok: code === 0 && !child.signalCode, how, output: out + err };
 }
+
+/** Runs a command that speaks to the user itself: its output is not read. Returns the exit code. */
+export async function passThrough(
+  command: readonly string[],
+  { cwd, env }: Pick<RunOptions, 'cwd' | 'env'>,
+): Promise<number> {
+  try {
+    const stdio = ['ignore', 'inherit', 'inherit'] as const;
+    return await Bun.spawn([...command], { cwd, stdio: [...stdio], env: environment(env) }).exited;
+  } catch (error) {
+    throw spawnFailed(command, error);
+  }
+}

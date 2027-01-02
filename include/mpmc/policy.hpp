@@ -8,13 +8,15 @@
 #include <memory>
 #include <type_traits>
 
+#include "detail/abi.hpp"
 #include "detail/adaptive_allocator.hpp"
 #include "detail/backend.hpp"
 #include "detail/orders.hpp"
 
-namespace mpmc::inline v2 {
+namespace mpmc::inline MPMC_ABI_TAG {
 
-namespace policy {
+// What a policy decides. Not public: a type of your own is no policy.
+namespace detail {
 
 struct wait_tag {};
 struct layout_tag {};
@@ -26,82 +28,89 @@ struct stats_tag {};
 struct allocator_tag {};
 struct progress_tag {};
 
+}  // namespace detail
+
+namespace policy {
+
 // Waiting. Every policy but no_wait adds push, pop and their timed forms.
 struct no_wait {
-  using category = wait_tag;
+  using category = detail::wait_tag;
 };
 struct spin {
-  using category = wait_tag;
+  using category = detail::wait_tag;
 };  // never sleeps: one core per waiter
 struct spin_then_park {
-  using category = wait_tag;
+  using category = detail::wait_tag;
 };  // default
 struct park {
-  using category = wait_tag;
+  using category = detail::wait_tag;
 };  // sleeps at once: threads outnumber cores
 
 // Slot placement: docs/idea/09-cache-friendly-allocation.md. With elements of 25 bytes and more,
-// contiguous and compact are the same code, except in the lock-free core.
+// contiguous and interleaved are the same code, except in the lock-free core.
 struct contiguous {
-  using category = layout_tag;
+  using category = detail::layout_tag;
 };  // dense, ticket order. Default
-struct compact {
-  using category = layout_tag;
+struct interleaved {
+  using category = detail::layout_tag;
 };  // dense, consecutive elements on different lines. Default of the lock-free core
 struct padded {
-  using category = layout_tag;
+  using category = detail::layout_tag;
 };  // one slot per destructive_size
 
 struct dynamic_capacity {
-  using category = capacity_tag;
+  using category = detail::capacity_tag;
 };
 template <std::size_t N>
   requires(std::has_single_bit(N))
 struct static_capacity {
-  using category = capacity_tag;
+  using category = detail::capacity_tag;
   static constexpr std::size_t value = N;
 };
 
 // Thread roles. A single_* side drops its contended RMW. Breaking the promise is undefined behaviour;
 // `checked` detects it.
 struct multi_producer {
-  using category = producers_tag;
+  using category = detail::producers_tag;
 };
 struct single_producer {
-  using category = producers_tag;
+  using category = detail::producers_tag;
 };
 struct multi_consumer {
-  using category = consumers_tag;
+  using category = detail::consumers_tag;
 };
 struct single_consumer {
-  using category = consumers_tag;
+  using category = detail::consumers_tag;
 };
 
 // What a thread that stops inside an operation costs the others.
+// The default: it holds its ticket, and the other side stops there until it resumes.
 struct mutex_free {
-  using category = progress_tag;
-};  // default. It holds its ticket: the other side stops there until it resumes
+  using category = detail::progress_tag;
+};
+// One slot of capacity, or in a bulk call up to one for each element it was asked for. A push is 6
+// shared RMWs, a pop 4: detail/scq_ring.hpp.
 struct lock_free {
-  using category = progress_tag;
-};  // it holds one slot of capacity. A push is 6 shared RMWs, a pop 4: detail/scq_ring.hpp
+  using category = detail::progress_tag;
+};
 
 struct unchecked {
-  using category = checks_tag;
+  using category = detail::checks_tag;
 };
 struct checked {
-  using category = checks_tag;
+  using category = detail::checks_tag;
 };  // live handles, roles, re-entry; aborts on misuse
 
 struct no_stats {
-  using category = stats_tag;
+  using category = detail::stats_tag;
 };
 struct counters {
-  using category = stats_tag;
+  using category = detail::stats_tag;
 };  // per-handle, never a shared line
 
 template <class A>
 struct allocator {
-  using category = allocator_tag;
+  using category = detail::allocator_tag;
   using type = A;
 };
 
@@ -114,7 +123,7 @@ struct orders_tag {};
 // Zeroed, and lazily committed from detail::lazy_threshold on. The plain heap is
 // policy::allocator<std::allocator<std::byte>>.
 struct default_allocator {
-  using category = policy::allocator_tag;
+  using category = allocator_tag;
   using type = adaptive_allocator<std::byte>;
 };
 
@@ -155,12 +164,10 @@ using select_t = typename select<Tag, Default, Ps...>::type;
 
 template <class P>
 concept known_policy =
-    in_category<P, policy::wait_tag> || in_category<P, policy::layout_tag> ||
-    in_category<P, policy::capacity_tag> || in_category<P, policy::producers_tag> ||
-    in_category<P, policy::consumers_tag> || in_category<P, policy::checks_tag> ||
-    in_category<P, policy::stats_tag> || in_category<P, policy::allocator_tag> ||
-    in_category<P, policy::progress_tag> || in_category<P, backend_tag> ||
-    in_category<P, orders_tag>;
+    in_category<P, wait_tag> || in_category<P, layout_tag> || in_category<P, capacity_tag> ||
+    in_category<P, producers_tag> || in_category<P, consumers_tag> || in_category<P, checks_tag> ||
+    in_category<P, stats_tag> || in_category<P, allocator_tag> || in_category<P, progress_tag> ||
+    in_category<P, backend_tag> || in_category<P, orders_tag>;
 
 template <class Wait, class Layout, class Capacity, class Producers, class Consumers, class Checks,
           class Stats, class Allocator, class Backend, class Orders, class Progress>
@@ -185,17 +192,15 @@ struct config {
 };
 
 template <class DefaultLayout, class... Ps>
-using config_of = config<select_t<policy::wait_tag, policy::spin_then_park, Ps...>,
-                         select_t<policy::layout_tag, DefaultLayout, Ps...>,
-                         select_t<policy::capacity_tag, policy::dynamic_capacity, Ps...>,
-                         select_t<policy::producers_tag, policy::multi_producer, Ps...>,
-                         select_t<policy::consumers_tag, policy::multi_consumer, Ps...>,
-                         select_t<policy::checks_tag, policy::unchecked, Ps...>,
-                         select_t<policy::stats_tag, policy::no_stats, Ps...>,
-                         select_t<policy::allocator_tag, default_allocator, Ps...>,
-                         select_t<backend_tag, use_backend<native_backend>, Ps...>,
-                         select_t<orders_tag, shipped_orders, Ps...>,
-                         select_t<policy::progress_tag, policy::mutex_free, Ps...>>;
+using config_of = config<
+    select_t<wait_tag, policy::spin_then_park, Ps...>, select_t<layout_tag, DefaultLayout, Ps...>,
+    select_t<capacity_tag, policy::dynamic_capacity, Ps...>,
+    select_t<producers_tag, policy::multi_producer, Ps...>,
+    select_t<consumers_tag, policy::multi_consumer, Ps...>,
+    select_t<checks_tag, policy::unchecked, Ps...>, select_t<stats_tag, policy::no_stats, Ps...>,
+    select_t<allocator_tag, default_allocator, Ps...>,
+    select_t<backend_tag, use_backend<native_backend>, Ps...>,
+    select_t<orders_tag, shipped_orders, Ps...>, select_t<progress_tag, policy::mutex_free, Ps...>>;
 
 // The default layout follows the core, not the tag: policy::lock_free with both single roles is not
 // the lock-free core. That core keeps the remap its paper asks for: contiguous was measured for the
@@ -203,8 +208,8 @@ using config_of = config<select_t<policy::wait_tag, policy::spin_then_park, Ps..
 template <class... Ps>
   requires(known_policy<Ps> && ...)
 using make_config = config_of<std::conditional_t<config_of<policy::contiguous, Ps...>::lock_free,
-                                                 policy::compact, policy::contiguous>,
+                                                 policy::interleaved, policy::contiguous>,
                               Ps...>;
 
 }  // namespace detail
-}  // namespace mpmc::inline v2
+}  // namespace mpmc::inline MPMC_ABI_TAG

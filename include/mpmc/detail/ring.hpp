@@ -42,7 +42,7 @@
 #include "storage.hpp"
 #include "ticket.hpp"
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 template <element T, class Cfg>
 class ring {
@@ -397,4 +397,4 @@ class ring {
   block_of<consumer_words> head_{};
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

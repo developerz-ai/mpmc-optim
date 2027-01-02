@@ -27,7 +27,7 @@
 #include "segment_ref.hpp"
 #include "ticket.hpp"
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 // What a guarded operation found. `stale`: the queue's ref has moved, nothing was touched.
 enum class found : std::uint8_t { ok, not_ready, closed, stale };
@@ -269,4 +269,4 @@ class guarded_ring {
   block_of<link> next_{};
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

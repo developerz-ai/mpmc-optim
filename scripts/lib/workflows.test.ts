@@ -1,64 +1,31 @@
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import {
+  cells,
+  checkJobs,
+  fill,
+  GITHUB,
+  pullRequestStages,
+  readWorkflow,
+  type Step,
+} from './ci/workflow';
 import { STAGES } from './gate/stages';
-import { REPO_ROOT } from './paths';
 import { PLATFORMS } from './release/assets';
 
-type Step = {
-  uses?: string;
-  run?: string;
-  with?: Record<string, unknown>;
-  if?: string;
-  'continue-on-error'?: boolean;
-};
-type Cell = Readonly<Record<string, string>>;
-type Job = {
-  uses?: string;
-  if?: string;
-  needs?: string | string[];
-  steps?: Step[];
-  permissions?: Record<string, string>;
-  strategy?: { matrix?: { include?: Cell[] } };
-  'timeout-minutes'?: number;
-  'continue-on-error'?: boolean;
-  'runs-on'?: string;
-};
-type Workflow = { on: Record<string, unknown>; permissions?: unknown; jobs: Record<string, Job> };
-
-const GITHUB = join(REPO_ROOT, '.github');
-const parse = (path: string) => Bun.YAML.parse(readFileSync(path, 'utf8')) as Workflow;
 const workflows = readdirSync(join(GITHUB, 'workflows')).map(
-  (name) => [name, parse(join(GITHUB, 'workflows', name))] as const,
+  (name) => [name, readWorkflow(name)] as const,
 );
-const action = parse(join(GITHUB, 'actions', 'check', 'action.yml')) as unknown as {
-  runs: { steps: Step[] };
-};
-const ci = parse(join(GITHUB, 'workflows', 'ci.yml'));
-const release = parse(join(GITHUB, 'workflows', 'release.yml'));
+const action = Bun.YAML.parse(
+  readFileSync(join(GITHUB, 'actions', 'check', 'action.yml'), 'utf8'),
+) as { runs: { steps: Step[] } };
+const ci = readWorkflow('ci.yml');
+const release = readWorkflow('release.yml');
 const jobs = workflows.flatMap(([file, workflow]) =>
   Object.entries(workflow.jobs).map(([name, job]) => ({ id: `${file}: ${name}`, job })),
 );
-const list = (value: string | string[] | undefined) => [value ?? []].flat();
-const cells = (job: Job | undefined): Cell[] => job?.strategy?.matrix?.include ?? [];
-/** Replaces `${{ scope.name }}` by its value. */
-const fill = (text: unknown, scope: string, values: Cell) =>
-  String(text ?? '').replace(/\$\{\{ *(\w+)\.([\w-]+) *\}\}/g, (whole, name, key: string) =>
-    name === scope ? (values[key] ?? '') : whole,
-  );
-/** The inputs of every call of the check action, one per cell. */
-const calls = (job: Job | undefined): Cell[] =>
-  (job?.steps ?? [])
-    .filter((step) => step.uses === './.github/actions/check')
-    .flatMap((step) =>
-      (cells(job).length ? cells(job) : [{}]).map((cell) =>
-        Object.fromEntries(
-          Object.entries(step.with ?? {}).map(([key, value]) => [key, fill(value, 'matrix', cell)]),
-        ),
-      ),
-    );
-const stagesOf = (name: string) =>
-  calls(ci.jobs[name]).flatMap((inputs) => inputs.stages?.split(',') ?? []);
+const list = (value: string | readonly string[] | undefined) => [value ?? []].flat();
+const stagesOf = (id: string) => checkJobs(ci, id).flatMap(({ stages }) => stages.split(','));
 
 describe('every workflow', () => {
   test('has a timeout on every job', () => {
@@ -117,7 +84,7 @@ describe('the gate', () => {
   });
 
   test('pull requests run every stage of the default gate, and main runs every stage', () => {
-    const everyPullRequest = new Set([...stagesOf('repo'), ...stagesOf('gate')]);
+    const everyPullRequest = new Set(pullRequestStages(ci));
     const later = new Set(['platforms', 'packages', 'long'].flatMap(stagesOf));
     const missing = STAGES.filter(
       ({ name, tier }) => !everyPullRequest.has(name) && (tier !== 'full' || !later.has(name)),
@@ -167,6 +134,7 @@ describe('ci-ok', () => {
     packages: { result: 'skipped' },
     windows: { result: 'skipped' },
     long: { result: 'skipped' },
+    container: { result: 'skipped' },
   };
   /** Runs the shell of the workflow itself. */
   const verdict = (needs: object, event = 'pull_request') =>
@@ -197,6 +165,13 @@ describe('ci-ok', () => {
     expect(verdict({ changes: { result: 'success', outputs: {} } })).toBe(false);
     expect(verdict({}, 'push')).toBe(false);
     expect(verdict({ ...all, gate: { result: 'skipped' } }, 'push')).toBe(false);
+  });
+
+  test('the weekly run wants the container, and no other does', () => {
+    const weekly = { ...all, changes: { result: 'success', outputs: {} } };
+    expect(verdict(weekly, 'schedule')).toBe(false);
+    expect(verdict({ ...weekly, container: { result: 'success' } }, 'schedule')).toBe(true);
+    expect(ci.jobs.container?.if).toBe("github.event_name == 'schedule'");
   });
 
   test('grades Windows like the other platforms', () => {
@@ -234,9 +209,9 @@ describe('ci-ok', () => {
 describe('the compiler cache', () => {
   const step = (name: string) =>
     action.runs.steps.find((candidate) => candidate.uses?.startsWith(`actions/cache/${name}@`));
-  const keys = Object.values(ci.jobs)
-    .flatMap(calls)
-    .map((inputs) => fill(step('restore')?.with?.key, 'inputs', inputs));
+  const keys = checkJobs(ci).map(({ inputs }) =>
+    fill(step('restore')?.with?.key, 'inputs', inputs),
+  );
 
   test('has a key that actions/cache accepts, and one per cell', () => {
     expect(keys.length).toBeGreaterThan(10);

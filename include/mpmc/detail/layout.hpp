@@ -12,7 +12,7 @@
 #include "config.hpp"
 #include "ticket.hpp"
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 // T alone on whole destructive-size blocks: nothing written by another thread shares a line, or an
 // adjacent-line pair, with it. A T aligned beyond a block keeps its own alignment.
@@ -51,7 +51,7 @@ struct slot {
   return i ^ x ^ (x << bits);
 }
 
-// log2 of the slots that share a line: the bits `compact` swaps. 0 when a slot fills a line.
+// log2 of the slots that share a line: the bits `interleaved` swaps. 0 when a slot fills a line.
 [[nodiscard]] constexpr unsigned line_bits(std::size_t slot_size) noexcept {
   return slot_size >= constructive_size ? 0U
                                         : static_cast<unsigned>(std::countr_zero(
@@ -100,7 +100,8 @@ class index_map;
 
 template <class Layout, std::size_t N, std::size_t SlotSize>
 class index_map<Layout, policy::static_capacity<N>, SlotSize> {
-  static constexpr unsigned bits = std::same_as<Layout, policy::compact> ? line_bits(SlotSize) : 0U;
+  static constexpr unsigned bits =
+      std::same_as<Layout, policy::interleaved> ? line_bits(SlotSize) : 0U;
 
  public:
   constexpr explicit index_map(std::size_t) noexcept {}
@@ -129,7 +130,7 @@ class index_map<Layout, policy::dynamic_capacity, SlotSize> {
 
 template <std::size_t SlotSize>
   requires(line_bits(SlotSize) != 0)
-class index_map<policy::compact, policy::dynamic_capacity, SlotSize> {
+class index_map<policy::interleaved, policy::dynamic_capacity, SlotSize> {
   static constexpr unsigned bits = line_bits(SlotSize);
   ticket::word lap_mask_;
   std::size_t swap_mask_;
@@ -172,4 +173,4 @@ struct slot_view {
   }
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

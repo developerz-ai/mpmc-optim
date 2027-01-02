@@ -5,6 +5,9 @@
 // end, and no execution of the shipped queue may refuse either. One that does lacks an edge between two
 // of the places where room can be (elastic_orders.hpp).
 //
+// That holds for the families below and is no theorem. With three threads the look is known to miss a
+// spare that a pop has just put back: docs/idea/23-open-questions.md, head_claim.
+//
 // Only what is asked of a producer. A pop may say `empty` beside an element whose push it cannot see:
 // `not ready`, as in the bounded ring (docs/idea/04-api.md).
 //

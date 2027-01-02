@@ -100,6 +100,22 @@ const TOOLS = {
     why: 'sanitizer stages: reports without it name no function',
     install: llvm('llvm'),
   },
+  'llvm-profdata': {
+    commands: llvmCommands('llvm-profdata'),
+    min: [LLVM, 0],
+    exactMajor: true,
+    required: false,
+    why: 'bun scripts/test.ts coverage',
+    install: llvm('llvm'),
+  },
+  'llvm-cov': {
+    commands: llvmCommands('llvm-cov'),
+    min: [LLVM, 0],
+    exactMajor: true,
+    required: false,
+    why: 'bun scripts/test.ts coverage',
+    install: llvm('llvm'),
+  },
   valgrind: {
     commands: ['valgrind'],
     min: [3, 18],
@@ -147,6 +163,16 @@ const TOOLS = {
     required: false,
     why: 'workflows stage',
     install: same('shellcheck'),
+  },
+  docker: {
+    commands: ['docker'],
+    min: [23, 0], // BuildKit is the default builder since this version
+    required: false,
+    why: 'bin/check --ci <job>: a Linux job of CI with the compilers of CI',
+    install: {
+      apt: 'sudo apt-get install -y docker.io docker-buildx, then: sudo usermod -aG docker "$USER"',
+      brew: 'brew install --cask docker',
+    },
   },
 } as const satisfies Record<string, Omit<Tool, 'name'>>;
 

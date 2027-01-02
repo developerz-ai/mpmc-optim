@@ -9,7 +9,7 @@ As of 2026-12. The suite is in [`tests/`](../../tests), one CTest label per laye
 | Layer | Finds | Misses |
 |---|---|---|
 | `static_assert` / constexpr | Ticket math, wrap, layout | Anything concurrent |
-| Compile-fail | A constraint that stopped rejecting | |
+| Compile-fail | A constraint that stopped rejecting: a waiting bulk call with `no_wait`, a bulk copy of a move-only type, an ignored `bulk_result` among them | |
 | Unit, single thread | Full, empty, wrap, move-only, destructor counts (I6) | Races |
 | Differential fuzz (libFuzzer) against a model | Sequential logic | Races |
 | Stress with oracle, linearizability | I1, I2, I3, linearizability on real schedules | Rare schedules, weak memory on x86 |
@@ -208,6 +208,7 @@ Shipped: [`tests/stress/chaos_backend.hpp`](../../tests/stress/chaos_backend.hpp
 | Signals (not built) | `pthread_kill` with a handler that pushes or pops | Reentrancy |
 | Oversubscription | More threads than cores | Preemption inside critical windows |
 | Allocation failure | Failing allocator at construction | Constructor cleanup |
+| One queue, two shared libraries | Portable parking with hidden visibility ([`shared_park_test.cpp`](../../tests/unit/shared_park_test.cpp)) | A sleeper in one library that a push, pop or close in the other never wakes |
 
 ## Deterministic schedule testing
 
@@ -215,11 +216,12 @@ Shipped: [`tests/sim`](../../tests/sim/sim_test.cpp). The threads of a program a
 
 | Part | What it does |
 |---|---|
-| Random programs | Every queue type, `sharded_queue` over `policy::lock_free` included: 1 to 3 producers and consumers with try, bulk, timed and blocking calls, and `close` |
+| Random programs | Every queue type, `sharded_queue` over `policy::lock_free` included: 1 to 3 producers and consumers with try, bulk (waiting batches too), timed and blocking calls, stop requests and `close` |
+| Stop token | The simulator's own ([`stop.hpp`](../../tests/sim/stop.hpp)): `std::stop_callback` knows its thread, and all simulated threads are one |
 | Elastic cells | Segments of 1 to 8 slots; a heap that refuses requests at random and takes slot pages back, whose sequences then read as zero or as before |
 | Schedules | Half uniform, half by random priorities with change points early or late, as PCT below. Threads also stop, at a random step or right after a read-modify-write, until nobody else can run, and go on one at a time |
 | Futex | Wakes for nothing now and then; a timed sleeper may report its deadline and still have taken the wake |
-| Sleeper oracle | When every thread is asleep or done, each sleeper's call is tried on its own handle. One that would return has lost its wake |
+| Sleeper oracle | When every thread is asleep or done, each sleeper's call is tried on its own handle. One that would return has lost its wake; so has a sleeper whose stop was requested |
 | At rest | With nobody in a call `empty` and `full` have no excuse: the main thread fills the queue, pops some, fills it again. This judges the floor of the elastic queue |
 | History | Patterns no legal history has, then the checker of [Linearizability](#linearizability) wherever an answer needs its licence, with the clock of the simulation. In a sharded queue each shard answers for itself |
 | Scenarios | A fixed handful of calls under random schedules, for a bug that random programs almost never write. `!` marks a call to stop in |
@@ -265,6 +267,13 @@ Elsewhere:
 
 **A missing ordering that nobody thought of has no program and no mutant.** For one rule of the elastic queue, `full` only where room was missing, [`elastic_differential_test.cpp`](../../tests/model/elastic_differential_test.cpp) goes through small programs by itself: each runs with `seq_cst` at every operation and with the shipped orders, and what only the second refuses lacks an edge. It found three that a review had not (2026-12-29), and it goes red on the headers of v0.2.0. It says nothing about larger programs, nor about a refusal that `seq_cst` allows too.
 
+Two programs of their own:
+
+| File | Checks |
+|---|---|
+| [`stop_test.cpp`](../../tests/model/stop_test.cpp) | A stop against a wait under `park`, `spin_then_park` and `spin`: nobody sleeps through it, no other sleeper loses a wake, no element is lost. Each step removed (interrupt, its wake-all, the epoch orders) must be caught |
+| [`elastic_tenure.hpp`](../../tests/model/elastic_tenure.hpp) | A thread holding the ref of an earlier tenure of a segment claims only in that tenure, up to the claim. Used by `elastic_reuse_test.cpp` and the elastic mutants. Not covered: what a late producer does to grow afterwards |
+
 External checkers, as a second opinion (none run here):
 
 | Tool | Checks | Notes |
@@ -300,7 +309,7 @@ A surviving mutant means: the order is stronger than needed (weaken it, or argue
 
 ## Coverage
 
-`clang++ -fprofile-instr-generate -fcoverage-mapping` (`-fcoverage-mcdc` accepted on 22) or `g++ --coverage` (`-fcondition-coverage` accepted on 16). Line coverage of a retry loop says nothing about interleavings; use it only to find untested branches (full, closed, wrap).
+`clang++ -fprofile-instr-generate -fcoverage-mapping` (`-fcoverage-mcdc` accepted on 22) or `g++ --coverage` (`-fcondition-coverage` accepted on 16). Here: `bun scripts/test.ts coverage unit` prints a table and writes HTML. Line coverage of a retry loop says nothing about interleavings; use it only to find untested branches (full, closed, wrap).
 
 ## CI tiers
 

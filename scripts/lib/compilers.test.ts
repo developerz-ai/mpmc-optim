@@ -2,15 +2,18 @@ import { expect, test } from 'bun:test';
 import { compilerFor, compilerNames, requireCompilers } from './compilers';
 import { ScriptError } from './script-error';
 
-test('both compilers by default, MPMC_CXX otherwise', () => {
-  expect(compilerNames('')).toEqual(['clang++', 'g++']);
-  expect(compilerNames(' clang++-22  g++-15 ')).toEqual(['clang++-22', 'g++-15']);
-});
-
 const has =
   (...installed: string[]) =>
   (name: string) =>
     installed.includes(name);
+
+test('a Clang and a GCC by default, MPMC_CXX otherwise', () => {
+  expect(compilerNames('', has('clang++', 'g++', 'g++-14'))).toEqual(['clang++', 'g++']);
+  // What `apt-get install clang-22 g++-14` leaves, and nothing else.
+  expect(compilerNames('', has('clang++-22', 'g++-14'))).toEqual(['clang++-22', 'g++-14']);
+  expect(compilerNames('', has())).toEqual(['clang++', 'g++']);
+  expect(compilerNames(' clang++-22  g++-15 ')).toEqual(['clang++-22', 'g++-15']);
+});
 
 test('sanitizers and libc++ build with Clang, plain builds with GCC, whatever the order', () => {
   const both = has('g++-15', 'clang++-22');

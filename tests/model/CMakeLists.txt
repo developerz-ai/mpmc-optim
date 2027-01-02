@@ -28,6 +28,7 @@ mpmc_add_model_test(model_differential SOURCES differential_test.cpp LABELS mode
 # The library.
 mpmc_add_model_test(model_ring SOURCES ring_test.cpp LABELS model TIMEOUT 600)
 mpmc_add_model_test(model_queue SOURCES queue_test.cpp LABELS model TIMEOUT 600)
+mpmc_add_model_test(model_stop SOURCES stop_test.cpp LABELS model TIMEOUT 600)
 mpmc_add_model_test(model_close SOURCES close_test.cpp LABELS model TIMEOUT 600)
 
 mpmc_add_model_test(model_mutation SOURCES mutation_test.cpp LABELS mutation TIMEOUT 300)

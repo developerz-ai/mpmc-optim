@@ -1,23 +1,35 @@
 /* Two versions of the library in one process: two_versions_test <shared library>. The program is
  * linked to one, here decoy.c, and loads the other the way ctypes, Bun and plugin hosts do. A function
  * of the loaded library that calls another by its exported name lands in the first. */
+#define _GNU_SOURCE /* dlvsym */
 #include <dlfcn.h>
 #include <string.h>
 
 #include "support.h"
 
+/* What version 1.0 of the library has. Frozen: a program linked to it asks for these names under this
+ * version, so they stay there for good. Later functions are a list of their own. */
 #define FUNCTIONS(X)                                                                           \
   X(mpmc_create)                                                                               \
   X(mpmc_destroy) X(mpmc_open_producer) X(mpmc_open_consumer) X(mpmc_try_push) X(mpmc_try_pop) \
       X(mpmc_push) X(mpmc_pop) X(mpmc_push_for) X(mpmc_pop_for) X(mpmc_try_push_n)             \
-          X(mpmc_try_pop_n) X(mpmc_close) X(mpmc_is_closed) X(mpmc_capacity) X(mpmc_parts)     \
-              X(mpmc_size_approx) X(mpmc_element_size) X(mpmc_status_string) X(mpmc_version)   \
-                  X(mpmc_abi_version)
+          X(mpmc_try_pop_n) X(mpmc_push_n) X(mpmc_pop_n) X(mpmc_push_n_for) X(mpmc_pop_n_for)  \
+              X(mpmc_close) X(mpmc_is_closed) X(mpmc_capacity) X(mpmc_parts)                   \
+                  X(mpmc_size_approx) X(mpmc_element_size) X(mpmc_status_string)               \
+                      X(mpmc_version) X(mpmc_abi_version)
 
 #define MEMBER(name) __typeof__(&name) name;
 static struct {
   FUNCTIONS(MEMBER)
 } loaded;
+
+static void* find(void* library, const char* name) {
+#if defined(__GLIBC__)
+  return dlvsym(library, name, "MPMC_1.0");
+#else
+  return dlsym(library, name);
+#endif
+}
 
 static void load(const char* path) {
   void* const library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
@@ -25,7 +37,7 @@ static void load(const char* path) {
   CHECK(library != NULL);
 #define LOAD(name)                                                   \
   do {                                                               \
-    void* const address = dlsym(library, #name);                     \
+    void* const address = find(library, #name);                      \
     CHECK(address != NULL && address != dlsym(RTLD_DEFAULT, #name)); \
     memcpy(&loaded.name, &address, sizeof address);                  \
   } while (0);
@@ -52,6 +64,10 @@ static void every_function(uint32_t kind) {
   CHECK(loaded.mpmc_try_push_n(in, &item, 1) == 1);
   CHECK(loaded.mpmc_try_pop_n(out, &got, 1) == 1 && got == 4);
   CHECK(loaded.mpmc_try_pop_n(out, &got, 1) == -MPMC_EMPTY); /* it asks the single call why */
+  CHECK(loaded.mpmc_push_n(in, &item, 1) == 1 && loaded.mpmc_pop_n(out, &got, 1) == 1);
+  CHECK(loaded.mpmc_push_n_for(in, &item, 1, 1000) == 1);
+  CHECK(loaded.mpmc_pop_n_for(out, &got, 1, 1000) == 1);
+  CHECK(loaded.mpmc_pop_n_for(out, &got, 1, 1000) == -MPMC_TIMEOUT);
   CHECK(loaded.mpmc_element_size(in) == 8);
   CHECK(loaded.mpmc_capacity(in) == UINT64_C(4) * loaded.mpmc_parts(in));
   CHECK(loaded.mpmc_close(in) == MPMC_OK && loaded.mpmc_is_closed(queue) == 1);

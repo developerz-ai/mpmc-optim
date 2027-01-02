@@ -24,7 +24,9 @@
 #include <atomic>
 #include <type_traits>
 
-namespace mpmc::inline v2::detail {
+#include "abi.hpp"
+
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 template <bool CanBlock>
 struct elastic_orders {
@@ -116,4 +118,4 @@ template <class Cfg>
   requires requires { typename Cfg::orders::elastic; }
 struct elastic_orders_of<Cfg> : std::type_identity<typename Cfg::orders::elastic> {};
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

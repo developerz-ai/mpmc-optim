@@ -3,6 +3,8 @@
 
 #include <cstddef>
 
+#include "abi.hpp"
+
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
 #endif
@@ -24,11 +26,11 @@
 #define MPMC_EMPTY_BASES
 #endif
 
-namespace mpmc::inline v2 {
+namespace mpmc::inline MPMC_ABI_TAG {
 
 // Spacing that keeps two independently written objects from false sharing. Library-owned on purpose:
 // std::hardware_destructive_interference_size changes with -mtune, and a layout must not.
-#if defined(MPMC_DESTRUCTIVE_SIZE)  // set for every translation unit or for none
+#if defined(MPMC_DESTRUCTIVE_SIZE)  // a plain number: it becomes part of a name in abi.hpp
 inline constexpr std::size_t destructive_size = MPMC_DESTRUCTIVE_SIZE;
 #elif defined(__s390x__)
 inline constexpr std::size_t destructive_size = 256;
@@ -39,10 +41,10 @@ inline constexpr std::size_t destructive_size = 128;
 inline constexpr std::size_t destructive_size = 64;
 #endif
 
+namespace detail {
+
 // Upper bound for a group that should share one line.
 inline constexpr std::size_t constructive_size = 64;
-
-namespace detail {
 
 // One spin-wait hint. Its length differs about 50x between cores, so budgets count time, not calls.
 inline void cpu_relax() noexcept {
@@ -58,4 +60,4 @@ inline void cpu_relax() noexcept {
 }
 
 }  // namespace detail
-}  // namespace mpmc::inline v2
+}  // namespace mpmc::inline MPMC_ABI_TAG

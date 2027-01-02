@@ -18,15 +18,25 @@
 // A timeout racing a wake: wait() may report the deadline and still have taken the wake, without
 // the ordering a wake gives. Its caller therefore passes a wake on: see waiting.hpp.
 // A waiter that sleeps through exactly 2^32 notifies between its key and its sleep misses them.
+// interrupt() is for a change that is not in the queue and not seq_cst: a stop request. It skips the
+// look, so a waiter needs no store-load pair with it. Key read before the bump: the kernel refuses
+// the sleep, or the wake comes. Key read after it: an acquire read of the release bump, so the
+// recheck sees what the interrupter wrote before. It wakes everybody, after its bump: a sleeper that
+// took a notify's wake for this one costs nobody, because whoever slept beside it is awake too.
+// "The kernel" is whoever keeps the sleepers. A backend that names a `parking` (backend.hpp) has
+// them kept here, beside the epoch: its park compares under that parking's lock, and the argument
+// is the same. Whoever holds the eventcount then holds all of its parking state.
 #pragma once
 
 #include <atomic>
 #include <cstdint>
+#include <type_traits>
 
+#include "backend.hpp"
 #include "config.hpp"
 #include "park.hpp"
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 struct eventcount_orders {
   // The waiter's half of the Dekker pair: announce, then the caller rechecks.
@@ -62,7 +72,7 @@ class alignas(destructive_size) eventcount {
   bool wait(key k, const park_deadline* deadline = nullptr) noexcept {
     bool in_time = true;
     while (in_time && epoch_.load(Orders::epoch_read) == k) {
-      in_time = Backend::park(epoch_, k, deadline);
+      in_time = park(k, deadline);
     }
     waiters_.fetch_sub(1, Orders::leave);
     return in_time;
@@ -74,16 +84,34 @@ class alignas(destructive_size) eventcount {
       wake(n);
   }
   void notify_all() noexcept { notify(~std::uint32_t{0}); }
+  // Wakes everybody, and turns back whoever is between prepare() and wait().
+  void interrupt() noexcept { wake(~std::uint32_t{0}); }
 
  private:
   MPMC_COLD void wake(std::uint32_t n) noexcept {
     epoch_.fetch_add(1, Orders::epoch_bump);  // wraps: only inequality with a key matters
-    Backend::unpark(epoch_, n);
+    if constexpr (parks_here) {
+      Backend::unpark(epoch_, n, sleepers_);
+    } else {
+      Backend::unpark(epoch_, n);
+    }
+  }
+  bool park(key k, const park_deadline* deadline) noexcept {
+    if constexpr (parks_here) {
+      return Backend::park(epoch_, k, deadline, sleepers_);
+    } else {
+      return Backend::park(epoch_, k, deadline);
+    }
   }
 
   using word = typename Backend::template atomic<std::uint32_t>;
+  using parking = typename parking_of<Backend>::type;
+  // A backend with no system to keep its sleepers keeps them here, with the word they sleep on.
+  static constexpr bool parks_here = !std::is_same_v<parking, no_parking>;
+
   word epoch_{};  // the word waiters sleep on
   word waiters_{};
+  MPMC_NO_UNIQUE_ADDRESS parking sleepers_{};
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

@@ -58,7 +58,7 @@
 #include "ticket.hpp"
 #include "waiting.hpp"
 
-namespace mpmc::inline v2::detail {
+namespace mpmc::inline MPMC_ABI_TAG::detail {
 
 // What gave a producer room, other than a pop.
 enum class room : std::uint8_t {
@@ -318,7 +318,9 @@ class chain {
     if (ref::is_segment(next)) {
       static_cast<void>(move(tail_.value, r, next));
     } else if (next == ref::null(ref::generation(r)) && !grow(r, s)) {
-      return status::full;  // closed for growth by a thread that has not linked yet
+      // Closed for growth by a thread that had not linked yet. It may have since, and its segment
+      // may have room.
+      return tail_.value.load(orders::guard) == r ? status::full : status::ok;
     }
     return status::ok;
   }
@@ -390,4 +392,4 @@ class chain {
   block_of<link> head_{};
 };
 
-}  // namespace mpmc::inline v2::detail
+}  // namespace mpmc::inline MPMC_ABI_TAG::detail

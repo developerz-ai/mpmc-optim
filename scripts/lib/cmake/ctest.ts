@@ -1,10 +1,16 @@
 import { REPO_ROOT } from '../paths';
 import { capture } from '../run';
 import { ScriptError } from '../script-error';
+import { exactly, resolveFilter } from './filter';
 import { readPresets, type TestSettings, testSettings } from './presets';
 import { build, configure, type Tree, targetsOf, treeDir } from './tree';
 
-export type TestCase = { readonly name: string; readonly labels: readonly string[] };
+export type TestCase = {
+  readonly name: string;
+  readonly labels: readonly string[];
+  /** What ctest starts. Missing when nothing built it yet. */
+  readonly program?: string;
+};
 
 /** Empty selects everything the preset runs. */
 export type Selection = {
@@ -21,6 +27,8 @@ export type TestReport = {
   readonly ok: boolean;
   readonly step: 'configure' | 'build' | 'test';
   readonly ran: number;
+  /** What was selected, if the tree could be configured. */
+  readonly tests: readonly TestCase[];
   readonly failed: readonly string[];
   /** Selected, but disabled or skipped: they need something this machine lacks. */
   readonly notRun: readonly string[];
@@ -97,14 +105,20 @@ export function targetsFor(tests: readonly TestCase[], known: ReadonlySet<string
 type CtestJson = {
   readonly tests: readonly {
     readonly name: string;
+    readonly command?: readonly string[];
     readonly properties?: readonly { readonly name: string; readonly value: unknown }[];
   }[];
 };
 
 export function parseTestList(json: string): TestCase[] {
-  return (JSON.parse(json) as CtestJson).tests.map(({ name, properties }) => {
+  return (JSON.parse(json) as CtestJson).tests.map(({ name, command, properties }) => {
     const labels = properties?.find((property) => property.name === 'LABELS')?.value;
-    return { name, labels: Array.isArray(labels) ? labels.map(String) : [] };
+    const program = command?.[0];
+    return {
+      name,
+      labels: Array.isArray(labels) ? labels.map(String) : [],
+      ...(program ? { program } : {}),
+    };
   });
 }
 
@@ -160,49 +174,44 @@ export async function listTests(tree: Tree): Promise<TestCase[]> {
   throw new ScriptError('MPMC_CTEST_LIST', output.trim(), `rm -rf ${treeDir(tree)} and rerun`);
 }
 
-const exactly = (names: readonly string[]) =>
-  `^(${names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})$`;
+const unfinished = (
+  step: TestReport['step'],
+  output: string,
+  tests: readonly TestCase[] = [],
+): TestReport => ({
+  ...{ ok: false, step, ran: 0, tests, failed: [], notRun: [], slowest: [] },
+  output: output.trim(),
+});
 
 /** Configures if needed, builds only what the selected tests need, and runs them. */
 export async function runTests(
   tree: Tree,
   selection: Selection,
   jobs: number,
-  env: Readonly<Record<string, string>> = {},
+  {
+    env = {},
+    onStep = () => {},
+  }: {
+    readonly env?: Readonly<Record<string, string>>;
+    /** Minutes can pass in silence. This says at what. */
+    readonly onStep?: (what: string) => void;
+  } = {},
 ): Promise<TestReport> {
   const settings = testSettings(readPresets(), tree.preset);
   const configured = await configure(tree);
-  if (!configured.ok) {
-    return {
-      ok: false,
-      step: 'configure',
-      ran: 0,
-      failed: [],
-      notRun: [],
-      slowest: [],
-      output: configured.output.trim(),
-    };
-  }
+  if (!configured.ok) return unfinished('configure', configured.output);
   const registered = await listTests(tree);
   requireLabels(registered);
-  const tests = select(registered, settings, selection);
-  if (!tests.length)
-    return { ok: false, step: 'test', ran: 0, failed: [], notRun: [], slowest: [], output: '' };
+  const filter = selection.filter && resolveFilter(selection.filter, registered, tree);
+  const tests = select(registered, settings, { ...selection, filter });
+  if (!tests.length) return unfinished('test', '');
 
   const known = await targetsOf(tree);
   const targets = [...targetsFor(tests, known), ...requireTargets(selection.also ?? [], known)];
+  const shown = targets.length > 4 ? `${targets.length} targets` : targets.join(', ');
+  onStep(`${tests.length} test(s), building ${shown || 'nothing'}`);
   const built = targets.length ? await build(tree, targets, jobs) : NOTHING_TO_BUILD;
-  if (!built.ok) {
-    return {
-      ok: false,
-      step: 'build',
-      ran: 0,
-      failed: [],
-      notRun: [],
-      slowest: [],
-      output: buildErrors(built.output),
-    };
-  }
+  if (!built.ok) return unfinished('build', buildErrors(built.output), tests);
   const pattern = exactly(tests.map((test) => test.name));
   const run = await capture(
     [
@@ -216,6 +225,7 @@ export async function runTests(
     ok: run.ok,
     step: 'test',
     ran: tests.length - notRun.length,
+    tests,
     failed,
     notRun,
     slowest: slowestTests(run.output),
