@@ -292,7 +292,9 @@ TEST("scq_ring: interleaved keeps the cells of consecutive pushes on different l
 
 TEST("scq_ring: a bulk call moves at most the capacity, whatever happens meanwhile") {
   constexpr int chunk = 16;  // scq_chunk::most: what one claim covers
-  ring<> r(2 * chunk);
+  constexpr std::size_t capacity = 32;
+  static_assert(capacity / 2 == chunk);
+  ring<> r(capacity);
   // The elements of a chunk are taken out while the next one is built: without the cap this push_n
   // never ends short.
   int in = 0;
@@ -300,13 +302,13 @@ TEST("scq_ring: a bulk call moves at most the capacity, whatever happens meanwhi
     if (in >= chunk) MPMC_CHECK_EQ(pop(r, in - chunk), status::ok);
     cell.construct(in++);
   });
-  MPMC_CHECK_EQ(pushed.count(), std::size_t{2 * chunk});
+  MPMC_CHECK_EQ(pushed.count(), capacity);
   MPMC_CHECK(!pushed.plain());
   // As many are left as a chunk takes, and each one taken is replaced.
   int out = in;
   const mpmc::detail::run popped = r.pop_n(
       100, [&](tracked&, std::size_t) noexcept { MPMC_CHECK_EQ(push(r, out++), status::ok); });
-  MPMC_CHECK_EQ(popped.count(), std::size_t{2 * chunk});
+  MPMC_CHECK_EQ(popped.count(), capacity);
 }
 
 // The seal walk resumes: with a push in flight on the last cell, pops that find the ring closed
